@@ -40,7 +40,7 @@ jobs:
       tag: ${{ steps.release.outputs.tag_name }}
       version: ${{ steps.release.outputs.version }}
     steps:
-      - uses: googleapis/release-please-action@v5.0.0
+      - uses: googleapis/release-please-action@v5.0.1
         id: release
         with:
           # A pull request opened with GITHUB_TOKEN does not trigger other
