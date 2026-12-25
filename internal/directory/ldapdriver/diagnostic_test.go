@@ -73,3 +73,21 @@ func TestAFailedReopenIsUnreachable(t *testing.T) {
 		t.Errorf("the dial error is lost: %v", err)
 	}
 }
+
+// OpenLDAP publishes no vendorName and names itself by its RootDSE's class.
+func TestTheServerIsNamedFromItsRootDSE(t *testing.T) {
+	cases := []struct {
+		name  string
+		attrs map[string][]string
+		want  string
+	}{
+		{"vendorName", map[string][]string{"vendorName": {"389 Project"}, "objectClass": {"top"}}, "389 Project"},
+		{"OpenLDAP's root class", map[string][]string{"objectClass": {"top", "OpenLDAProotDSE"}}, "OpenLDAP"},
+		{"nothing to go on", map[string][]string{"objectClass": {"top"}}, ""},
+	}
+	for _, tc := range cases {
+		if got := vendorName(ldap.NewEntry("", tc.attrs)); got != tc.want {
+			t.Errorf("%s: vendor = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

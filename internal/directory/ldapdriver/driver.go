@@ -299,6 +299,8 @@ func (s *session) readRootDSE(ctx context.Context) (directory.Capabilities, erro
 			"vendorName", "vendorVersion", "configContext",
 			// 389 DS reports its version here and not in vendorVersion.
 			"dataversion",
+			// OpenLDAP publishes no vendorName; its RootDSE's class names it.
+			"objectClass",
 		},
 		nil,
 	)
@@ -318,7 +320,7 @@ func (s *session) readRootDSE(ctx context.Context) (directory.Capabilities, erro
 		SupportedExtensions:  e.GetAttributeValues("supportedExtension"),
 		SupportedSASLMechs:   e.GetAttributeValues("supportedSASLMechanisms"),
 		SupportedLDAPVersion: e.GetAttributeValues("supportedLDAPVersion"),
-		VendorName:           e.GetAttributeValue("vendorName"),
+		VendorName:           vendorName(e),
 		VendorVersion:        e.GetAttributeValue("vendorVersion"),
 		ConfigContext:        e.GetAttributeValue("configContext"),
 	}
@@ -333,6 +335,28 @@ func (s *session) readRootDSE(ctx context.Context) (directory.Capabilities, erro
 			"address", s.cfg.Address())
 	}
 	return caps, nil
+}
+
+// vendorName is the server's name for itself, for display.
+//
+// vendorName (RFC 3045) where the server publishes it. OpenLDAP does not, and
+// left nothing to show: the overview said the server was not identified, a
+// configuration snapshot said so on its card, and a preflight or a schema
+// diff between an OpenLDAP server and itself warned of "different server
+// products". It does name itself another way: its RootDSE carries the object
+// class OpenLDAProotDSE, which no other server defines. That is the server's
+// own statement, read as vendorName is read, and like vendorName it is never
+// branched on beyond the tie-break the charter allows.
+func vendorName(e *ldap.Entry) string {
+	if v := e.GetAttributeValue("vendorName"); v != "" {
+		return v
+	}
+	for _, class := range e.GetAttributeValues("objectClass") {
+		if strings.EqualFold(class, "OpenLDAProotDSE") {
+			return "OpenLDAP"
+		}
+	}
+	return ""
 }
 
 // searchLocked runs a search, reopening the connection if it has failed. The
