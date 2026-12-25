@@ -55,7 +55,7 @@ func preflightCmd(env *Env) *cobra.Command {
 	conn.registerDirectory(cmd)
 	f := cmd.Flags()
 	f.BoolVar(&o.json, "json", false, "write the report as JSON to standard output")
-	f.BoolVar(&o.all, "all", false, "list every finding, including what is portable or already satisfied")
+	f.BoolVar(&o.all, "all", false, "list every finding, including what is portable, already present or not migrated")
 	f.StringVar(&o.schemaTarget, "schema-target", "",
 		"for a package, the schema entry an added definition would be written to, where the server keeps schema in several")
 	envflags.Exclude(f, "json", "all", "schema-target")
@@ -208,9 +208,15 @@ func renderPreflight(w io.Writer, r apiclient.PreflightReport, all bool) {
 	}
 
 	writeln(w)
-	shown := 0
+	shown, folded := 0, 0
 	for _, f := range r.Findings {
-		if !all && (f.Classification == apiclient.PreflightPortable || f.Classification == apiclient.PreflightAlreadySatisfied) {
+		// By default only what needs action is listed. What carries across,
+		// is already there, or is deliberately not migrated (a server's own
+		// definitions, which the target has its own of) is counted in the
+		// sections above; listing each one buried the few that matter.
+		if !all && (f.Classification == apiclient.PreflightPortable ||
+			f.Classification == apiclient.PreflightAlreadySatisfied || f.Classification == apiclient.PreflightExcluded) {
+			folded++
 			continue
 		}
 		shown++
@@ -225,8 +231,12 @@ func renderPreflight(w io.Writer, r apiclient.PreflightReport, all bool) {
 			}
 		}
 	}
-	if shown == 0 && !all {
+	switch {
+	case shown == 0 && !all:
 		writeln(w, "Nothing needs attention. --all lists every finding.")
+	case folded > 0:
+		writef(w, "%s not listed (portable, already present or not migrated); --all lists them.\n",
+			plural(folded, "finding", "findings"))
 	}
 
 	writeln(w)

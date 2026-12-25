@@ -63,7 +63,7 @@ func TestPlanShowsWhatAlderPlannedAndWithholdsWhatItWithheld(t *testing.T) {
 
 	r := s.run(t, runOpts{}, "plan", ldifFile)
 	expectCode(t, r, ExitOK)
-	for _, want := range []string{"Plan: 1 change examined", "1 modify", "modify       " + aliceDN,
+	for _, want := range []string{"Plan: 1 to modify (1 change examined).", "modify       " + aliceDN,
 		"    replace: title", "userPassword: withheld (26 bytes)"} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("missing %q in:\n%s", want, r.stdout)
@@ -317,7 +317,7 @@ func TestApplyJSONHoldsThePlanAndTheResult(t *testing.T) {
 	if doc["plan"] == nil || doc["result"].(map[string]any)["appliedCount"] != float64(1) || doc["error"] != nil {
 		t.Errorf("stdout = %s", r.stdout)
 	}
-	if !strings.Contains(r.stderr, "Plan: 1 change examined") {
+	if !strings.Contains(r.stderr, "(1 change examined)") {
 		t.Errorf("the plan was not shown on standard error:\n%s", r.stderr)
 	}
 }

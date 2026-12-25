@@ -106,7 +106,16 @@ func runReplication(ctx context.Context, env *Env, conn *connection, o replicati
 		return transportFailure(ctx, "reading replication", err)
 	}
 	if res.StatusCode() != http.StatusOK {
-		return r.refusal(ctx, "replication", res.HTTPResponse, res.Body)
+		refused := r.refusal(ctx, "replication", res.HTTPResponse, res.Body)
+		// OpenLDAP keeps its replication settings under cn=config, which
+		// a database's rootdn cannot see: the directory answers "No such
+		// object" as if there were none. Say what is needed.
+		if conn.configBindDN == "" && configTreeHidden(res.Body) {
+			refused.Message += "\n  OpenLDAP keeps replication settings under cn=config, which this login " +
+				"cannot read. Give --config-bind-dn (such as cn=admin,cn=config) with " +
+				configBindPasswordEnv + " or --config-bind-password-file"
+		}
+		return refused
 	}
 	if res.JSON200 == nil {
 		return failf("unexpected_response", "Alder answered with something that is not a replication report")
@@ -129,9 +138,25 @@ func runReplication(ctx context.Context, env *Env, conn *connection, o replicati
 	}, func(*os.File) error { return nil }); err != nil {
 		return err
 	}
-	writef(env.Stderr, "Read the replication of %s (%s, %d suffixes) to %s\n",
-		safe(doc.Server), safe(string(doc.Report.Role)), len(doc.Report.Suffixes), o.output)
+	writef(env.Stderr, "Read the replication of %s (%s, %s) to %s\n",
+		safe(doc.Server), safe(string(doc.Report.Role)), plural(len(doc.Report.Suffixes), "suffix", "suffixes"), o.output)
 	return nil
+}
+
+// configTreeHidden is a refusal that reads as the configuration tree being
+// out of this login's sight: not found, or insufficient access.
+func configTreeHidden(body []byte) bool {
+	var e struct {
+		Error    string `json:"error"`
+		LdapCode *int   `json:"ldapCode"`
+	}
+	if json.Unmarshal(body, &e) != nil {
+		return false
+	}
+	if e.LdapCode != nil && (*e.LdapCode == 32 || *e.LdapCode == 50) {
+		return true
+	}
+	return e.Error == "not_found" || e.Error == "forbidden" || e.Error == "insufficient_access"
 }
 
 type replicationCompareOptions struct {

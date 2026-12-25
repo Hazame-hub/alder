@@ -273,7 +273,7 @@ var interruptSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 func argsBetween(minimum, maximum int, what string) cobra.PositionalArgs {
 	return func(_ *cobra.Command, args []string) error {
 		if len(args) < minimum || len(args) > maximum {
-			return usagef("expected %s, got %d argument(s)", what, len(args))
+			return usagef("expected %s, got %s", what, plural(len(args), "argument", "arguments"))
 		}
 		return nil
 	}

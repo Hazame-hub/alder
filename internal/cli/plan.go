@@ -138,7 +138,7 @@ func planExit(env *Env, p apiclient.Plan, detailed bool) error {
 	if n := blocked(p); n > 0 {
 		// The plan is the answer and is already written; this only sets the
 		// exit status, so no second JSON document.
-		writef(env.Stderr, "alder: %d change(s) cannot be applied as written\n", n)
+		writef(env.Stderr, "alder: %s applied as written\n", plural(n, "change cannot be", "changes cannot be"))
 		return &ExitError{Code: ExitNotApplicable}
 	}
 	if detailed && applicable(p) > 0 {
@@ -669,7 +669,7 @@ func applyReviewed(ctx context.Context, env *Env, r *remote, p apiclient.Plan, r
 
 	if n := blocked(p); n > 0 {
 		return &ExitError{Code: ExitNotApplicable, Local: "plan_not_applicable",
-			Message: fmt.Sprintf("not applied: %d change(s) cannot be applied as written, so nothing was written", n)}
+			Message: fmt.Sprintf("not applied: %s applied as written, so nothing was written", plural(n, "change cannot be", "changes cannot be"))}
 	}
 	for _, item := range p.Items {
 		if item.PasswordSuppliedAtApply != nil && *item.PasswordSuppliedAtApply {

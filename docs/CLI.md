@@ -889,8 +889,10 @@ recognises the artifact from its own `format` and `kind`; the client only
 refuses what is not JSON before sending it. See [PREFLIGHT.md](PREFLIGHT.md).
 
 A preflight writes nothing, changes nothing in the file, rewrites no DN and maps
-no attribute or object class. The human report lists every finding that needs
-attention (`--all` lists them all), the capabilities the artifact needs, and
+no attribute or object class. The human report counts every finding by section
+and lists only those that need attention -- prerequisites, incompatible,
+unsupported, unknown -- with one line counting the portable, already present
+and not-migrated ones it left out (`--all` lists them all), the capabilities the artifact needs, and
 what was not evaluated -- access control and server configuration, always.
 `--json` writes the report exactly as Alder answered. `--schema-target` names
 the schema entry a package's definitions would go to, where the server keeps

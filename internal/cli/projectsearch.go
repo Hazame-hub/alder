@@ -271,7 +271,7 @@ func searchJSON(ctx context.Context, env *Env, r *remote, s project.Search) erro
 			safe(s.Name), s.Limit)
 	}
 	if len(page.Referrals) > 0 {
-		writef(env.Stderr, "alder: %s met %d referral(s), not followed\n", safe(s.Name), len(page.Referrals))
+		writef(env.Stderr, "alder: %s met %s, not followed\n", safe(s.Name), plural(len(page.Referrals), "referral", "referrals"))
 	}
 	entries := page.Entries
 	if len(bytes.TrimSpace(entries)) == 0 || string(entries) == "null" {

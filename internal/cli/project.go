@@ -513,13 +513,23 @@ func loadProjectWith(env *Env, path string, load func(string) (*project.Project,
 		// terminal -- or by the CI log, where a line of its own can be a
 		// workflow command. So the whole line goes through safe, newlines
 		// included.
+		//
+		// A YAML library's error is one headline and an indented line per
+		// field; those breaks print as breaks, not as a literal \x0a (see
+		// problemLines).
 		for _, problem := range invalid.Problems {
-			writef(env.Stderr, "%s\n", safe(problem.String()))
+			writef(env.Stderr, "%s\n", problemLines(problem.String()))
+		}
+		// The problems are listed just above; the last line counts them
+		// rather than repeating the one there was.
+		message := "the project is not valid: " + plural(len(invalid.Problems), "problem, listed above", "problems, listed above")
+		if strings.HasSuffix(invalid.Error(), " problems") && !strings.HasSuffix(invalid.Error(), fmt.Sprintf(" %d problems", len(invalid.Problems))) {
+			message = safe(invalid.Error()) + "; the first are listed above"
 		}
 		return nil, &ExitError{
 			Code:    ExitNotApplicable,
 			Local:   "project_invalid",
-			Message: safe(invalid.Error()),
+			Message: message,
 		}
 	case errors.As(err, &tooLarge):
 		// The server would refuse its document; said before anything is

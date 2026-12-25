@@ -181,22 +181,52 @@ func sideLabel(name string, s apiclient.DiffSideSummary) string {
 	return fmt.Sprintf("%s (%s%s)", safe(name), strings.Join(details, ", "), vendor)
 }
 
-func renderPlan(w io.Writer, p apiclient.Plan, showItems bool) {
-	c := p.Counts
-	invalid := deref(c.Invalid)
-	writef(w, "Plan: %s examined\n", plural(c.Examined, "change", "changes"))
-	width := len(fmt.Sprint(maxInt(c.Add, c.Modify, c.Delete, c.Rename, c.SetPassword, c.Unchanged, c.Conflict, invalid)))
-	for _, row := range []struct {
-		n    int
-		name string
-	}{{c.Add, "add"}, {c.Modify, "modify"}, {c.Delete, "delete"}, {c.Rename, "rename"},
-		{c.SetPassword, "set password"}, {c.Unchanged, "unchanged"}, {c.Conflict, "conflict"}, {invalid, "invalid"}} {
-		writef(w, "  %*d %s\n", width, row.n, row.name)
+// planSummary is a plan's counts on one line, the ones that are not zero:
+// "Plan: 2 to add, 1 to modify, 1 unchanged (4 changes examined)."
+func planSummary(c apiclient.PlanCounts) string {
+	parts := nonZero([]counted{{c.Add, "to add"}, {c.Modify, "to modify"}, {c.Delete, "to delete"},
+		{c.Rename, "to rename"}, {c.SetPassword, "password to set"}, {c.Conflict, "conflict"},
+		{deref(c.Invalid), "invalid"}, {c.Unchanged, "unchanged"}})
+	if parts == "" {
+		parts = "nothing to change"
 	}
+	return fmt.Sprintf("Plan: %s (%s examined).", parts, plural(c.Examined, "change", "changes"))
+}
+
+type counted struct {
+	n    int
+	name string
+}
+
+// nonZero lists the counts that are not zero, "2 to add, 1 unchanged".
+func nonZero(counts []counted) string {
+	var parts []string
+	for _, c := range counts {
+		if c.n == 0 {
+			continue
+		}
+		name := c.name
+		if c.n > 1 && name == "password to set" {
+			name = "passwords to set"
+		}
+		if c.n > 1 && name == "conflict" {
+			name = "conflicts"
+		}
+		parts = append(parts, fmt.Sprintf("%d %s", c.n, name))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func renderPlan(w io.Writer, p apiclient.Plan, showItems bool) {
+	writef(w, "%s\n", planSummary(p.Counts))
 
 	if p.Impact != nil {
 		k, m, r := p.Impact.Kinds, p.Impact.Membership, p.Impact.References
-		writef(w, "Touches: %d data, %d schema, %d configuration\n", k.Data, k.Schema, k.Config)
+		// Said only when the plan reaches past entries: "1 data" beside a
+		// plan of one entry tells nobody anything.
+		if k.Schema+k.Config > 0 {
+			writef(w, "Touches: %s\n", nonZero([]counted{{k.Data, "data"}, {k.Schema, "schema"}, {k.Config, "configuration"}}))
+		}
 		if m.Gained+m.Removed > 0 {
 			writef(w, "Membership: %d gained, %d removed, across %s\n", m.Gained, m.Removed, plural(m.Groups, "group", "groups"))
 		}

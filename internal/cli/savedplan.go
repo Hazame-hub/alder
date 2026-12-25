@@ -721,7 +721,8 @@ func membershipKey(changes *[]apiclient.PlanMembershipChange) string {
 // holds reports whether a plan of n saved changes applies each of them.
 func holds(p apiclient.Plan, n int) error {
 	if b := blocked(p); b > 0 {
-		return fmt.Errorf("%d change(s) no longer hold: the directory changed after the plan was made", b)
+		return fmt.Errorf("%s: the directory changed after the plan was made",
+			plural(b, "change no longer holds", "changes no longer hold"))
 	}
 	if a := applicable(p); a != n {
 		return fmt.Errorf("%d of %s would apply: the directory changed after the plan was made", a, plural(n, "change", "changes"))
