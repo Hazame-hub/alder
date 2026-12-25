@@ -961,6 +961,17 @@ spelling of two flags:
   and `--require-signed-labels` refuses them (exit 3). A release before 1.44
   refuses a version 2 envelope as a version it does not read; keep the
   unsigned file for it.
+- **A write overtaken after its baseline was checked is refused as stale.**
+  Two applies of plans made from the same state both succeeded before; now
+  the directory refuses the second, and Alder answers `409 conflict` with
+  `cause: plan_stale` from `POST /changes/apply`, and from
+  `POST /changeset/apply` when the refused change is the first. Later in a
+  set, the refused change's outcome is `failed` with an error of `conflict`
+  and `cause: plan_stale`, and the changes before it were applied, as with
+  any change that stops a set. No new code or field: a client that handles
+  `plan_stale` handles this. What goes on the wire for a guarded change is
+  described in [PLAN.md](PLAN.md#the-check-and-the-write); the LDIF and the
+  playbook are unchanged.
 - **`apply` without a terminal and without `--yes` plans before refusing**,
   and exits 0 when there is nothing to apply; with something to apply it
   still exits 5 and writes nothing. Ctrl+C at the confirmation exits 5, and
