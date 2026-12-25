@@ -181,6 +181,7 @@ export function ChangesetView({
       void queryClient.invalidateQueries({ queryKey: ["entry"] });
       void queryClient.invalidateQueries({ queryKey: ["tree"] });
       void queryClient.invalidateQueries({ queryKey: ["search"] });
+      void queryClient.invalidateQueries({ queryKey: ["references"] });
       // Keep what did not apply, in order. The basket ends up holding exactly
       // the work still to do.
       changeset.removeApplied(appliedIds(res, run));

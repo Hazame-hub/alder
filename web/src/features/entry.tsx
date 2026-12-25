@@ -71,6 +71,7 @@ import { configPlace, inConfigTree } from "@/lib/config-tree";
 import { AddAttribute, AttributeEditor, type ConfigMark } from "@/components/attribute-editor";
 import { computeMods, snapshot, type Draft } from "@/lib/mods";
 import { CreateEntryDialog } from "@/features/create-entry";
+import { MemberOfSection } from "@/features/member-of";
 import { CopyButton, LdifBlock } from "@/components/ldif-block";
 import { safeText } from "@/lib/display";
 import { changeset } from "@/lib/changeset";
@@ -220,7 +221,11 @@ export function EntryPanel({
             onNavigate={onNavigate}
           />
         ) : (
-          <EntryReader entry={data} onNavigate={onNavigate} />
+          <>
+            {/* Groups that name a person, with Add to group: features/member-of. */}
+            <MemberOfSection entry={data} readOnly={readOnly} onNavigate={onNavigate} />
+            <EntryReader entry={data} onNavigate={onNavigate} />
+          </>
         )}
       </div>
     </div>
