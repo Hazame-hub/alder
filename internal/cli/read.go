@@ -45,7 +45,7 @@ func searchCmd(env *Env) *cobra.Command {
 		Args: argsBetween(1, 1, "one filter, such as '(uid=alice)'"),
 	}, func(ctx context.Context, args []string) error {
 		return runRead(ctx, env, &conn, o, searchSpec{name: args[0], base: o.base, scope: o.scope,
-			filter: args[0], attributes: o.attributes, limit: o.limit}, false)
+			filter: args[0], attributes: o.attributes, limit: o.limit})
 	})
 	conn.registerAPI(cmd)
 	conn.registerDirectory(cmd)
@@ -75,7 +75,7 @@ func getCmd(env *Env) *cobra.Command {
 		Args: argsBetween(1, 1, "one DN"),
 	}, func(ctx context.Context, args []string) error {
 		return runRead(ctx, env, &conn, o, searchSpec{name: args[0], base: args[0], scope: "base",
-			filter: "(objectClass=*)", attributes: o.attributes, limit: 1}, true)
+			filter: "(objectClass=*)", attributes: o.attributes, limit: 1, single: true})
 	})
 	conn.registerAPI(cmd)
 	conn.registerDirectory(cmd)
@@ -86,7 +86,7 @@ func getCmd(env *Env) *cobra.Command {
 	return cmd
 }
 
-func runRead(ctx context.Context, env *Env, conn *connection, o readOptions, s searchSpec, single bool) (err error) {
+func runRead(ctx context.Context, env *Env, conn *connection, o readOptions, s searchSpec) (err error) {
 	defer func() { err = asJSON(env, o.json, err) }()
 	if strings.TrimSpace(s.base) == "" {
 		return usagef("--base is required: the DN to search below")
@@ -117,10 +117,14 @@ func runRead(ctx context.Context, env *Env, conn *connection, o readOptions, s s
 	}
 	// A script asking for one entry wants "not there" as an answer of its
 	// own, not as a failure among others.
-	if single && refusedAs(err, "not_found") {
-		return notApplicable("not_found", "there is no entry at %s", safe(s.base))
+	if s.single && refusedAs(err, "not_found") {
+		return noEntry(s)
 	}
 	return err
+}
+
+func noEntry(s searchSpec) *ExitError {
+	return notApplicable("not_found", "there is no entry at %s", safe(s.base))
 }
 
 // refusedAs reports an error that is Alder's refusal with that code.

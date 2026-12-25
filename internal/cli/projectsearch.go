@@ -147,6 +147,9 @@ type searchSpec struct {
 	filter     string
 	attributes []string
 	limit      int
+	// single is alder get: one entry asked for by DN, where matching
+	// nothing is "no such entry" (exit 3) rather than an empty answer.
+	single bool
 }
 
 func specOf(s project.Search) searchSpec {
@@ -213,6 +216,9 @@ func searchLDIF(ctx context.Context, env *Env, r *remote, s searchSpec) error {
 		// to be sure that is what it was.
 		if res.StatusCode == http.StatusBadRequest {
 			if matched, checkErr := searchMatches(ctx, r, s); checkErr == nil && !matched {
+				if s.single {
+					return noEntry(s)
+				}
 				writef(env.Stderr, "alder: %s matched no entry\n", safe(s.name))
 				return nil
 			}
@@ -293,6 +299,9 @@ func searchJSON(ctx context.Context, env *Env, r *remote, s searchSpec) error {
 	entries := page.Entries
 	if len(bytes.TrimSpace(entries)) == 0 || string(entries) == "null" {
 		entries = json.RawMessage("[]")
+	}
+	if s.single && string(bytes.TrimSpace(entries)) == "[]" {
+		return noEntry(s)
 	}
 	if err := writeDocument(env.Stdout, entries); err != nil {
 		return failf("output", "cannot write to standard output: %v", err)
