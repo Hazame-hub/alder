@@ -5,6 +5,7 @@ import { bench } from "@/lib/snapshot-bench";
 import { navigate } from "@/lib/navigate";
 import {
   AlertTriangle,
+  ChevronLeft,
   List as ListIcon,
   Loader2,
   Pencil,
@@ -220,9 +221,17 @@ export function SchemaBrowser({ initialQuery }: { initialQuery?: string } = {}) 
     );
   }
 
+  // Below md the list and the detail take turns rather than sharing the
+  // width: a fixed 320 pixel list left a phone's detail pane about 70 pixels,
+  // and the counts on the overview were drawn on top of each other.
   return (
     <div className="flex h-full min-h-0">
-      <div className="flex w-80 shrink-0 flex-col border-r border-border">
+      <div
+        className={cn(
+          "w-full shrink-0 flex-col border-border md:flex md:w-64 md:border-r lg:w-80",
+          selected ? "hidden" : "flex",
+        )}
+      >
         <div className="space-y-2 border-b border-border p-3">
           <Tabs value={section} onValueChange={(v) => setSection(v as Section)}>
             <TabsList className="grid w-full grid-cols-4">
@@ -289,7 +298,15 @@ export function SchemaBrowser({ initialQuery }: { initialQuery?: string } = {}) 
         />
       </div>
 
-      <div className="min-w-0 flex-1 overflow-y-auto">
+      <div className={cn("min-w-0 flex-1 overflow-y-auto", selected ? "block" : "hidden md:block")}>
+        {selected ? (
+          <div className="border-b border-border px-3 py-1.5 md:hidden">
+            <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>
+              <ChevronLeft />
+              Back to the list
+            </Button>
+          </div>
+        ) : null}
         {selected ? (
           section === "attributeTypes" ? (
               <AttributeTypeDetailPane
