@@ -221,6 +221,18 @@ export ALDER_BIND_DN=cn=admin,dc=alder,dc=test
 export ALDER_BIND_PASSWORD=alder-admin
 ```
 
+Read one entry first. `alder get` prints it as plain LDIF, `objectClass`
+first and the rest in a stable order; `--json` gives
+`{"dn": …, "attributes": {…}}` for a script, and `alder search FILTER --base DN`
+does the same for every entry a filter matches:
+
+```console
+$ alder get uid=user0004,ou=people,dc=alder,dc=test --attributes cn,loginShell
+dn: uid=user0004,ou=people,dc=alder,dc=test
+cn: Erin Adler
+loginShell: /bin/bash
+```
+
 Capture a subtree, change one entry behind Alder's back, and compare:
 
 ```console
@@ -236,6 +248,7 @@ $ alder diff people.json @live
     0 renamed
   304 unchanged
     0 unknown
+Compared byte for byte, with no shared equality rule: alderBadgePhoto
 
 modified  uid=user0004,ou=people,dc=alder,dc=test
   loginShell
