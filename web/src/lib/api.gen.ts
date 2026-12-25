@@ -2560,7 +2560,12 @@ export interface components {
             namingContexts: string[];
             schemaEntry?: string;
             schemaWritable: boolean;
-            /** @description Source and target name different products. Metadata only; no finding follows from it. */
+            /**
+             * @description Source and target name different products. False when either
+             *     names none (a change package records its source only when asked
+             *     to): unknown is not different. Metadata only; no finding follows
+             *     from it.
+             */
             crossVendor: boolean;
         };
         /** @description A target capability this source needs. Capabilities it does not need are not listed. */

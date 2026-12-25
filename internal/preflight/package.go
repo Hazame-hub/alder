@@ -52,7 +52,8 @@ func targetInfo(caps directory.Capabilities, sourceVendor string) TargetInfo {
 	if info.NamingContexts == nil {
 		info.NamingContexts = []string{}
 	}
-	info.CrossVendor = sourceVendor == "" || caps.VendorName == "" || !strings.EqualFold(sourceVendor, caps.VendorName)
+	source, target := strings.TrimSpace(sourceVendor), strings.TrimSpace(caps.VendorName)
+	info.CrossVendor = source != "" && target != "" && !strings.EqualFold(source, target)
 	return info
 }
 

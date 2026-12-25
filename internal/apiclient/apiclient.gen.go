@@ -5503,7 +5503,10 @@ type PreflightSourceRef struct {
 
 // PreflightTarget defines model for PreflightTarget.
 type PreflightTarget struct {
-	// CrossVendor Source and target name different products. Metadata only; no finding follows from it.
+	// CrossVendor Source and target name different products. False when either
+	// names none (a change package records its source only when asked
+	// to): unknown is not different. Metadata only; no finding follows
+	// from it.
 	CrossVendor    bool     `json:"crossVendor"`
 	NamingContexts []string `json:"namingContexts"`
 	SchemaEntry    *string  `json:"schemaEntry,omitempty"`

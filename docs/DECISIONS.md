@@ -7613,3 +7613,13 @@ without it, leaving the dangling reference the cleanup was offered to prevent.
   leaves the attribute empty.
 - Not changed here: "Apply N of M" itself, for sets staged by hand. The set the
   cleanup builds can no longer contain the invalid item.
+
+### 2026-12-25 — preflight: an unrecorded source is unknown, not a different product
+
+N4 of the 2026-12-25 UI review: every change package preflighted against the
+server it was made on said "Source and target are different products". A
+package records its source product only when asked (`recordSource`,
+`--record-source`), as CHANGE-PACKAGES.md says, and preflight counted the
+missing name as a difference. `crossVendor` is now true only when both sides
+name a product and the names differ. The default stays off: provenance is
+opt-in by design, and turning it on is a format-policy decision, not a fix.

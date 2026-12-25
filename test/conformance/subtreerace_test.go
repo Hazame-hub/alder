@@ -192,3 +192,22 @@ func TestAReferenceThatIsTheLastRequiredValueIsFlagged(t *testing.T) {
 		wantPlanActions(t, p, want)
 	})
 }
+
+// N4 of the 2026-12-25 review: a package that does not record its source
+// (the default) preflighted against the server it was made on is not "a
+// different product". Recording the source keeps the comparison. Nothing is
+// written: building and preflighting a package only read.
+func TestAPackageWithoutItsSourceIsNotADifferentProduct(t *testing.T) {
+	eachServer(t, func(t *testing.T, s server, _ directory.Session) {
+		client, base := alder(t, s)
+		title := "fix3 preflight"
+		changes := []api.ChangeRequest{decodeInto[api.ChangeRequest](t, httpResult{body: ouChange("ou=never-applied,"+fix3Root, "never-applied")})}
+		for _, record := range []bool{false, true} {
+			doc := buildPackageWith(t, client, base, api.PackageBuildRequest{Title: &title, Changes: changes, RecordSource: &record})
+			r := preflightOverHTTP(t, client, base, doc, "")
+			if r.Target.CrossVendor {
+				t.Errorf("recordSource %v: called a different product on the server it was made on", record)
+			}
+		}
+	})
+}

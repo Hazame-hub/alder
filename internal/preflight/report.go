@@ -327,8 +327,11 @@ type TargetInfo struct {
 	NamingContexts []string `json:"namingContexts"`
 	SchemaEntry    string   `json:"schemaEntry,omitempty"`
 	SchemaWritable bool     `json:"schemaWritable"`
-	// CrossVendor reports that source and target name different products, or
-	// that one names none. It is metadata: no finding follows from it.
+	// CrossVendor reports that source and target name different products. A
+	// side that names none is unknown, not different: a change package records
+	// its source only when asked to, and "different products" against the
+	// server it was made on was a false statement (N4 of the 2026-12-25
+	// review). It is metadata: no finding follows from it.
 	CrossVendor bool `json:"crossVendor"`
 }
 
