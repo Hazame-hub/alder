@@ -1532,7 +1532,11 @@ func (s *Server) ExportLdif(c *fiber.Ctx, params ExportLdifParams) error {
 		if !blank() {
 			return
 		}
-		w.WriteComment(fmt.Sprintf("%d entries", written))
+		if written == 1 {
+			w.WriteComment("1 entry")
+		} else {
+			w.WriteComment(fmt.Sprintf("%d entries", written))
+		}
 		if len(heldOrder) > 0 {
 			// Named, not counted. "3 values withheld" tells an operator
 			// restoring from this file nothing about what will be missing

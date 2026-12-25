@@ -111,9 +111,7 @@ func runReplication(ctx context.Context, env *Env, conn *connection, o replicati
 		// a database's rootdn cannot see: the directory answers "No such
 		// object" as if there were none. Say what is needed.
 		if conn.configBindDN == "" && configTreeHidden(res.Body) {
-			refused.Message += "\n  OpenLDAP keeps replication settings under cn=config, which this login " +
-				"cannot read. Give --config-bind-dn (such as cn=admin,cn=config) with " +
-				configBindPasswordEnv + " or --config-bind-password-file"
+			refused.Message += "\n  " + configBindAdvice("replication settings")
 		}
 		return refused
 	}
@@ -143,8 +141,17 @@ func runReplication(ctx context.Context, env *Env, conn *connection, o replicati
 	return nil
 }
 
+// configBindAdvice names the flags that give a configuration bind, for a
+// refusal that reads as the configuration tree being out of sight.
+func configBindAdvice(what string) string {
+	return "OpenLDAP keeps " + what + " under cn=config, which this login cannot read. " +
+		"Give --config-bind-dn (such as cn=admin,cn=config) with " +
+		configBindPasswordEnv + " or --config-bind-password-file"
+}
+
 // configTreeHidden is a refusal that reads as the configuration tree being
-// out of this login's sight: not found, or insufficient access.
+// out of this login's sight: Alder's config_model_unavailable, not found, or
+// insufficient access.
 func configTreeHidden(body []byte) bool {
 	var e struct {
 		Error    string `json:"error"`
@@ -156,7 +163,8 @@ func configTreeHidden(body []byte) bool {
 	if e.LdapCode != nil && (*e.LdapCode == 32 || *e.LdapCode == 50) {
 		return true
 	}
-	return e.Error == "not_found" || e.Error == "forbidden" || e.Error == "insufficient_access"
+	return e.Error == string(apiclient.ErrorErrorConfigModelUnavailable) ||
+		e.Error == "not_found" || e.Error == "forbidden" || e.Error == "insufficient_access"
 }
 
 type replicationCompareOptions struct {

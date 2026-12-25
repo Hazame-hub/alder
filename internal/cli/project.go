@@ -78,33 +78,80 @@ func projectValidateCmd(env *Env) *cobra.Command {
 			"number found is said.\n\n" +
 			"Every problem is listed, not only the first. The schema is not checked: it\n" +
 			"belongs to a directory, which is what alder project plan is for.\n\n" +
+			"--json writes {\"valid\": true, \"file\", \"entries\", \"managed\", \"environments\",\n" +
+			"\"searches\", \"rebase\"}; a project that is not valid writes the error\n" +
+			"document, with every problem under \"problems\" as {file, line, message}.\n\n" +
 			"Exit status: 0 valid, 3 not valid, 7 usage, 8 a file could not be read.",
 		Args: argsBetween(0, 0, "no arguments; name the project with --project"),
 	}, func(_ context.Context, _ []string) error {
-		p, err := loadProject(env, o.path)
-		if err != nil {
-			return err
-		}
-		writef(env.Stdout, "%s: valid. %s in %s; environments: %s\n",
-			safe(p.File), plural(p.Entries(), "entry", "entries"),
-			plural(len(p.Managed), "managed subtree", "managed subtrees"),
-			safe(strings.Join(p.EnvironmentNames(), ", ")))
-		if len(p.Searches) > 0 {
-			writef(env.Stdout, "  %s: %s\n", plural(len(p.Searches), "saved search", "saved searches"),
-				safe(strings.Join(p.SearchNames(), ", ")))
-		}
-		// Said here too, so a review of the project sees which environments
-		// will not hold the names the files are written with.
-		for _, name := range p.EnvironmentNames() {
-			if from, to, ok := p.Rebasing(name); ok {
-				writef(env.Stdout, "  environment %s: suffix %s -> %s\n", safe(name), safe(from.String()), safe(to.String()))
-			}
-		}
-		return nil
+		return runProjectValidate(env, o)
 	})
 	o.registerPath(cmd)
-	envflags.Exclude(cmd.Flags(), "project")
+	cmd.Flags().BoolVar(&o.json, "json", false, "write JSON to standard output")
+	envflags.Exclude(cmd.Flags(), "project", "json")
 	return cmd
+}
+
+// validation is project validate --json: what the project holds, or, as the
+// error document, every problem with it.
+type validation struct {
+	Valid        bool              `json:"valid"`
+	File         string            `json:"file"`
+	Entries      int               `json:"entries"`
+	Managed      []string          `json:"managed"`
+	Environments []string          `json:"environments"`
+	Searches     []string          `json:"searches"`
+	Rebase       []validatedRebase `json:"rebase,omitempty"`
+}
+
+type validatedRebase struct {
+	Environment string `json:"environment"`
+	From        string `json:"from"`
+	To          string `json:"to"`
+}
+
+func runProjectValidate(env *Env, o projectOptions) (err error) {
+	defer func() { err = asJSON(env, o.json, err) }()
+	p, err := loadProject(env, o.path)
+	if err != nil {
+		return err
+	}
+	if o.json {
+		v := validation{Valid: true, File: p.File, Entries: p.Entries(), Managed: []string{},
+			Environments: p.EnvironmentNames(), Searches: append([]string{}, p.SearchNames()...)}
+		for _, st := range p.Managed {
+			v.Managed = append(v.Managed, st.Base.String())
+		}
+		for _, name := range p.EnvironmentNames() {
+			if from, to, ok := p.Rebasing(name); ok {
+				v.Rebase = append(v.Rebase, validatedRebase{Environment: name, From: from.String(), To: to.String()})
+			}
+		}
+		doc, err := json.Marshal(v)
+		if err != nil {
+			return failf("output", "cannot encode the result: %v", err)
+		}
+		if err := writeDocument(env.Stdout, doc); err != nil {
+			return failf("output", "cannot write to standard output: %v", err)
+		}
+		return nil
+	}
+	writef(env.Stdout, "%s: valid. %s in %s; environments: %s\n",
+		safe(p.File), plural(p.Entries(), "entry", "entries"),
+		plural(len(p.Managed), "managed subtree", "managed subtrees"),
+		safe(strings.Join(p.EnvironmentNames(), ", ")))
+	if len(p.Searches) > 0 {
+		writef(env.Stdout, "  %s: %s\n", plural(len(p.Searches), "saved search", "saved searches"),
+			safe(strings.Join(p.SearchNames(), ", ")))
+	}
+	// Said here too, so a review of the project sees which environments
+	// will not hold the names the files are written with.
+	for _, name := range p.EnvironmentNames() {
+		if from, to, ok := p.Rebasing(name); ok {
+			writef(env.Stdout, "  environment %s: suffix %s -> %s\n", safe(name), safe(from.String()), safe(to.String()))
+		}
+	}
+	return nil
 }
 
 func projectPlanCmd(env *Env) *cobra.Command {
@@ -526,10 +573,15 @@ func loadProjectWith(env *Env, path string, load func(string) (*project.Project,
 		if strings.HasSuffix(invalid.Error(), " problems") && !strings.HasSuffix(invalid.Error(), fmt.Sprintf(" %d problems", len(invalid.Problems))) {
 			message = safe(invalid.Error()) + "; the first are listed above"
 		}
+		problems := make([]problemDoc, 0, len(invalid.Problems))
+		for _, problem := range invalid.Problems {
+			problems = append(problems, problemDoc{File: problem.File, Line: problem.Line, Message: problem.Message})
+		}
 		return nil, &ExitError{
-			Code:    ExitNotApplicable,
-			Local:   "project_invalid",
-			Message: message,
+			Code:     ExitNotApplicable,
+			Local:    "project_invalid",
+			Message:  message,
+			Problems: problems,
 		}
 	case errors.As(err, &tooLarge):
 		// The server would refuse its document; said before anything is

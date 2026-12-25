@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/hazame-hub/alder/internal/session"
 )
 
 func TestPlanSendsTheDocumentAsItIsWithTheModeAsked(t *testing.T) {
@@ -360,4 +362,24 @@ func TestPlanDetailedExitcode(t *testing.T) {
 	file := writeTemp(t, t.TempDir(), "a.ldif", restoreLDIF)
 	expectCode(t, s.run(t, runOpts{}, "plan", file), ExitOK)
 	expectCode(t, s.run(t, runOpts{}, "plan", file, "--detailed-exitcode"), ExitPending)
+}
+
+// A server started with --read-only says so when the session opens; the
+// apply is refused before the question, not after a yes.
+func TestApplyOnAReadOnlyServerIsRefusedBeforeAsking(t *testing.T) {
+	s := applyStub(t, planJSON(t, counts{modify: 1}, exactModify("b0")))
+	s.on("POST /api/v1/session", func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: session.CookieNameInsecure, Value: "stub-session", Path: "/"})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"connected":true,"readOnly":true}`)
+	})
+	r := s.run(t, runOpts{interactive: true, stdin: "y\n"}, "apply", writeTemp(t, t.TempDir(), "a.ldif", restoreLDIF))
+	expectCode(t, r, ExitFailed)
+	if strings.Contains(r.stderr, "[y/N]") || !strings.Contains(r.stderr, "read-only") {
+		t.Errorf("stderr = %s", r.stderr)
+	}
+	if len(s.called("POST /api/v1/changeset/apply")) != 0 {
+		t.Fatal("sent an apply to a read-only server")
+	}
 }

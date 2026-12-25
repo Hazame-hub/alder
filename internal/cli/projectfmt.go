@@ -3,7 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
-	"github.com/hazame-hub/alder/internal/project"
+	"encoding/json"
 	"os"
 	"path/filepath"
 
@@ -11,12 +11,14 @@ import (
 
 	"github.com/hazame-hub/alder/internal/envflags"
 	"github.com/hazame-hub/alder/internal/ldif"
+	"github.com/hazame-hub/alder/internal/project"
 )
 
 func projectFmtCmd(env *Env) *cobra.Command {
 	var (
-		path  string
-		check bool
+		path   string
+		check  bool
+		asJSON bool
 	)
 	cmd := command(env, &cobra.Command{
 		Use:   "fmt",
@@ -32,20 +34,24 @@ func projectFmtCmd(env *Env) *cobra.Command {
 			"file's new form is read back and checked to say exactly what the old one\n" +
 			"said before anything is written, and a file is replaced whole or not at all.\n" +
 			"Nothing connects to a directory.\n\n" +
-			"The files it rewrote are listed. --check writes nothing and lists the files\n" +
-			"that are not in canonical form, for a CI job or a pre-commit hook.\n\n" +
+			"The files it rewrote are listed, and a line on standard error counts them.\n" +
+			"--check writes nothing and lists the files that are not in canonical form,\n" +
+			"for a CI job or a pre-commit hook. --json writes {\"files\": N, \"changed\":\n" +
+			"[FILE, ...], \"written\": BOOL} instead: the files that were rewritten, or\n" +
+			"with --check that are not canonical.\n\n" +
 			"Exit status: 0 formatted, or with --check already canonical; 1 with --check,\n" +
 			"some file is not; 3 the project is not valid; 7 usage; 8 a file could not be\n" +
 			"read or written.",
 		Args: argsBetween(0, 0, "no arguments; name the project with --project"),
 	}, func(_ context.Context, _ []string) error {
-		return runProjectFmt(env, path, check)
+		return runProjectFmt(env, path, check, asJSON)
 	})
 	f := cmd.Flags()
 	f.StringVar(&path, "project", "",
 		"the project: its directory or its alder.yaml (default: the current directory)")
 	f.BoolVar(&check, "check", false, "write nothing; list the files that are not canonical and exit 1 if any is not")
-	envflags.Exclude(f, "project", "check")
+	f.BoolVar(&asJSON, "json", false, "write JSON to standard output")
+	envflags.Exclude(f, "project", "check", "json")
 	return cmd
 }
 
@@ -56,7 +62,15 @@ type fmtFile struct {
 	mode        os.FileMode
 }
 
-func runProjectFmt(env *Env, path string, check bool) error {
+// fmtResult is project fmt --json.
+type fmtResult struct {
+	Files   int      `json:"files"`
+	Changed []string `json:"changed"`
+	Written bool     `json:"written"`
+}
+
+func runProjectFmt(env *Env, path string, check, jsonMode bool) (err error) {
+	defer func() { err = asJSON(env, jsonMode, err) }()
 	// Formatting makes no plan, so a project over MaxRecords is still read.
 	p, err := loadProjectWith(env, path, project.LoadAnySize)
 	if err != nil {
@@ -65,8 +79,10 @@ func runProjectFmt(env *Env, path string, check bool) error {
 	// Every file is formatted before any is written, so a file that cannot
 	// be formatted leaves the whole project as it was.
 	var changed []fmtFile
+	files := 0
 	for _, st := range p.Managed {
 		for _, rel := range st.Files {
+			files++
 			shown := p.Path(filepath.FromSlash(rel))
 			// Load has already refused a symlink that leaves the project.
 			// One that stays inside is written through, at its target, so it
@@ -99,9 +115,34 @@ func runProjectFmt(env *Env, path string, check bool) error {
 				return failf("output", "cannot write %s: %s", safe(f.shown), safe(err.Error()))
 			}
 		}
-		// A file name is the repository's, and safe for the reason
-		// loadProject's problems are.
-		writef(env.Stdout, "%s\n", safe(f.shown))
+		if !jsonMode {
+			// A file name is the repository's, and safe for the reason
+			// loadProject's problems are.
+			writef(env.Stdout, "%s\n", safe(f.shown))
+		}
+	}
+	if jsonMode {
+		res := fmtResult{Files: files, Changed: []string{}, Written: !check && len(changed) > 0}
+		for _, f := range changed {
+			res.Changed = append(res.Changed, f.shown)
+		}
+		doc, err := json.Marshal(res)
+		if err != nil {
+			return failf("output", "cannot encode the result: %v", err)
+		}
+		if err := writeDocument(env.Stdout, doc); err != nil {
+			return failf("output", "cannot write to standard output: %v", err)
+		}
+	} else {
+		switch {
+		case len(changed) == 0:
+			writef(env.Stderr, "alder: %s already in canonical form\n", plural(files, "LDIF file is", "LDIF files are"))
+		case check:
+			writef(env.Stderr, "alder: %s of %d not in canonical form; alder project fmt rewrites it\n",
+				plural(len(changed), "file is", "files are"), files)
+		default:
+			writef(env.Stderr, "alder: rewrote %s of %d\n", plural(len(changed), "file", "files"), files)
+		}
 	}
 	if check && len(changed) > 0 {
 		return &ExitError{Code: ExitDifferences}

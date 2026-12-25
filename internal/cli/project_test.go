@@ -663,3 +663,49 @@ func TestProjectFmtReadsAProjectTooLargeToPlan(t *testing.T) {
 		t.Errorf("validate did not refuse the size:\n%s", r.stderr)
 	}
 }
+
+func TestProjectValidateJSON(t *testing.T) {
+	s := newStub(t)
+	dir := writeProject(t, s, nil)
+	r := s.run(t, projectRun, "project", "validate", "--project", dir, "--json")
+	expectCode(t, r, ExitOK)
+	doc := oneJSONDocument(t, r.stdout)
+	if doc["valid"] != true || doc["entries"] != float64(2) {
+		t.Errorf("stdout: %s", r.stdout)
+	}
+
+	dir = writeProject(t, s, map[string]string{"people/bob.ldif": projectBob + "userPassword: {SSHA}x\n"})
+	r = s.run(t, projectRun, "project", "validate", "--project", dir, "--json")
+	expectCode(t, r, ExitNotApplicable)
+	doc = oneJSONDocument(t, r.stdout)
+	e, _ := doc["error"].(map[string]any)
+	problems, _ := e["problems"].([]any)
+	if e["error"] != "project_invalid" || len(problems) != 1 {
+		t.Fatalf("stdout: %s", r.stdout)
+	}
+	p := problems[0].(map[string]any)
+	if p["file"] != "people/bob.ldif" || p["line"] != float64(1) || !strings.Contains(p["message"].(string), "userPassword") {
+		t.Errorf("problem: %v", p)
+	}
+}
+
+func TestProjectFmtJSONAndItsCount(t *testing.T) {
+	s := newStub(t)
+	messy := "dn: uid=alice, ou=people, dc=alder, dc=test\nobjectClass:inetOrgPerson\nuid: alice\ncn: Alice\nsn: A\n"
+	dir := writeProject(t, s, map[string]string{"people/alice.ldif": messy})
+	alice := filepath.Join(dir, "people", "alice.ldif")
+	r := s.run(t, projectRun, "project", "fmt", "--project", dir, "--check", "--json")
+	expectCode(t, r, ExitDifferences)
+	doc := oneJSONDocument(t, r.stdout)
+	changed, _ := doc["changed"].([]any)
+	if doc["written"] != false || len(changed) != 1 || changed[0] != alice {
+		t.Errorf("stdout: %s", r.stdout)
+	}
+	r = s.run(t, projectRun, "project", "fmt", "--project", dir)
+	expectCode(t, r, ExitOK)
+	r = s.run(t, projectRun, "project", "fmt", "--project", dir, "--check")
+	expectCode(t, r, ExitOK)
+	if r.stdout != "" || !strings.Contains(r.stderr, "already in canonical form") {
+		t.Errorf("stdout %q stderr %q", r.stdout, r.stderr)
+	}
+}
