@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -785,6 +786,25 @@ func sessionScope(sess *session.Session) []byte {
 type verifiedRead struct {
 	entry *directory.Entry
 	attrs []string
+	// guard is how the change goes on the wire so that the directory itself
+	// refuses it if the entry moves after this check. See plan.GuardFor.
+	guard plan.Guard
+}
+
+// withoutAttribute is a shallow copy of an entry without one attribute.
+func withoutAttribute(e *directory.Entry, name string) *directory.Entry {
+	out := directory.NewEntry(e.DN)
+	for _, k := range e.Order {
+		if !strings.EqualFold(k, name) {
+			out.Set(k, e.Attributes[k])
+		}
+	}
+	for k, v := range e.Attributes {
+		if _, ok := out.Attributes[k]; !ok && !strings.EqualFold(k, name) {
+			out.Set(k, v)
+		}
+	}
+	return out
 }
 
 // checkPlannedChanges also re-checks every expectation, refuses one that
@@ -834,6 +854,9 @@ func (s *Server) checkPlannedChanges(
 
 	var stale, mismatched []ErrorAffected
 	planner := s.planner.ForSession(sessionScope(sess))
+	caps := sess.Conn.Capabilities()
+	_, asserting := sess.Conn.(directory.AssertingApplier)
+	asserting = asserting && caps.Assertion
 	reads = make([]*verifiedRead, len(requests))
 	for i, req := range requests {
 		if req.Baseline == nil || *req.Baseline == "" {
@@ -843,11 +866,42 @@ func (s *Server) checkPlannedChanges(
 		if extra != nil {
 			more = extra(records[i])
 		}
+		// Only an entry of the data gets a guard. The schema and the
+		// configuration are written through their own targets, whose values
+		// a deletion by value would have to match the way the server stores
+		// them, and they are not what two administrators race on.
+		guarded := targetKind(caps, records[i].DN) == PlanTargetData
+		// The change sequence number is read in the same read the baseline
+		// is checked against, never separately: read afterwards, it could
+		// describe a change made after the check, and asserting it would
+		// then let exactly that change be overwritten.
+		version := guarded && asserting && !slices.ContainsFunc(more, func(a string) bool {
+			return strings.EqualFold(a, plan.ChangeVersionAttribute)
+		})
+		if version {
+			more = append(slices.Clone(more), plan.ChangeVersionAttribute)
+		}
 		live, read, verifyErr := planner.VerifyRead(ctx, planReader{sess.Conn}, sch, records[i],
 			plan.Baseline(*req.Baseline), expects[i], more)
 		switch {
 		case verifyErr == nil:
-			reads[i] = &verifiedRead{entry: live, attrs: read}
+			v := &verifiedRead{entry: live, attrs: read, guard: plan.Guard{Record: records[i]}}
+			if guarded {
+				guardSchema := sch
+				if guardSchema == nil && records[i].Type == directory.ChangeModify {
+					// Cached by the driver; only an expectation needed it
+					// before, and a self-checking modify needs it to know
+					// which values can be deleted by value.
+					guardSchema, _ = sess.Conn.Schema(ctx)
+				}
+				v.guard = plan.GuardFor(records[i], live, guardSchema, asserting)
+			}
+			if version && live != nil {
+				// Read for the guard alone: nothing downstream -- a recovery
+				// bundle derived from this read, say -- should carry it.
+				v.entry = withoutAttribute(live, plan.ChangeVersionAttribute)
+			}
+			reads[i] = v
 		case plan.IsMismatch(verifyErr):
 			mismatched = append(mismatched, ErrorAffected{Index: i, Dn: records[i].DN.String()})
 		case plan.IsStale(verifyErr):
@@ -869,17 +923,24 @@ func (s *Server) checkPlannedChanges(
 			Affected: &mismatched,
 		}, fiber.StatusBadRequest, nil, nil
 	case len(stale) > 0:
-		return &Error{
-			// conflict, as in 1.4, so a client switching on it keeps working;
-			// the precision rides in cause.
-			Error:   ErrorErrorConflict,
-			Cause:   ptr(ErrorCausePlanStale),
-			Message: "The directory has changed since this was planned, so nothing was applied.",
-			Detail: ptr(fmt.Sprintf("%d change(s) depended on something that has since been changed "+
-				"by somebody else, starting with change %d (%s). Plan again to see what these "+
-				"changes would do now.", len(stale), stale[0].Index+1, stale[0].Dn)),
-			Affected: &stale,
-		}, fiber.StatusConflict, nil, nil
+		return staleRefusal(stale), fiber.StatusConflict, nil, nil
 	}
 	return nil, 0, reads, nil
+}
+
+// staleRefusal is the answer to a plan whose baseline no longer holds, whether
+// the check before the first write found it or the directory refused a write
+// for it.
+func staleRefusal(stale []ErrorAffected) *Error {
+	return &Error{
+		// conflict, as in 1.4, so a client switching on it keeps working;
+		// the precision rides in cause.
+		Error:   ErrorErrorConflict,
+		Cause:   ptr(ErrorCausePlanStale),
+		Message: "The directory has changed since this was planned, so nothing was applied.",
+		Detail: ptr(fmt.Sprintf("%d change(s) depended on something that has since been changed "+
+			"by somebody else, starting with change %d (%s). Plan again to see what these "+
+			"changes would do now.", len(stale), stale[0].Index+1, stale[0].Dn)),
+		Affected: &stale,
+	}
 }

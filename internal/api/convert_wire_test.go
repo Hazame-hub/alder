@@ -32,6 +32,9 @@ var notOnTheWire = map[string]string{
 		"the browser never needs to know how the attributes were requested",
 	"SupportedLDAPVersion": "every server Alder targets answers 3, so it " +
 		"distinguishes nothing and would be a row of trivia",
+	"Assertion": "decides how the server guards a write against a change made after " +
+		"its baseline was checked; the browser does nothing differently, and the OID " +
+		"is already in supportedControls for anyone reading the server's capabilities",
 }
 
 func TestEveryCapabilityEitherCrossesTheWireOrSaysWhyNot(t *testing.T) {
