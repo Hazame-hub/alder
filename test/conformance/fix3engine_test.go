@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/hazame-hub/alder/internal/api"
 	"github.com/hazame-hub/alder/internal/directory"
 	"github.com/hazame-hub/alder/internal/dn"
 	"github.com/hazame-hub/alder/internal/filter"
+	"github.com/hazame-hub/alder/internal/schema"
 )
 
 // fix3Root is the branch the engine fixes of the 2026-12-25 review write
@@ -264,6 +267,93 @@ func TestPlanChecksMatchWhatBothServersRefuse(t *testing.T) {
 					t.Errorf("the directory accepted the change the plan called invalid")
 				}
 			})
+		}
+	})
+}
+
+// GAP-4 of the 2026-12-25 review: a posixGroup's memberUid resolved through
+// the uid of the entry holding it, in /members, the member audit and the
+// plan's reference impact, as /references already did.
+func TestMemberUidIsResolvedInMembersTheAuditAndPlanImpact(t *testing.T) {
+	eachServer(t, func(t *testing.T, s server, sess directory.Session) {
+		fix3Base(t, sess)
+		sch, err := sess.Schema(ctx(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		client, base := alder(t, s)
+		person := "uid=fix3-login," + fix3Root
+		posix := "cn=fix3-posix," + fix3Root
+		mustApply(t, sess, directory.ChangeRecord{DN: mustDN(t, person), Type: directory.ChangeAdd, Attrs: []directory.Attribute{
+			{Name: "objectClass", Values: bs("top", "person", "organizationalPerson", "inetOrgPerson")},
+			{Name: "uid", Values: bs("fix3-login")}, {Name: "cn", Values: bs("Login")}, {Name: "sn", Values: bs("Login")},
+		}})
+		attrs := []directory.Attribute{
+			{Name: "cn", Values: bs("fix3-posix")}, {Name: "gidNumber", Values: bs("59301")},
+			{Name: "memberUid", Values: bs("fix3-login", "fix3-ghost")},
+		}
+		if oc := sch.ObjectClass("posixGroup"); oc != nil && oc.Kind == schema.KindAuxiliary {
+			attrs = append(attrs,
+				directory.Attribute{Name: "objectClass", Values: bs("top", "groupOfNames", "posixGroup")},
+				directory.Attribute{Name: "member", Values: bs(fix3Root)})
+		} else {
+			attrs = append(attrs, directory.Attribute{Name: "objectClass", Values: bs("top", "posixGroup")})
+		}
+		mustApply(t, sess, directory.ChangeRecord{DN: mustDN(t, posix), Type: directory.ChangeAdd, Attrs: attrs})
+
+		// /members
+		res := get(t, client, base+"/members?dn="+url.QueryEscape(posix))
+		if res.status != http.StatusOK {
+			t.Fatalf("members: %d\n%s", res.status, res.body)
+		}
+		members := decodeInto[api.MemberList](t, res)
+		var resolved bool
+		for _, m := range members.Members {
+			if mustDN(t, m.Dn).Equal(mustDN(t, person)) && m.Through != nil && strings.EqualFold(*m.Through, "memberUid") {
+				resolved = true
+			}
+		}
+		if !resolved {
+			t.Errorf("the login is not resolved to %s: %s", person, res.body)
+		}
+		if members.Unresolvable == nil || !slices.Contains(*members.Unresolvable, "memberUid: fix3-ghost") {
+			t.Errorf("the login nobody holds is not unresolvable: %s", res.body)
+		}
+
+		// The audit.
+		res = post(t, client, base+"/members/audit", `{"base":"`+fix3Root+`"}`)
+		if res.status != http.StatusOK {
+			t.Fatalf("audit: %d\n%s", res.status, res.body)
+		}
+		audit := decodeInto[api.MemberAudit](t, res)
+		var row *api.MemberAuditGroup
+		for i := range audit.Groups {
+			if mustDN(t, audit.Groups[i].Dn).Equal(mustDN(t, posix)) {
+				row = &audit.Groups[i]
+			}
+		}
+		if row == nil {
+			t.Fatalf("the posixGroup is not audited: %s", res.body)
+		}
+		if len(row.NotFound) != 1 || row.NotFound[0].Value != "fix3-ghost" {
+			t.Errorf("not found = %+v, want only the login nobody holds", row.NotFound)
+		}
+		for _, u := range row.NotChecked {
+			if strings.EqualFold(u.Attribute, "memberUid") {
+				t.Errorf("a memberUid value was left unchecked: %+v", u)
+			}
+		}
+
+		// Plan impact of deleting the person.
+		p := planOver(t, client, base, deleteChange(person))
+		if p.Impact == nil || p.Impact.References.Dangling < 1 {
+			t.Fatalf("impact = %+v, want the posixGroup's login counted as dangling", p.Impact)
+		}
+		ref := p.Items[0].References
+		if ref == nil || !slices.ContainsFunc(ref.ByAttribute, func(c api.PlanReferenceCount) bool {
+			return strings.EqualFold(c.Attribute, "memberUid") && c.Count == 1
+		}) {
+			t.Errorf("item references = %+v, want one memberUid", ref)
 		}
 	})
 }

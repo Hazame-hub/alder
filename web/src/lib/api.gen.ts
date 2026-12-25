@@ -377,7 +377,11 @@ export interface paths {
          *     (`member`, `uniqueMember`), then reads whether each named entry exists
          *     -- one base read per name when there are at most 200, otherwise a
          *     paged, names-only search under at most 50 of their common ancestors.
-         *     Nothing is written.
+         *     A `memberUid` login is checked the way `/references` matches one: it
+         *     is found when an entry in the group's naming context holds it as its
+         *     `uid`, compared exactly (one search per login up to 200 logins,
+         *     otherwise one read of every `uid` in that naming context); a login
+         *     nobody holds is in `notFound` like a DN. Nothing is written.
          *
          *     **"Not found" is never "deleted".** A server answers *no such object*
          *     both for an entry that was deleted and for one this bind may not see,
@@ -4508,8 +4512,12 @@ export interface components {
              */
             errors?: components["schemas"]["MemberReadError"][];
             /**
-             * @description Membership values that are not DNs, and so cannot be followed to an
-             *     entry: `memberUid` holds a login name, `memberURL` a search.
+             * @description Membership values that cannot be followed to one entry: a
+             *     `memberURL` (a search), a value that is not a DN, and a
+             *     `memberUid` login that no entry in the group's naming context
+             *     holds as its `uid` (compared exactly, as `memberUid` is), or that
+             *     two entries hold. A login exactly one entry holds is listed among
+             *     the members, `through: memberUid`.
              */
             unresolvable?: string[];
         };

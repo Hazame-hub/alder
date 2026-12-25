@@ -7650,3 +7650,23 @@ would accept.
   harness 389 DS accepts both. Calling it invalid would withhold a change one
   target server accepts, which validate.go's rule forbids, and the plan has no
   per-item warning to carry it as one.
+
+### 2026-12-25 — memberUid resolved through uid in /members, the audit and plan impact
+
+GAP-4 of the 2026-12-25 feature review: `/references` found posixGroups by
+login, but `/members` called every `memberUid` unresolvable, the audit called
+every one `not_a_dn`, and a delete's plan impact did not count them.
+
+- **One rule, both directions.** A login names the entries in the group's
+  naming context whose `uid` holds it exactly (`memberUid` is
+  `caseExactIA5Match` on both servers; a search on `uid` is not, so the hits
+  are filtered byte for byte). `memberuid.go` holds the resolver.
+- **/members**: a login exactly one entry holds is a member, `through:
+  memberUid`; none or two stays in `unresolvable`.
+- **The audit**: a login nobody holds is in `notFound` like a DN; up to 200
+  logins are searched for one by one, past that each naming context's `uid`
+  values are read once, under the audit's existing bound.
+- **Plan impact**: a delete, or a rename that changes a `uid` naming value and
+  drops the old one, counts the posixGroups naming the login; a move does not.
+  One `(memberUid=*)` probe per naming context first, so a directory without
+  posixGroups pays one search and no per-entry reads.

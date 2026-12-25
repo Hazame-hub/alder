@@ -595,6 +595,87 @@ func (s *Server) referenceImpact(
 		}
 	}
 
+	// The posixGroups naming a subject by login, which a DN search never
+	// finds: the same lookup /references makes (memberUidTerms), for the
+	// subjects whose login stops naming anybody -- a delete, or a rename that
+	// changes the uid in the RDN and drops the old one.
+	items := make(map[int]plan.Item, len(computed.Items))
+	for _, item := range computed.Items {
+		items[item.Index] = item
+	}
+	for _, key := range order {
+		b := batches[key]
+		byLogin := map[string][]int{}
+		uidAttr := ""
+		// One cheap question first: a naming context with no memberUid at all
+		// costs one search here, not a read per deleted entry.
+		if at := sch.AttributeType("memberUid"); at == nil {
+			break
+		} else if probe, err := conn.Search(ctx, directory.SearchRequest{
+			BaseDN: b.base, Scope: directory.ScopeSubtree, Filter: filter.Present(at.Name()),
+			Attributes: []string{"1.1"}, Limit: 1,
+		}); err != nil {
+			return nil, PlanImpactReferences{}, err
+		} else if len(probe.Entries) == 0 {
+			continue
+		}
+		for _, i := range b.items {
+			if !loginBreaks(items[subjects[i].index]) {
+				continue
+			}
+			attr, uids, err := memberUidTerms(ctx, conn, sch, subjects[i].dn)
+			if err != nil {
+				return nil, PlanImpactReferences{}, err
+			}
+			uidAttr = attr
+			for _, uid := range uids {
+				byLogin[uid] = append(byLogin[uid], i)
+			}
+		}
+		if len(byLogin) == 0 {
+			continue
+		}
+		logins := make([]string, 0, len(byLogin))
+		for uid := range byLogin {
+			logins = append(logins, uid)
+		}
+		sort.Strings(logins)
+		for start := 0; start < len(logins); start += referenceChunk {
+			end := min(start+referenceChunk, len(logins))
+			subs := make([]filter.Filter, 0, end-start)
+			for _, uid := range logins[start:end] {
+				subs = append(subs, filter.Equal(uidAttr, uid))
+			}
+			res, err := searchReferences(ctx, conn, b.base, filter.Or(subs...), []string{uidAttr}, referenceSearchLimit)
+			if err != nil {
+				return nil, PlanImpactReferences{}, err
+			}
+			if res.Truncated {
+				summary.Truncated = true
+			}
+			for _, entry := range res.Entries {
+				for name, values := range entry.Attributes {
+					if foldName(name) != foldName(uidAttr) {
+						continue
+					}
+					for _, raw := range values {
+						for _, i := range byLogin[string(raw)] {
+							if strings.EqualFold(entry.DN.String(), subjects[i].dn.String()) {
+								continue
+							}
+							id := strings.ToLower(entry.DN.String()) + "|" + strings.ToLower(name) + "|login:" + string(raw)
+							if seen[id] {
+								continue
+							}
+							seen[id] = true
+							refs = append(refs, found{referrer: entry.DN, attr: name, value: string(raw), subject: i})
+						}
+					}
+				}
+			}
+		}
+	}
+
 	resolved := resolvedReferences(computed)
 	perItem := map[int]*PlanReferenceImpact{}
 	byAttr := map[int]map[string]int{}
@@ -659,9 +740,15 @@ func resolvedReferences(computed plan.Plan) func(referrer dn.DN, attr, value str
 		if deleted[key] {
 			return true
 		}
-		want, ok := referenceKey(value)
-		if !ok {
-			return false
+		// A DN compares as a DN; a login (memberUid) byte for byte, as
+		// caseExactIA5Match compares it.
+		want, isDN := referenceKey(value)
+		same := func(v []byte) bool {
+			if !isDN {
+				return string(v) == value
+			}
+			got, ok := referenceKey(string(v))
+			return ok && got == want
 		}
 		for _, m := range mods[key] {
 			if !strings.EqualFold(schema.BaseName(m.Name), schema.BaseName(attr)) {
@@ -673,14 +760,14 @@ func resolvedReferences(computed plan.Plan) func(referrer dn.DN, attr, value str
 					return true
 				}
 				for _, v := range m.Values {
-					if got, ok := referenceKey(string(v)); ok && got == want {
+					if same(v) {
 						return true
 					}
 				}
 			case directory.ModReplace:
 				kept := false
 				for _, v := range m.Values {
-					if got, ok := referenceKey(string(v)); ok && got == want {
+					if same(v) {
 						kept = true
 					}
 				}
@@ -943,4 +1030,38 @@ func staleRefusal(stale []ErrorAffected) *Error {
 			"changes would do now.", len(stale), stale[0].Index+1, stale[0].Dn)),
 		Affected: &stale,
 	}
+}
+
+// loginBreaks reports whether a planned change leaves the groups that name its
+// entry by login (memberUid) naming nobody: a delete, or a rename that changes
+// a uid naming value and drops the old one. A move, or a rename that keeps
+// the uid, leaves the login where it was.
+func loginBreaks(item plan.Item) bool {
+	switch item.Action {
+	case plan.ActionDelete:
+		return true
+	case plan.ActionRename:
+		if !item.Record.DeleteOldRDN {
+			return false
+		}
+		target, err := item.Record.Target()
+		if err != nil {
+			return false
+		}
+		for _, old := range item.DN.RDN() {
+			if foldName(old.Type) != "uid" {
+				continue
+			}
+			kept := false
+			for _, ava := range target.RDN() {
+				if foldName(ava.Type) == "uid" && ava.Value == old.Value {
+					kept = true
+				}
+			}
+			if !kept {
+				return true
+			}
+		}
+	}
+	return false
 }

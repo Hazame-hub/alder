@@ -71,6 +71,10 @@ type auditValue struct {
 	value     string
 	key       string // the named DN's key; empty when the value is not checked
 	reason    MemberAuditUncheckedReason
+	// login marks a memberUid value, checked by whether an entry in the
+	// group's naming context holds it as its uid. Its key is loginKey's.
+	login bool
+	ctx   dn.DN
 }
 
 type auditGroup struct {
@@ -96,6 +100,7 @@ type memberAuditor struct {
 	referrals []MemberAuditReferral
 	below     []auditReferral
 	entries   int
+	logins    *loginResolver
 }
 
 // auditMembers runs the audit. The bind is the caller's to fill in.
@@ -104,7 +109,7 @@ func auditMembers(ctx context.Context, r directory.Reader, base dn.DN, limit int
 	if err != nil {
 		return nil, err
 	}
-	a := &memberAuditor{r: r, sch: sch, contexts: dataContexts(r.Capabilities())}
+	a := &memberAuditor{r: r, sch: sch, contexts: dataContexts(r.Capabilities()), logins: newLoginResolver(r, sch)}
 
 	groups, err := a.readGroups(ctx, base, limit)
 	if err != nil {
@@ -112,11 +117,14 @@ func auditMembers(ctx context.Context, r directory.Reader, base dn.DN, limit int
 	}
 
 	names := map[string]*auditName{}
+	if err := a.resolveLogins(ctx, groups, names); err != nil {
+		return nil, err
+	}
 	var order []string
 	for _, g := range groups {
 		for i := range g.values {
 			v := &g.values[i]
-			if v.key == "" {
+			if v.key == "" || v.login {
 				continue
 			}
 			if _, seen := names[v.key]; !seen {
@@ -218,6 +226,13 @@ func (a *memberAuditor) readGroups(ctx context.Context, base dn.DN, limit int) (
 				value := string(raw)
 				if value == "" {
 					continue
+				}
+				if isLoginAttr(attr) && a.logins != nil {
+					if c, ok := a.contextOf(e.DN); ok {
+						g.values = append(g.values, auditValue{attribute: attr, value: value,
+							key: loginKey(c, value), login: true, ctx: c})
+						continue
+					}
 				}
 				g.values = append(g.values, a.classify(attr, value, isDN))
 			}
@@ -796,4 +811,72 @@ func (s *Server) AuditMembers(c *fiber.Ctx) error {
 	}
 	audit.Bind = sess.BindDN()
 	return c.JSON(audit)
+}
+
+func loginKey(c dn.DN, login string) string { return "login\x00" + c.Key() + "\x00" + login }
+
+// resolveLogins checks every memberUid value the groups hold: found when an
+// entry in the group's naming context holds that login as its uid, exactly
+// (memberuid.go). Up to auditDirectReads logins are searched for one by one;
+// past that, each naming context is read once for every uid it holds, under
+// the same bound as every other read the audit makes.
+func (a *memberAuditor) resolveLogins(ctx context.Context, groups []auditGroup, names map[string]*auditName) error {
+	type pending struct {
+		ctx   dn.DN
+		login string
+	}
+	var todo []pending
+	for _, g := range groups {
+		for _, v := range g.values {
+			if !v.login {
+				continue
+			}
+			if _, seen := names[v.key]; !seen {
+				names[v.key] = &auditName{}
+				todo = append(todo, pending{ctx: v.ctx, login: v.value})
+			}
+		}
+	}
+	if len(todo) == 0 {
+		return nil
+	}
+	if len(todo) <= auditDirectReads {
+		for _, p := range todo {
+			hits, err := a.logins.resolve(ctx, p.login, p.ctx)
+			if err != nil {
+				if limit, ok := auditLimit(err); ok {
+					return incomplete(p.ctx, directory.ScopeSubtree, limit)
+				}
+				return err
+			}
+			names[loginKey(p.ctx, p.login)].found = len(hits) > 0
+			a.entries += len(hits)
+		}
+		return nil
+	}
+	var contexts []dn.DN
+	for _, p := range todo {
+		if !slices.ContainsFunc(contexts, p.ctx.Equal) {
+			contexts = append(contexts, p.ctx)
+		}
+	}
+	for _, c := range contexts {
+		entries, err := a.search(ctx, c, directory.ScopeSubtree, filter.Present("uid"), []string{"uid"}, auditMaxRead+1)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			for name, values := range e.Attributes {
+				if foldName(name) != "uid" {
+					continue
+				}
+				for _, v := range values {
+					if n, ok := names[loginKey(c, string(v))]; ok {
+						n.found = true
+					}
+				}
+			}
+		}
+	}
+	return nil
 }

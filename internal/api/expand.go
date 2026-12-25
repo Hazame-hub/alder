@@ -75,12 +75,15 @@ type expansion struct {
 	Dangling []string
 	// Errors names member values whose read failed some other way.
 	Errors []MemberReadError
-	// Unresolvable names membership values that are not DNs at all, and so
-	// cannot be followed: memberUid holds a login name, memberURL a search.
+	// Unresolvable names membership values that cannot be followed to one
+	// entry: a memberURL (a search), a value that is not a DN, and a memberUid
+	// login that no entry in the group's naming context holds, or that two do.
 	Unresolvable []string
 	Truncated    bool
 
 	reads int
+	// logins resolves memberUid values; nil leaves them unresolvable.
+	logins *loginResolver
 }
 
 // expandGroup resolves a group's membership, following nested groups.
@@ -90,8 +93,12 @@ func expandGroup(
 	sch *schema.Schema,
 	group *directory.Entry,
 	limit int,
+	logins ...*loginResolver,
 ) *expansion {
 	out := &expansion{Members: []ExpandedMember{}}
+	if len(logins) > 0 {
+		out.logins = logins[0]
+	}
 	// seen dedupes: somebody in two teams is one member, not two.
 	seen := map[string]bool{foldDN(group.DN): true}
 	// path is the groups from the root to here. A cycle is reaching one of
@@ -130,12 +137,30 @@ func (e *expansion) walk(
 				return
 			}
 
-			// memberUid holds a login name and memberURL a search; neither is a
-			// DN, so neither can be followed to an entry.
-			target, err := dn.Parse(trimUIDSuffix(value))
-			if err != nil {
-				e.Unresolvable = plan.AppendNew(e.Unresolvable, []string{attr + ": " + value})
-				continue
+			// memberUid holds a login name, followed to the one entry in the
+			// group's naming context whose uid it is (memberuid.go); a login
+			// nobody holds, or two entries hold, stays unresolvable. memberURL
+			// holds a search, which is not followed at all.
+			var target dn.DN
+			if isLoginAttr(attr) && e.logins != nil {
+				e.reads++
+				hits, err := e.logins.resolve(ctx, value, group.DN)
+				if err != nil && ctx.Err() != nil {
+					e.Truncated = true
+					return
+				}
+				if err != nil || len(hits) != 1 {
+					e.Unresolvable = plan.AppendNew(e.Unresolvable, []string{attr + ": " + value})
+					continue
+				}
+				target = hits[0]
+			} else {
+				parsed, err := dn.Parse(trimUIDSuffix(value))
+				if err != nil {
+					e.Unresolvable = plan.AppendNew(e.Unresolvable, []string{attr + ": " + value})
+					continue
+				}
+				target = parsed
 			}
 
 			key := foldDN(target)
@@ -296,7 +321,7 @@ func (s *Server) ExpandMembers(c *fiber.Ctx, params ExpandMembersParams) error {
 		return s.fail(c, err)
 	}
 
-	got := expandGroup(ctx, sess.Conn.Read, sch, group, limit)
+	got := expandGroup(ctx, sess.Conn.Read, sch, group, limit, newLoginResolver(sess.Conn, sch))
 
 	return c.JSON(MemberList{
 		Members:      got.Members,
