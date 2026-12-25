@@ -185,6 +185,8 @@ func (e *Env) claimStdin(purpose string) error {
 func Commands(env *Env) []*cobra.Command {
 	return []*cobra.Command{
 		snapshotCmd(env),
+		getCmd(env),
+		searchCmd(env),
 		diffCmd(env),
 		packageCmd(env),
 		projectCmd(env),

@@ -7366,3 +7366,23 @@ reads "signed by alice, today" must not be editable by whoever holds the file.
 - **The web view is not changed here**: the server's signature object does not
   yet carry `metadataSigned`, so the web interface shows a version 1 label as
   it did. The command line, where signed plans are applied, says it.
+
+### 2026-12-25 — `alder get` and `alder search`, as built
+
+The 2026-12-24 CLI review found no ad-hoc read in the client: the only one was
+`project search NAME --env`, which needs a project. `alder get DN` and
+`alder search FILTER --base DN` are that read without a project.
+
+- **No new endpoint and no client-side LDAP.** They send exactly what a saved
+  search sends: `GET /export/ldif` for LDIF, `POST /search` for `--json`. The
+  code is the saved search's, given a base, scope, filter, attributes and
+  limit from the command line instead of a file. The 2026-09 condition for
+  the client -- it implements none of what the endpoints do -- holds.
+- **They need a running `alder serve`**, like every directory command. A
+  serverless mode is a separate question, not answered here.
+- **Output is chosen with `--json`, not `-o ldif|json`.** `-o` names a file
+  on every other command, and `--json` is how every other command asks for
+  JSON; reads go to standard output.
+- **`get` of a missing entry exits 3**, so a script can tell "not there" from
+  a failure (8). A `search` that matches nothing is an answer, exit 0, as for
+  a saved search.

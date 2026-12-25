@@ -36,7 +36,7 @@ func ConfigureHelp(root *cobra.Command) {
 	)
 	groups := map[string]string{
 		"snapshot": groupDirectory, "diff": groupDirectory, "plan": groupDirectory, "apply": groupDirectory,
-		"replication": groupDirectory, "indexes": groupDirectory,
+		"replication": groupDirectory, "indexes": groupDirectory, "get": groupDirectory, "search": groupDirectory,
 		"project": groupProject, "package": groupProject, "preflight": groupProject,
 		"key": groupSigning, "sign": groupSigning, "verify": groupSigning,
 		"serve": groupServer,

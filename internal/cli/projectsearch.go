@@ -132,9 +132,26 @@ func runProjectSearch(ctx context.Context, env *Env, o projectOptions, name stri
 	defer r.close()
 
 	if o.json {
-		return searchJSON(ctx, env, r, run)
+		return searchJSON(ctx, env, r, specOf(run))
 	}
-	return searchLDIF(ctx, env, r, run)
+	return searchLDIF(ctx, env, r, specOf(run))
+}
+
+// searchSpec is one search to run: a project's saved search, or the one
+// alder search and alder get are given on the command line.
+type searchSpec struct {
+	// name is what messages call the search.
+	name       string
+	base       string
+	scope      string
+	filter     string
+	attributes []string
+	limit      int
+}
+
+func specOf(s project.Search) searchSpec {
+	return searchSpec{name: s.Name, base: s.Base.String(), scope: s.Scope, filter: s.Filter,
+		attributes: s.Attributes, limit: s.Limit}
 }
 
 func listSearches(env *Env, p *project.Project, asJSONDoc bool) error {
@@ -177,12 +194,12 @@ func listSearches(env *Env, p *project.Project, asJSONDoc bool) error {
 // export's own trailer says whether it is complete; the client repeats a
 // truncation or an error on standard error, where a person running it sees
 // it, and an incomplete export fails the command.
-func searchLDIF(ctx context.Context, env *Env, r *remote, s project.Search) error {
-	what := "running the search " + s.Name
-	scope := apiclient.ExportLdifParamsScope(s.Scope)
-	params := &apiclient.ExportLdifParams{Dn: s.Base.String(), Scope: &scope, Filter: &s.Filter, Limit: &s.Limit}
-	if len(s.Attributes) > 0 {
-		params.Attributes = ptr(strings.Join(s.Attributes, ","))
+func searchLDIF(ctx context.Context, env *Env, r *remote, s searchSpec) error {
+	what := "running the search " + s.name
+	scope := apiclient.ExportLdifParamsScope(s.scope)
+	params := &apiclient.ExportLdifParams{Dn: s.base, Scope: &scope, Filter: &s.filter, Limit: &s.limit}
+	if len(s.attributes) > 0 {
+		params.Attributes = ptr(strings.Join(s.attributes, ","))
 	}
 	res, err := r.api.ExportLdif(ctx, params)
 	if err != nil {
@@ -196,7 +213,7 @@ func searchLDIF(ctx context.Context, env *Env, r *remote, s project.Search) erro
 		// to be sure that is what it was.
 		if res.StatusCode == http.StatusBadRequest {
 			if matched, checkErr := searchMatches(ctx, r, s); checkErr == nil && !matched {
-				writef(env.Stderr, "alder: %s matched no entry\n", safe(s.Name))
+				writef(env.Stderr, "alder: %s matched no entry\n", safe(s.name))
 				return nil
 			}
 		}
@@ -204,25 +221,25 @@ func searchLDIF(ctx context.Context, env *Env, r *remote, s project.Search) erro
 	}
 	tail := &tailWriter{w: env.Stdout}
 	if _, err := io.Copy(tail, res.Body); err != nil {
-		return failf("incomplete_export", "the search %s stopped before its last entry: %v", safe(s.Name), err)
+		return failf("incomplete_export", "the search %s stopped before its last entry: %v", safe(s.name), err)
 	}
 	// Comment lines are the server's own: an entry's values are never at the
 	// start of a line, so a value that says "# ERROR:" cannot read as one.
 	switch end := "\n" + tail.String(); {
 	case strings.Contains(end, "\n# ERROR: "):
-		return failf("incomplete_export", "the search %s did not complete; the reason is at the end of the output", safe(s.Name))
+		return failf("incomplete_export", "the search %s did not complete; the reason is at the end of the output", safe(s.name))
 	case strings.Contains(end, "\n# WARNING: the result was truncated"):
 		writef(env.Stderr, "alder: %s stopped at its limit of %d entries; the directory holds more that match\n",
-			safe(s.Name), s.Limit)
+			safe(s.name), s.limit)
 	}
 	return nil
 }
 
 // searchMatches asks whether the search matches anything at all, for the
 // only answer the export gives as a refusal.
-func searchMatches(ctx context.Context, r *remote, s project.Search) (bool, error) {
-	res, err := r.api.Search(ctx, apiclient.SearchRequest{BaseDn: s.Base.String(), Scope: apiclient.SearchRequestScope(s.Scope),
-		Filter: s.Filter, Limit: ptr(1), Attributes: &[]string{"1.1"}})
+func searchMatches(ctx context.Context, r *remote, s searchSpec) (bool, error) {
+	res, err := r.api.Search(ctx, apiclient.SearchRequest{BaseDn: s.base, Scope: apiclient.SearchRequestScope(s.scope),
+		Filter: s.filter, Limit: ptr(1), Attributes: &[]string{"1.1"}})
 	if err != nil {
 		return false, err
 	}
@@ -242,12 +259,12 @@ func searchMatches(ctx context.Context, r *remote, s project.Search) (bool, erro
 // searchJSON writes the entries POST /search returns for the search, as one
 // array. One request: the server pages the directory itself up to the
 // search's limit, which is at most 10,000 entries.
-func searchJSON(ctx context.Context, env *Env, r *remote, s project.Search) error {
-	what := "running the search " + s.Name
-	req := apiclient.SearchRequest{BaseDn: s.Base.String(), Scope: apiclient.SearchRequestScope(s.Scope), Filter: s.Filter,
-		Limit: ptr(s.Limit), PageSize: ptr(min(s.Limit, 1000))}
-	if len(s.Attributes) > 0 {
-		req.Attributes = ptr(append([]string{}, s.Attributes...))
+func searchJSON(ctx context.Context, env *Env, r *remote, s searchSpec) error {
+	what := "running the search " + s.name
+	req := apiclient.SearchRequest{BaseDn: s.base, Scope: apiclient.SearchRequestScope(s.scope), Filter: s.filter,
+		Limit: ptr(s.limit), PageSize: ptr(min(s.limit, 1000))}
+	if len(s.attributes) > 0 {
+		req.Attributes = ptr(append([]string{}, s.attributes...))
 	}
 	res, err := r.api.Search(ctx, req)
 	if err != nil {
@@ -268,10 +285,10 @@ func searchJSON(ctx context.Context, env *Env, r *remote, s project.Search) erro
 	}
 	if page.Truncated {
 		writef(env.Stderr, "alder: %s stopped at its limit of %d entries; the directory holds more that match\n",
-			safe(s.Name), s.Limit)
+			safe(s.name), s.limit)
 	}
 	if len(page.Referrals) > 0 {
-		writef(env.Stderr, "alder: %s met %s, not followed\n", safe(s.Name), plural(len(page.Referrals), "referral", "referrals"))
+		writef(env.Stderr, "alder: %s met %s, not followed\n", safe(s.name), plural(len(page.Referrals), "referral", "referrals"))
 	}
 	entries := page.Entries
 	if len(bytes.TrimSpace(entries)) == 0 || string(entries) == "null" {

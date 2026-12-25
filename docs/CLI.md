@@ -5,6 +5,7 @@ commands. The main ones:
 
 | Command | What it does |
 |---|---|
+| `alder get`, `alder search` | Print one entry, or the entries a filter matches, as LDIF or JSON |
 | `alder snapshot` | Capture a subtree as an Alder snapshot file |
 | `alder diff` | Compare two snapshots, or a snapshot and the live directory |
 | `alder plan` | Show what an LDIF document or a set of change requests would do |
@@ -262,6 +263,32 @@ instead:
 
 JSON output never contains terminal formatting. The client prints no colour at
 all.
+
+---
+
+## `alder get`, `alder search`
+
+```sh
+alder get uid=alice,ou=people,dc=example,dc=com
+alder search '(objectClass=groupOfNames)' --base dc=example,dc=com --attributes cn,member
+alder search '(uid=a*)' --base ou=people,dc=example,dc=com --scope one --json > people.json
+```
+
+Since 1.44. The ad-hoc reads, through a running Alder server like every other
+directory command. They send the requests a project's saved search sends:
+LDIF is exactly what the web interface's export writes (`GET /export/ldif`),
+and `--json` is the array `POST /search` returns.
+
+- **`alder get DN`** prints one entry. No entry at DN exits 3 (`not_found`).
+- **`alder search FILTER --base DN`** prints the entries an RFC 4515 filter
+  matches below `--base`. `--scope` is `sub` (default), `one` or `base`;
+  `--limit` is 1 to 10,000 (default 1,000), and a search that stopped at it
+  says so on standard error. A search that matches nothing exits 0 and says so
+  on standard error.
+- `--attributes cn,mail` asks for those attributes only. Sensitive attributes
+  are never asked for, and never written.
+- `--base`, `--scope`, `--attributes`, `--limit` and `--json` are never read
+  from `ALDER_*`.
 
 ---
 
@@ -1302,6 +1329,7 @@ everything the commands in it call.
 | `preflight` | `/preflight` | 1.12 or later; a configuration snapshot as its source needs 1.14 |
 | `snapshot --kind config`, configuration in `diff` | config kind on `/snapshots/capture` and `/diff` | 1.13 or later |
 | `project plan`, `project apply`, the unmanaged-entries report | `/plan`, `/changeset/apply`, `/snapshots/capture`, and `/schema` for an environment with its own suffix | 1.7 or later |
+| `get`, `search` | `/export/ldif` with `attributes`, and `/search` | every 1.x; a server before 1.37 ignores `--attributes` |
 | `project search NAME` | `/export/ldif` with `attributes`, and `/search` | `/export/ldif` and `/search` are in every 1.x; a server before saved searches ignores `attributes` and exports every user attribute |
 
 `project validate`, `project fmt`, `project search` without a name, `key`, `sign` and `verify` call no server.
