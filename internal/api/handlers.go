@@ -3,7 +3,6 @@ package api
 import (
 	"bufio"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -239,7 +238,9 @@ func (s *Server) ListChildren(c *fiber.Ctx, params ListChildrenParams) error {
 	sortNodes(page.Nodes)
 	shown := cont.offset + len(page.Nodes)
 	if len(res.Cookie) > 0 {
-		page.Cookie = ptr(encodeTreeContinuation(shown, res.Cookie))
+		page.Cookie = ptr(encodeContinuation(treeContinuation{
+			offset: shown, first: firstMark(cont, res), cookie: res.Cookie,
+		}))
 	}
 	page.Truncated = ptr(res.Truncated)
 	// Where the server counts children for us, say how many of them this
@@ -465,25 +466,26 @@ func countSubtree(ctx context.Context, conn directory.Session, base dn.DN, limit
 // back as U+FFFD, and the continuation failed with a protocol error. So it
 // crosses the API as unpadded base64url, which a client treats as opaque and
 // sends back as it received it.
-
-func encodePagingCookie(raw []byte) string {
-	return base64.RawURLEncoding.EncodeToString(raw)
-}
+//
+// Since NEW-4 of the 2026-12-25 review, /search's cookie is the same
+// continuation the tree's is (treepaging.go): the driver's cookie, how many
+// entries earlier pages held, and a mark of the first. A cookie the server no
+// longer honours -- issued on another session, outlived by another paged
+// search on this one, or held across a reconnect -- is then answered by
+// starting over and stepping past what was already returned, never by an
+// opaque protocol error or a listing that silently starts again.
 
 // pagingCookieParam decodes a cookie a client sent back, answering 400 when
 // it is not one Alder issued. Absent or empty is no cookie: the first page.
-func pagingCookieParam(c *fiber.Ctx, sent *string) ([]byte, bool) {
-	if sent == nil || *sent == "" {
-		return nil, true
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(*sent)
+func pagingCookieParam(c *fiber.Ctx, sent *string) (treeContinuation, bool) {
+	cont, err := decodeTreeContinuation(deref(sent))
 	if err != nil {
 		_ = badRequest(c, "The paging cookie is not one Alder issued.",
 			"Send back the cookie from the previous page exactly as it was received, or leave it "+
 				"out to start from the first page.")
-		return nil, false
+		return treeContinuation{}, false
 	}
-	return raw, true
+	return cont, true
 }
 
 // --- search -----------------------------------------------------------------
@@ -542,7 +544,7 @@ func (s *Server) Search(c *fiber.Ctx) error {
 		return badRequest(c, "The search filter is not a valid RFC 4515 filter.", err.Error())
 	}
 
-	cookie, ok := pagingCookieParam(c, body.Cookie)
+	cont, ok := pagingCookieParam(c, body.Cookie)
 	if !ok {
 		return nil
 	}
@@ -552,7 +554,6 @@ func (s *Server) Search(c *fiber.Ctx) error {
 		Filter:   parsed,
 		Limit:    clamp(deref(body.Limit), 100, 1, directory.MaxResults),
 		PageSize: clamp(deref(body.PageSize), 100, 1, directory.MaxPageSize),
-		Cookie:   cookie,
 	}
 	if body.Attributes != nil && len(*body.Attributes) > 0 {
 		req.Attributes = *body.Attributes
@@ -572,11 +573,14 @@ func (s *Server) Search(c *fiber.Ctx) error {
 	// want is what is still owed, not the page size: a search for seven entries
 	// must ask the directory for seven, or a server without the paging control
 	// gets a size limit of a hundred and sends back ninety-three nobody wanted.
-	page := func(cookie []byte, want int) (*directory.SearchResult, error) {
+	fetch := func(ctx context.Context, n int, cookie []byte) (*directory.SearchResult, error) {
 		one := req
-		one.Limit = min(want, req.PageSize)
+		one.Limit = n
 		one.Cookie = cookie
 		return sess.Conn.Search(ctx, one)
+	}
+	page := func(cookie []byte, want int) (*directory.SearchResult, error) {
+		return fetch(ctx, min(want, req.PageSize), cookie)
 	}
 
 	started := time.Now()
@@ -584,7 +588,7 @@ func (s *Server) Search(c *fiber.Ctx) error {
 	// Both of these happen before a byte is sent, because once the first byte
 	// is out the status code is settled. A directory that refuses the search,
 	// or a schema that cannot be read, is still a proper HTTP answer.
-	first, err := page(req.Cookie, req.Limit)
+	first, err := pageFrom(ctx, fetch, min(req.Limit, req.PageSize), cont)
 	if err != nil {
 		cancel()
 		return s.fail(c, err)
@@ -698,7 +702,9 @@ func (s *Server) Search(c *fiber.Ctx) error {
 			Command:   command,
 		}
 		if len(cookie) > 0 {
-			tail.Cookie = ptr(encodePagingCookie(cookie))
+			tail.Cookie = ptr(encodeContinuation(treeContinuation{
+				offset: cont.offset + written, first: firstMark(cont, first), cookie: cookie,
+			}))
 		}
 		if len(referrals) > 0 {
 			tail.Referrals = ptr(referrals)

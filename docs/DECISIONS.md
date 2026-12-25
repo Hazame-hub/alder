@@ -7566,3 +7566,29 @@ its plan.
   just before the delete -- it is a second check, not a condition on the
   delete, so it leaves the same window and adds a write to the entry. Tokens
   already issued carry their dependency list, so they verify as before.
+
+### 2026-12-25 — a paging cookie is bound to its connection; /search continues like the tree
+
+The 2026-12-25 feature review (NEW-3, NEW-4): sent through another session,
+a 389 DS paging cookie started the listing over and ended it after one page
+with `truncated: false`; on OpenLDAP a `/search` continuation after any other
+paged search on the session was an opaque 502 "Protocol Error".
+
+- **The driver stamps every cookie it hands out with the connection that
+  issued it** (a process-wide generation, renewed on reconnect) and refuses one
+  stamped with another before the server sees it, as
+  `directory.ErrPagingCookieOutlived`. OpenLDAP's protocol error on a
+  continuation is reported as the same error. Rejected: trusting the server's
+  answer, because 389's restart is indistinguishable from a short last page.
+- **`/search` takes the tree's continuation** (offset + cookie), and both go
+  through one helper, `pageFrom`: a refused or outlived cookie starts the
+  listing over and steps past what was already returned, a bounded page at a
+  time. The continuation also carries a 32-bit mark of the listing's first
+  entry, so a server that answers a cookie by starting over is caught even on
+  the connection that issued it. Version 2 of the token; version 1 tree tokens
+  still decode. A `/search` cookie from before this is refused as not one Alder
+  issued (400): it carried no offset to continue from, and cookies live for
+  one listing.
+- **openapi.yaml's promise is now true** for the tree and stated for `/search`.
+  Where the error still reaches a caller (nothing to fall back on), it is
+  `409 conflict` with "start again from the first page", not a 502.

@@ -40,6 +40,11 @@ import (
 // link is one bound connection, and what it takes to build another like it.
 type link struct {
 	conn *ldap.Conn
+	// gen names this connection among every connection this process has
+	// opened. A paging cookie is the server's handle on a search running on
+	// one connection, so Search stamps it with gen and refuses one stamped
+	// with another (see pagingcookie.go).
+	gen uint64
 	// name appears in failure messages: "the directory connection" reads very
 	// differently from "the configuration connection" to somebody deciding
 	// whether their change went in.
@@ -161,6 +166,7 @@ func (s *session) revive(ctx context.Context, l *link) error {
 		_ = l.conn.Close()
 	}
 	l.conn = conn
+	l.gen = nextConnGen()
 	l.broken = false
 	s.logger.InfoContext(ctx, "reopened a directory connection",
 		"connection", l.name, "address", s.cfg.Address(), "bind_dn", l.bindDN)

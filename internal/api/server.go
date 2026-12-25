@@ -262,6 +262,16 @@ func (s *Server) fail(c *fiber.Ctx, err error) error {
 			"")
 	}
 
+	// Before the LDAP error it may wrap: the tree and /search carry on past
+	// it, so this reaches a caller only where nothing could, and "Protocol
+	// Error" says nothing anybody can act on.
+	if errors.Is(err, directory.ErrPagingCookieOutlived) {
+		return writeError(c, fiber.StatusConflict, ErrorErrorConflict,
+			"The paging cookie no longer continues its search: it was issued on another connection, "+
+				"or another paged search replaced it. Start again from the first page.",
+			"")
+	}
+
 	var ldapErr *ldapdriver.Error
 	if errors.As(err, &ldapErr) {
 		switch {

@@ -81,7 +81,7 @@ func (d *Driver) Connect(ctx context.Context, cfg directory.ConnConfig) (directo
 	}
 
 	s := &session{
-		data:       &link{conn: conn, name: "the directory connection", bindDN: cfg.BindDN, bindPW: cfg.BindPassword},
+		data:       &link{conn: conn, gen: nextConnGen(), name: "the directory connection", bindDN: cfg.BindDN, bindPW: cfg.BindPassword},
 		cfg:        cfg,
 		logger:     d.Logger,
 		timeout:    timeout,
@@ -117,7 +117,7 @@ func (d *Driver) Connect(ctx context.Context, cfg directory.ConnConfig) (directo
 			return nil, fmt.Errorf("directory: binding as the configuration identity %q: %w",
 				cfg.ConfigBindDN, cleanLDAPError(bindErr))
 		}
-		s.config = &link{conn: configConn, name: "the configuration connection",
+		s.config = &link{conn: configConn, gen: nextConnGen(), name: "the configuration connection",
 			bindDN: cfg.ConfigBindDN, bindPW: cfg.ConfigBindPassword}
 	}
 

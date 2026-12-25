@@ -4109,8 +4109,15 @@ export interface components {
             pageSize: number;
             /**
              * @description The `cookie` of the previous response, sent back exactly as
-             *     received, to continue the same search. Opaque: unpadded base64url
-             *     of the server's paged-results cookie, which is binary. A value
+             *     received, to continue the same search. Opaque (unpadded
+             *     base64url); it carries the server's paged-results cookie, which
+             *     is binary, and how many entries came before it, as the tree's
+             *     cookie does. When the server no longer honours its cookie --
+             *     another paged search on the same connection, a reconnect, or the
+             *     cookie sent through another session -- the search starts over and
+             *     steps past the entries already returned, so the continuation is
+             *     still the next page. The order is the server's: entries added or
+             *     removed between pages can shift across the boundary. A value
              *     Alder did not issue is 400.
              */
             cookie?: string;
@@ -5927,8 +5934,11 @@ export interface operations {
                  *     carries the server's paged-results cookie and how many children
                  *     came before it, so the next page is still found when the server
                  *     no longer honours its cookie -- another paged search on the same
-                 *     connection, or a reconnect, in between. A value Alder did not
-                 *     issue is 400.
+                 *     connection, a reconnect, or the cookie sent through another
+                 *     session. Alder recognises a cookie issued on another connection
+                 *     without asking the server, and a server that answers a cookie by
+                 *     starting the listing over, and steps past the children already
+                 *     listed instead. A value Alder did not issue is 400.
                  */
                 cookie?: string;
             };

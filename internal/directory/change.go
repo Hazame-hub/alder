@@ -452,3 +452,13 @@ var ErrWriteOutcomeUnknown = errors.New(
 // tell "the directory is down" from a fault in Alder without knowing which
 // driver it is talking to.
 var ErrUnreachable = errors.New("directory: the directory is not answering")
+
+// ErrPagingCookieOutlived reports that a paging cookie can no longer continue
+// its search: it was issued on another connection (another session, or this
+// one before a reconnect), or the server refused it because another paged
+// search on the connection replaced it. Nothing was read. A caller that knows
+// how many entries came before can start again and step past them; anyone
+// else has to start again from the first page.
+var ErrPagingCookieOutlived = errors.New(
+	"directory: the paging cookie no longer continues its search; it was issued on another " +
+		"connection or outlived by another paged search on this one")

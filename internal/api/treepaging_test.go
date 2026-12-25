@@ -188,7 +188,8 @@ func TestContinuationsAlderDidNotIssueAreRefused(t *testing.T) {
 	tooFar := append([]byte{treeContinuationVersion}, binary.AppendUvarint(nil, maxTreeOffset+1)...)
 	for name, token := range map[string]string{
 		"not base64":       "%%%",
-		"wrong version":    "AgE",
+		"wrong version":    "AwE",
+		"v2 without mark":  "AgE",
 		"only a version":   "AQ",
 		"offset too far":   encodeRaw(append(tooFar, 'x')),
 		"truncated varint": encodeRaw([]byte{treeContinuationVersion, 0x80}),
@@ -200,3 +201,52 @@ func TestContinuationsAlderDidNotIssueAreRefused(t *testing.T) {
 }
 
 func encodeRaw(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+
+// restartingContainer is a server that answers a cookie it does not know by
+// starting the listing over -- 389 DS's answer to a cookie from another
+// connection -- rather than refusing it.
+type restartingContainer struct{ *pagedContainer }
+
+func (r restartingContainer) Children(ctx context.Context, parent dn.DN, attrs []string, limit int, cookie []byte) (*directory.SearchResult, error) {
+	if len(cookie) > 0 && string(cookie) != r.live {
+		cookie = nil
+	}
+	return r.pagedContainer.Children(ctx, parent, attrs, limit, cookie)
+}
+
+// NEW-3: a continued page that begins with the listing's first entry is the
+// server starting over, and the listing carries on past what was shown
+// instead of ending short.
+func TestAServerThatRestartsTheListingIsCaught(t *testing.T) {
+	p := containerOf(1200)
+	r := restartingContainer{p}
+	parent := dn.MustParse("ou=big,dc=alder,dc=test")
+	first, err := listChildrenFrom(context.Background(), r, parent, nil, 500, treeContinuation{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cont := treeContinuation{offset: len(first.Entries), cookie: first.Cookie}
+	cont.first = firstMark(treeContinuation{}, first)
+	cont, err = decodeTreeContinuation(encodeContinuation(cont))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.interrupt()
+	next, err := listChildrenFrom(context.Background(), r, parent, nil, 500, cont)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(next.Entries) == 0 || next.Entries[0].DN.String() != p.children[500] {
+		t.Fatalf("the second page begins with %v, want %s", next.Entries[0].DN, p.children[500])
+	}
+}
+
+// A version 1 token, issued before the mark, still continues.
+func TestAVersionOneContinuationStillDecodes(t *testing.T) {
+	raw := append([]byte{treeContinuationV1}, binary.AppendUvarint(nil, 500)...)
+	raw = append(raw, "7:500"...)
+	got, err := decodeTreeContinuation(encodeRaw(raw))
+	if err != nil || got.offset != 500 || got.first != 0 || string(got.cookie) != "7:500" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}

@@ -118,7 +118,18 @@ func (s *session) Search(ctx context.Context, req directory.SearchRequest) (*dir
 	}
 
 	out := &directory.SearchResult{}
-	cookie := req.Cookie
+	base := req.BaseDN.String()
+	var cookie []byte
+	var gen uint64
+	if len(req.Cookie) > 0 {
+		gen = s.currentGen(base)
+		raw, err := unstampCookie(gen, req.Cookie)
+		if err != nil {
+			return nil, err
+		}
+		cookie = raw
+	}
+	continuing := len(cookie) > 0
 
 	for {
 		remaining := req.Limit - len(out.Entries)
@@ -165,8 +176,16 @@ func (s *session) Search(ctx context.Context, req directory.SearchRequest) (*dir
 				out.Truncated = true
 				break
 			}
+			if continuing && len(out.Entries) == 0 && errors.As(searchErr, &le) &&
+				le.Code == ldap.LDAPResultProtocolError {
+				// OpenLDAP's answer to a cookie another paged search on the
+				// connection has replaced. Said as what it is, so a caller
+				// that can start over does, and one that cannot says why.
+				return nil, fmt.Errorf("%w: %w", directory.ErrPagingCookieOutlived, searchErr)
+			}
 			return nil, searchErr
 		}
+		gen = s.currentGen(base)
 
 		for _, e := range res.Entries {
 			entry, convErr := convertEntry(e)
@@ -190,7 +209,7 @@ func (s *session) Search(ctx context.Context, req directory.SearchRequest) (*dir
 		}
 	}
 
-	out.Cookie = cookie
+	out.Cookie = stampCookie(gen, cookie)
 	if len(out.Cookie) > 0 {
 		out.Truncated = true
 	}
