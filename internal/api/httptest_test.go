@@ -208,10 +208,22 @@ func (f *fakeSession) Read(_ context.Context, target dn.DN, _ []string) (*direct
 		if e, ok := f.byDN[strings.ToLower(target.String())]; ok {
 			return e, nil
 		}
+		// The suffix and ou=people stand, as in the harness, so a planned add
+		// under them is not refused for a missing parent by every test that
+		// is about something else.
+		if standingParents[strings.ToLower(target.String())] {
+			e := directory.NewEntry(target)
+			e.Set("objectClass", [][]byte{[]byte("top")})
+			return e, nil
+		}
 		return nil, &ldapdriver.Error{Code: 32, Message: "No Such Object"}
 	}
 	return f.entry, nil
 }
+
+// standingParents are the entries a fakeSession with byDN holds whether or not
+// a test names them.
+var standingParents = map[string]bool{"dc=alder,dc=test": true, "ou=people,dc=alder,dc=test": true}
 
 func (f *fakeSession) VisibilityOf(_ context.Context, target dn.DN, attribute string) (directory.AttributeVisibility, error) {
 	key := strings.ToLower(target.String() + "|" + attribute)

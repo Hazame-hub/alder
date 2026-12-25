@@ -1273,10 +1273,13 @@ const (
 	PlanProblemAttributeNotPermitted    PlanProblemCode = "attribute_not_permitted"
 	PlanProblemAttributeUndefined       PlanProblemCode = "attribute_undefined"
 	PlanProblemDependencyRequired       PlanProblemCode = "dependency_required"
+	PlanProblemDependsOnEarlier         PlanProblemCode = "depends_on_earlier"
+	PlanProblemEmptyValue               PlanProblemCode = "empty_value"
 	PlanProblemEntryExists              PlanProblemCode = "entry_exists"
 	PlanProblemEntryMissing             PlanProblemCode = "entry_missing"
 	PlanProblemExpectedStateDiffers     PlanProblemCode = "expected_state_differs"
 	PlanProblemHasChildren              PlanProblemCode = "has_children"
+	PlanProblemInvalidDnValue           PlanProblemCode = "invalid_dn_value"
 	PlanProblemMissingRequiredAttribute PlanProblemCode = "missing_required_attribute"
 	PlanProblemObjectClassUndefined     PlanProblemCode = "object_class_undefined"
 	PlanProblemParentMissing            PlanProblemCode = "parent_missing"
@@ -1294,6 +1297,10 @@ func (e PlanProblemCode) Valid() bool {
 		return true
 	case PlanProblemDependencyRequired:
 		return true
+	case PlanProblemDependsOnEarlier:
+		return true
+	case PlanProblemEmptyValue:
+		return true
 	case PlanProblemEntryExists:
 		return true
 	case PlanProblemEntryMissing:
@@ -1301,6 +1308,8 @@ func (e PlanProblemCode) Valid() bool {
 	case PlanProblemExpectedStateDiffers:
 		return true
 	case PlanProblemHasChildren:
+		return true
+	case PlanProblemInvalidDnValue:
 		return true
 	case PlanProblemMissingRequiredAttribute:
 		return true
@@ -5068,7 +5077,12 @@ type PlanProblem struct {
 	// directory changes: `entry_missing`, `entry_exists`, `has_children`,
 	// `rename_target_exists`, `parent_missing` (1.42: a rename moves the
 	// entry under a new superior that does not exist and is not added or
-	// moved there earlier in the set), and `expected_state_differs` (1.9): the entry
+	// moved there earlier in the set; since 1.44 also an add under a parent
+	// that does not exist and is not added earlier in the set),
+	// `depends_on_earlier` (1.44: the change acts on an entry below one an
+	// earlier change in the set moves or renames, which the plan cannot see
+	// into -- apply up to the move, then plan it again), and
+	// `expected_state_differs` (1.9): the entry
 	// no longer holds the state a change's `expect` requires -- for a change
 	// from a recovery bundle, the directory has drifted since the original
 	// apply. `dependency_required` and `referenced_by_schema` (1.10): a schema
@@ -5078,7 +5092,10 @@ type PlanProblem struct {
 	// Schema violations (`action: invalid`), which will not resolve by
 	// waiting: `object_class_undefined`, `attribute_undefined`,
 	// `attribute_not_permitted`, `single_value_violation`,
-	// `missing_required_attribute`. Only rules the schema states outright are
+	// `missing_required_attribute`, `empty_value` (1.44: an empty value for a
+	// syntax that needs one character or more, such as Directory String) and
+	// `invalid_dn_value` (1.44: a value that is not a DN for a DN-syntax
+	// attribute such as `member`). Only rules the schema states outright are
 	// checked; anything that depends on server behaviour is left for the
 	// directory to refuse.
 	Code PlanProblemCode `json:"code"`
@@ -5090,7 +5107,12 @@ type PlanProblem struct {
 // directory changes: `entry_missing`, `entry_exists`, `has_children`,
 // `rename_target_exists`, `parent_missing` (1.42: a rename moves the
 // entry under a new superior that does not exist and is not added or
-// moved there earlier in the set), and `expected_state_differs` (1.9): the entry
+// moved there earlier in the set; since 1.44 also an add under a parent
+// that does not exist and is not added earlier in the set),
+// `depends_on_earlier` (1.44: the change acts on an entry below one an
+// earlier change in the set moves or renames, which the plan cannot see
+// into -- apply up to the move, then plan it again), and
+// `expected_state_differs` (1.9): the entry
 // no longer holds the state a change's `expect` requires -- for a change
 // from a recovery bundle, the directory has drifted since the original
 // apply. `dependency_required` and `referenced_by_schema` (1.10): a schema
@@ -5100,7 +5122,10 @@ type PlanProblem struct {
 // Schema violations (`action: invalid`), which will not resolve by
 // waiting: `object_class_undefined`, `attribute_undefined`,
 // `attribute_not_permitted`, `single_value_violation`,
-// `missing_required_attribute`. Only rules the schema states outright are
+// `missing_required_attribute`, `empty_value` (1.44: an empty value for a
+// syntax that needs one character or more, such as Directory String) and
+// `invalid_dn_value` (1.44: a value that is not a DN for a DN-syntax
+// attribute such as `member`). Only rules the schema states outright are
 // checked; anything that depends on server behaviour is left for the
 // directory to refuse.
 type PlanProblemCode string

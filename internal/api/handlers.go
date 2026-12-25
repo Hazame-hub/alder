@@ -1607,7 +1607,7 @@ func (s *Server) ParseLdif(c *fiber.Ctx) error {
 		}
 		if len(desired) > 0 {
 			computed, planErr := s.planner.ForSession(sessionScope(sess)).ComputeProposals(ctx, planReader{sess.Conn}, sch,
-				desired, plan.Options{})
+				desired, plan.Options{NamingContexts: namingContextDNs(sess.Conn.Capabilities())})
 			if planErr != nil {
 				return s.fail(c, planErr)
 			}

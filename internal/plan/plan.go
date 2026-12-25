@@ -140,6 +140,12 @@ const (
 	// ProblemMissingRequired: an add that omits an attribute a class requires,
 	// or a modify that leaves one with no value.
 	ProblemMissingRequired ProblemCode = "missing_required_attribute"
+	// ProblemEmptyValue: an empty value for an attribute whose syntax needs
+	// at least one character.
+	ProblemEmptyValue ProblemCode = "empty_value"
+	// ProblemInvalidDNValue: a value that is not a DN, for an attribute whose
+	// syntax is one -- member, uniqueMember, owner, seeAlso.
+	ProblemInvalidDNValue ProblemCode = "invalid_dn_value"
 )
 
 // Problem is the typed reason a change would not apply.
@@ -294,6 +300,9 @@ type Options struct {
 	// definitions, so changes to them are checked against each other and the
 	// live schema. Nil checks none.
 	SchemaLocator SchemaLocator
+	// NamingContexts are the server's suffixes. An add of one is not refused
+	// for a missing parent: above a naming context is the server itself.
+	NamingContexts []dn.DN
 }
 
 // Planner computes plans and checks them.
@@ -371,13 +380,14 @@ func (pl *Planner) ComputeProposals(
 	// earlier change in the same set adds is second, not invalid.
 	view := newSchemaView(sch, opts.SchemaLocator)
 	deps := newSchemaDeps(sch, opts.SchemaLocator)
-	// The names earlier changes in the set create, by an add or by moving an
-	// entry there, so a move under one of them is not refused for a parent
-	// that only exists by the time it runs.
-	provided := map[string]bool{}
+	// The directory as the earlier changes in the set would leave it: a
+	// change is judged against what it will meet when it runs, so a subtree
+	// deleted deepest first is a row of deletions, and an entry the set adds
+	// can be modified, renamed or deleted further down.
+	state := newOverlay(pl, r)
 
 	for i, proposal := range proposals {
-		item, err := pl.classify(ctx, r, view.schema(), i, proposal, members, provided)
+		item, err := pl.classify(ctx, r, state, view.schema(), i, proposal, members, opts)
 		if err != nil {
 			return Plan{}, err
 		}
@@ -408,14 +418,7 @@ func (pl *Planner) ComputeProposals(
 		deps.check(&p, i)
 		if !p.Items[i].Action.AppliesNothing() {
 			view.apply(proposal.Record)
-			switch p.Items[i].Action {
-			case ActionAdd:
-				provided[p.Items[i].DN.Key()] = true
-			case ActionRename:
-				if target, err := p.Items[i].Record.Target(); err == nil {
-					provided[target.Key()] = true
-				}
-			}
+			state.record(p.Items[i])
 		}
 	}
 	p.Subtrees = deletedSubtrees(p.Items)
@@ -425,11 +428,12 @@ func (pl *Planner) ComputeProposals(
 func (pl *Planner) classify(
 	ctx context.Context,
 	r Reader,
+	state *overlay,
 	sch *schema.Schema,
 	index int,
 	proposal Proposal,
 	members map[string]bool,
-	provided map[string]bool,
+	opts Options,
 ) (Item, error) {
 	record := proposal.Record
 	item := Item{Index: index, DN: record.DN, Record: record, Intent: proposal.Intent}
@@ -444,11 +448,23 @@ func (pl *Planner) classify(
 	if proposal.Expect != nil {
 		attrs = append(attrs, proposal.Expect.ReadAttributes()...)
 	}
+	if refused, ok := dependsOnMove(state, item); ok {
+		return refused, nil
+	}
+	// live is the directory now, which is what the baseline binds: every
+	// baseline is checked before the first change of a set runs. current is
+	// what this change will meet, which is what it is judged against.
 	live, err := pl.read(ctx, r, record.DN, attrs)
 	if err != nil {
 		return Item{}, err
 	}
-	item.Exists = live != nil
+	current := live
+	if state.touched(record.DN) {
+		if current, err = state.read(ctx, record.DN, attrs); err != nil {
+			return Item{}, err
+		}
+	}
+	item.Exists = current != nil
 	// The state this decision rests on is what the *proposal* named, even when
 	// the operation that runs is narrower.
 	deps := dependsOn(record)
@@ -479,13 +495,16 @@ func (pl *Planner) classify(
 
 	switch record.Type {
 	case directory.ChangeAdd:
-		item = planAdd(item, live, sch, proposal.Intent)
+		item = planAdd(item, current, sch, proposal.Intent)
 	case directory.ChangeModify:
-		item = planModify(item, live, sch)
+		item = planModify(item, current, sch)
 	case directory.ChangeDelete:
-		item = planDelete(ctx, r, item)
+		item, err = planDelete(ctx, state, item)
+		if err != nil {
+			return Item{}, err
+		}
 	case directory.ChangeModRDN:
-		item, err = pl.planRename(ctx, r, item, provided)
+		item, err = pl.planRename(ctx, state, item)
 		if err != nil {
 			return Item{}, err
 		}
@@ -508,14 +527,21 @@ func (pl *Planner) classify(
 	// the reconciled modification, not the add it came from -- because that
 	// is what the directory will be asked to accept.
 	if item.Action == ActionAdd || item.Action == ActionModify {
-		if problem := validate(sch, item.Record, live); problem != nil {
+		if problem := validate(sch, item.Record, current); problem != nil {
 			item = refuse(item, ActionInvalid, problem.Code, problem.Attribute,
 				problemReason(*problem))
 		}
 	}
+	// After the schema: a change the schema refuses is refused whatever is
+	// added first, which is the more useful thing to be told.
+	if item.Action == ActionAdd {
+		if item, err = planParent(ctx, state, item, opts.NamingContexts); err != nil {
+			return Item{}, err
+		}
+	}
 
 	if len(members) > 0 {
-		item.Membership = membershipChanges(item, live, members)
+		item.Membership = membershipChanges(item, current, members)
 	}
 	if !item.Action.AppliesNothing() {
 		item.Baseline = pl.fp.Token(deps, item.Record, live)
@@ -596,28 +622,76 @@ func planModify(item Item, live *directory.Entry, sch *schema.Schema) Item {
 	return item
 }
 
-func planDelete(ctx context.Context, r Reader, item Item) Item {
+func planDelete(ctx context.Context, state *overlay, item Item) (Item, error) {
 	if !item.Exists {
 		item.Action = ActionUnchanged
 		item.Reason = "There is no such entry, so there is nothing to delete."
 		item.Record = directory.ChangeRecord{}
-		return item
+		return item, nil
 	}
 	// A directory deletes leaves. An entry with children is refused, and
 	// finding that out at apply time means finding it out halfway through a
-	// changeset.
-	if counter, ok := r.(ChildCounter); ok {
-		if kids, err := counter.HasChildren(ctx, item.DN); err == nil && kids {
-			return refuse(item, ActionConflict, ProblemHasChildren, "",
-				"This entry has children. LDAP deletes one leaf at a time, so "+
-					"everything below it has to go first, deepest first.")
-		}
+	// changeset. Children deleted, or moved away, earlier in the set are gone
+	// by the time this runs: a subtree staged deepest first plans whole.
+	kids, err := state.hasChildren(ctx, item.DN)
+	if err == nil && kids {
+		return refuse(item, ActionConflict, ProblemHasChildren, "",
+			"This entry has children that nothing earlier in this set deletes. LDAP deletes "+
+				"one leaf at a time, so everything below it has to go first, deepest first."), nil
 	}
 	item.Action = ActionDelete
-	return item
+	return item, nil
 }
 
-func (pl *Planner) planRename(ctx context.Context, r Reader, item Item, provided map[string]bool) (Item, error) {
+// planParent refuses an add under a parent that is not there and that no
+// earlier change in the set creates. The directory refuses it too, but
+// finding that out at apply time means finding it out halfway through a
+// changeset. An entry with no parent, or one that is itself a naming context,
+// is exempt: its parent is the server, not an entry.
+func planParent(ctx context.Context, state *overlay, item Item, contexts []dn.DN) (Item, error) {
+	parent := item.DN.Parent()
+	if parent.IsEmpty() {
+		return item, nil
+	}
+	for _, nc := range contexts {
+		if nc.Equal(item.DN) {
+			return item, nil
+		}
+	}
+	there, err := state.exists(ctx, parent)
+	if err != nil {
+		return Item{}, err
+	}
+	if !there {
+		return refuse(item, ActionConflict, ProblemParentMissing, "",
+			"There is no entry at "+parent.String()+" to add this one under, and nothing earlier "+
+				"in this set adds it."), nil
+	}
+	return item, nil
+}
+
+// dependsOnMove refuses a change that acts on an entry below one an earlier
+// change moved with its children: the plan does not read the moved entries one
+// by one, so it cannot say what the change would meet.
+func dependsOnMove(state *overlay, item Item) (Item, bool) {
+	at := []dn.DN{item.DN}
+	if item.Record.Type == directory.ChangeModRDN {
+		if target, err := item.Record.Target(); err == nil {
+			at = append(at, target)
+		}
+	}
+	for _, d := range at {
+		if state.underMoved(d) {
+			return refuse(item, ActionConflict, ProblemDependsOnEarlier, "",
+				"An earlier change in this set moves an entry above this one, with everything "+
+					"below it. Alder cannot tell what this change would find there until that move "+
+					"has run: apply the set up to the move, then plan this change again."), true
+		}
+	}
+	return item, false
+}
+
+func (pl *Planner) planRename(ctx context.Context, state *overlay, item Item) (Item, error) {
 	if !item.Exists {
 		return refuse(item, ActionConflict, ProblemEntryMissing, "", "There is no such entry to rename."), nil
 	}
@@ -628,11 +702,11 @@ func (pl *Planner) planRename(ctx context.Context, r Reader, item Item, provided
 	// Renaming onto a name that is taken is refused by every directory. A
 	// rename to the same name -- a change of case, say -- is not a collision.
 	if !target.Equal(item.DN) {
-		occupant, readErr := pl.read(ctx, r, target, []string{"objectClass"})
+		taken, readErr := state.exists(ctx, target)
 		if readErr != nil {
 			return Item{}, readErr
 		}
-		if occupant != nil {
+		if taken {
 			return refuse(item, ActionConflict, ProblemRenameTargetExists, "",
 				"There is already an entry at "+target.String()+"."), nil
 		}
@@ -640,27 +714,26 @@ func (pl *Planner) planRename(ctx context.Context, r Reader, item Item, provided
 	// A move under a parent that is not there is refused by the directory,
 	// and finding that out at apply time means finding it out halfway through
 	// a changeset. A rename in place keeps the parent the entry already has.
-	if !item.Record.NewSuperior.IsEmpty() && !provided[item.Record.NewSuperior.Key()] {
-		parent, readErr := pl.read(ctx, r, item.Record.NewSuperior, []string{"objectClass"})
+	// A parent added or moved there earlier in the set counts.
+	if !item.Record.NewSuperior.IsEmpty() {
+		there, readErr := state.exists(ctx, item.Record.NewSuperior)
 		if readErr != nil {
 			return Item{}, readErr
 		}
-		if parent == nil {
+		if !there {
 			return refuse(item, ActionConflict, ProblemParentMissing, "",
 				"There is no entry at "+item.Record.NewSuperior.String()+" to move this one under."), nil
 		}
 	}
 	// A rename moves everything below the entry with it. How much is part of
 	// what the plan shows.
-	if kids, ok := r.(ChildCounter); ok {
-		if has, err := kids.HasChildren(ctx, item.DN); err == nil && has {
-			if counter, ok := r.(SubtreeCounter); ok {
-				count, truncated, err := counter.CountBelow(ctx, item.DN, SubordinateCountLimit)
-				if err != nil {
-					return Item{}, fmt.Errorf("plan: counting the entries below %s: %w", item.DN, err)
-				}
-				item.Subordinates = &Subordinates{Count: count, Truncated: truncated}
+	if has, err := state.hasChildren(ctx, item.DN); err == nil && has {
+		if _, ok := state.r.(SubtreeCounter); ok || state.touched(item.DN) {
+			count, truncated, err := state.countBelow(ctx, item.DN, SubordinateCountLimit)
+			if err != nil {
+				return Item{}, fmt.Errorf("plan: counting the entries below %s: %w", item.DN, err)
 			}
+			item.Subordinates = &Subordinates{Count: count, Truncated: truncated}
 		}
 	}
 	item.Action = ActionRename

@@ -97,7 +97,8 @@ func (s *Server) planProposals(ctx context.Context, sess *session.Session, propo
 	sch, _ := sess.Conn.Schema(ctx)
 
 	computed, err := s.planner.ForSession(sessionScope(sess)).ComputeProposals(ctx, planReader{sess.Conn}, sch, proposals,
-		plan.Options{MembershipAttributes: membershipAttrs, SchemaLocator: schemaLocator(sess.Conn.Capabilities())})
+		plan.Options{MembershipAttributes: membershipAttrs, SchemaLocator: schemaLocator(sess.Conn.Capabilities()),
+			NamingContexts: namingContextDNs(sess.Conn.Capabilities())})
 	if err != nil {
 		return Plan{}, err
 	}
@@ -715,6 +716,19 @@ func referenceKey(value string) (string, bool) {
 // driver has it, which is how a delete that the directory would refuse is
 // reported as a conflict instead of being attempted.
 type planReader struct{ conn directory.Session }
+
+// namingContextDNs is the server's suffixes as DNs, for the plan's missing
+// parent check. One that does not parse is left out: it can only make that
+// check stricter about an add nobody would make.
+func namingContextDNs(caps directory.Capabilities) []dn.DN {
+	out := make([]dn.DN, 0, len(caps.NamingContexts))
+	for _, nc := range caps.NamingContexts {
+		if d, err := dn.Parse(nc); err == nil {
+			out = append(out, d)
+		}
+	}
+	return out
+}
 
 func (p planReader) Read(ctx context.Context, target dn.DN, attrs []string) (*directory.Entry, error) {
 	return p.conn.Read(ctx, target, attrs)

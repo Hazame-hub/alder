@@ -80,6 +80,9 @@ func validate(sch *schema.Schema, op directory.ChangeRecord, live *directory.Ent
 			if p := check(a.Name, len(a.Values)); p != nil {
 				return p
 			}
+			if p := checkValues(sch, a.Name, a.Values); p != nil {
+				return p
+			}
 			if at := sch.AttributeType(schema.BaseName(a.Name)); at != nil {
 				present[strings.ToLower(at.Name())] = true
 			}
@@ -96,6 +99,16 @@ func validate(sch *schema.Schema, op directory.ChangeRecord, live *directory.Ent
 			}
 		}
 	case directory.ChangeModify:
+		for _, m := range op.Mods {
+			if m.Op == directory.ModDelete {
+				// A value being removed is the server's to match, whatever
+				// its form.
+				continue
+			}
+			if p := checkValues(sch, m.Name, m.Values); p != nil {
+				return p
+			}
+		}
 		for name, count := range resultingCounts(op, live) {
 			// An attribute the entry already holds, and the published schema
 			// does not define, is one the server accepted on this entry: it
@@ -127,6 +140,70 @@ func validate(sch *schema.Schema, op directory.ChangeRecord, live *directory.Ent
 		}
 	}
 	return nil
+}
+
+// Syntaxes whose values cannot be empty, which both target servers refuse
+// with invalidAttributeSyntax. IA5 String is not among them: an empty one is
+// valid, and both accept it.
+var nonEmptySyntaxes = map[string]bool{
+	"1.3.6.1.4.1.1466.115.121.1.7":  true, // Boolean
+	"1.3.6.1.4.1.1466.115.121.1.11": true, // Country String
+	"1.3.6.1.4.1.1466.115.121.1.15": true, // Directory String
+	"1.3.6.1.4.1.1466.115.121.1.24": true, // Generalized Time
+	"1.3.6.1.4.1.1466.115.121.1.27": true, // Integer
+	"1.3.6.1.4.1.1466.115.121.1.36": true, // Numeric String
+	"1.3.6.1.4.1.1466.115.121.1.38": true, // OID
+	"1.3.6.1.4.1.1466.115.121.1.44": true, // Printable String
+	"1.3.6.1.4.1.1466.115.121.1.50": true, // Telephone Number
+}
+
+const (
+	syntaxDN            = "1.3.6.1.4.1.1466.115.121.1.12"
+	syntaxNameAndOptUID = "1.3.6.1.4.1.1466.115.121.1.34"
+)
+
+// checkValues refuses values the attribute's syntax cannot hold, of the two
+// kinds both servers reject the same way: an empty value where the syntax
+// needs at least one character, and a value that is not a DN where the syntax
+// is a DN -- a member that is a name rather than an entry.
+func checkValues(sch *schema.Schema, name string, values [][]byte) *Problem {
+	at := sch.AttributeType(schema.BaseName(name))
+	if at == nil {
+		return nil
+	}
+	syntax := sch.EffectiveSyntax(at)
+	for _, v := range values {
+		if len(v) == 0 {
+			if nonEmptySyntaxes[syntax] {
+				return &Problem{Code: ProblemEmptyValue, Attribute: at.Name()}
+			}
+			continue
+		}
+		switch syntax {
+		case syntaxDN:
+			if _, err := dn.Parse(string(v)); err != nil {
+				return &Problem{Code: ProblemInvalidDNValue, Attribute: at.Name()}
+			}
+		case syntaxNameAndOptUID:
+			if _, err := dn.Parse(stripOptionalUID(string(v))); err != nil {
+				return &Problem{Code: ProblemInvalidDNValue, Attribute: at.Name()}
+			}
+		}
+	}
+	return nil
+}
+
+// stripOptionalUID drops the #'0101'B a Name and Optional UID value may end
+// with, leaving its DN.
+func stripOptionalUID(v string) string {
+	i := strings.LastIndex(v, "#'")
+	if i < 0 || !strings.HasSuffix(v, "'B") || i+2 > len(v)-2 {
+		return v
+	}
+	if strings.Trim(v[i+2:len(v)-2], "01") != "" {
+		return v
+	}
+	return v[:i]
 }
 
 // resultingClasses is the object classes the entry would carry after the
@@ -248,6 +325,12 @@ func problemReason(p Problem) string {
 		return fmt.Sprintf("%s is single-valued, and this change would leave it with more than one value.", p.Attribute)
 	case ProblemMissingRequired:
 		return fmt.Sprintf("The entry's object classes require %s, and this change would leave it without a value.", p.Attribute)
+	case ProblemEmptyValue:
+		return fmt.Sprintf("%s cannot hold an empty value under its syntax. Remove the empty value, "+
+			"or delete the attribute instead.", p.Attribute)
+	case ProblemInvalidDNValue:
+		return fmt.Sprintf("Every value of %s has to be a distinguished name, such as "+
+			"uid=alice,ou=people,dc=example,dc=com, and this change has one that is not.", p.Attribute)
 	}
 	return "The schema does not permit this change."
 }

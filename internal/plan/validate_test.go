@@ -94,3 +94,66 @@ func TestAModifyThatLeavesARequiredAttributeEmptyIsInvalid(t *testing.T) {
 		}
 	}
 }
+
+// Values both servers refuse for their syntax: an empty Directory String, and a
+// member that is not a DN. An empty IA5 String is valid, and both accept it.
+func TestValuesTheSyntaxCannotHoldAreInvalid(t *testing.T) {
+	sch := testSchemaWithGroups(t)
+	people := testSchema(t)
+	group := dn.MustParse("cn=staff,ou=groups,dc=alder,dc=test")
+	person := dn.MustParse("uid=ana,ou=people,dc=alder,dc=test")
+	live := directory.NewEntry(person)
+	live.Set("objectClass", [][]byte{[]byte("inetOrgPerson")})
+	live.Set("cn", [][]byte{[]byte("Ana")})
+	live.Set("sn", [][]byte{[]byte("A")})
+
+	add := func(member string) directory.ChangeRecord {
+		return directory.ChangeRecord{DN: group, Type: directory.ChangeAdd, Attrs: []directory.Attribute{
+			{Name: "objectClass", Values: [][]byte{[]byte("groupOfNames")}},
+			{Name: "cn", Values: [][]byte{[]byte("staff")}},
+			{Name: "member", Values: [][]byte{[]byte(member)}},
+		}}
+	}
+	modify := func(name, value string) directory.ChangeRecord {
+		return directory.ChangeRecord{DN: person, Type: directory.ChangeModify,
+			Mods: []directory.Mod{{Op: directory.ModReplace, Name: name, Values: [][]byte{[]byte(value)}}}}
+	}
+	cases := []struct {
+		name string
+		got  *Problem
+		want ProblemCode
+	}{
+		{"a member that is not a DN", validate(sch, add("not a dn"), nil), ProblemInvalidDNValue},
+		{"a member that is a DN", validate(sch, add("uid=ana,ou=people,dc=alder,dc=test"), nil), ""},
+		{"an empty Directory String", validate(people, modify("description", ""), live), ProblemEmptyValue},
+		{"an empty IA5 String", validate(people, modify("mail", ""), live), ""},
+	}
+	for _, tc := range cases {
+		switch {
+		case tc.want == "" && tc.got != nil:
+			t.Errorf("%s: refused as %+v", tc.name, tc.got)
+		case tc.want != "" && (tc.got == nil || tc.got.Code != tc.want):
+			t.Errorf("%s: got %+v, want %s", tc.name, tc.got, tc.want)
+		}
+	}
+
+	// Removing a value is the server's to match, whatever its form.
+	remove := directory.ChangeRecord{DN: group, Type: directory.ChangeModify,
+		Mods: []directory.Mod{{Op: directory.ModDelete, Name: "member", Values: [][]byte{[]byte("not a dn")}}}}
+	groupLive := directory.NewEntry(group)
+	groupLive.Set("objectClass", [][]byte{[]byte("groupOfNames")})
+	groupLive.Set("member", [][]byte{[]byte("not a dn"), []byte("cn=x")})
+	if p := validate(sch, remove, groupLive); p != nil {
+		t.Errorf("removing a malformed value was refused: %+v", p)
+	}
+
+	for in, want := range map[string]string{
+		"cn=a,dc=x#'0101'B": "cn=a,dc=x",
+		"cn=a,dc=x":         "cn=a,dc=x",
+		"cn=a#b,dc=x":       "cn=a#b,dc=x",
+	} {
+		if got := stripOptionalUID(in); got != want {
+			t.Errorf("stripOptionalUID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
