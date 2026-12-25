@@ -43,7 +43,7 @@ import { ProjectHeading } from "@/features/project";
 import { BulkEditHeading } from "@/features/bulk-edit";
 import { ManyMembersStaleNote } from "@/components/many-members-note";
 import { safeText } from "@/lib/display";
-import { undo } from "@/lib/undo";
+import { recoveryByDefault, undo } from "@/lib/undo";
 
 /**
  * The changeset view: several staged changes, read as one document and applied
@@ -82,7 +82,14 @@ export function ChangesetView({
     // redraws the panel in the empty layout, and the answer must survive it.
     outcome?: ChangeOutcome;
   } | null>(null);
-  const [prepareRecovery, setPrepareRecovery] = useState(false);
+  // null until the operator touches the box. The default is the single-change
+  // dialog's rule over the whole set: a changeset holding a modification, a
+  // delete or a rename prepares a bundle unless told not to. It used to start
+  // unticked, so the path a delete review recommends -- stage the group
+  // cleanup with the delete and apply them together -- was the one path that
+  // lost the recovery bundle, and the Undo with it.
+  const [recoveryChoice, setPrepareRecovery] = useState<boolean | null>(null);
+  const prepareRecovery = recoveryChoice ?? staged.some((s) => recoveryByDefault(s.change.type));
   // Set when a recovery bundle or a saved plan has just been staged, so the
   // plan is made as soon as the staged changes have rendered.
   // An undo of several changes stages them and comes here asking for the plan.

@@ -132,6 +132,31 @@ export function EntryPanel({
   // of it afterwards still sticks.
   useEffect(() => setEditing(startEditing && !readOnly), [dn, startEditing, readOnly]);
 
+  // Where the keyboard goes. The control somebody pressed often goes away with
+  // what it did -- Edit and Cancel swap places, a table row is replaced by the
+  // entry it opened -- and the browser then hands focus to <body>, so the next
+  // Tab starts from the top of the page. Edit lands on the first field,
+  // Cancel and an entry opened from elsewhere on the heading. A focus that is
+  // still somewhere (the tree item that opened this, say) is left alone.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const focusAfter = useRef<"field" | "heading" | null>(null);
+  const loaded = entry.data?.dn;
+  useEffect(() => {
+    if (!loaded) return;
+    const want = focusAfter.current;
+    focusAfter.current = null;
+    if (want === "field") {
+      const field = panel.current?.querySelector<HTMLElement>(
+        "input:not([type=hidden]):not([type=checkbox]):not([disabled]), textarea:not([disabled])",
+      );
+      (field ?? heading.current)?.focus();
+      return;
+    }
+    const active = document.activeElement;
+    if (want === "heading" || active === null || active === document.body) heading.current?.focus();
+  }, [loaded, editing]);
+
   if (entry.isPending) {
     return (
       <div className="flex items-center gap-2 p-8 text-sm text-muted-foreground">
@@ -160,8 +185,15 @@ export function EntryPanel({
         onReviewChangeset={onReviewChangeset}
         editing={editing}
         readOnly={readOnly}
-        onEdit={() => setEditing(true)}
-        onCancelEdit={() => setEditing(false)}
+        headingRef={heading}
+        onEdit={() => {
+          focusAfter.current = "field";
+          setEditing(true);
+        }}
+        onCancelEdit={() => {
+          focusAfter.current = "heading";
+          setEditing(false);
+        }}
         onNavigate={onNavigate}
         onDeleted={onDeleted}
         showLdif={ldifShown}
@@ -169,6 +201,7 @@ export function EntryPanel({
       />
 
       <div
+        ref={panel}
         className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5"
         id="entry-tabpanel"
         role={editing ? undefined : "tabpanel"}
@@ -226,7 +259,10 @@ export function EntryPanel({
           <EntryEditor
             key={data.dn}
             entry={data}
-            onDone={() => setEditing(false)}
+            onDone={() => {
+              focusAfter.current = "heading";
+              setEditing(false);
+            }}
             onNavigate={onNavigate}
           />
         ) : (
@@ -255,8 +291,10 @@ function EntryHeader({
   onDeleted,
   showLdif,
   onToggleLdif,
+  headingRef,
 }: {
   entry: EntryView;
+  headingRef?: React.Ref<HTMLHeadingElement>;
   onSearch?: (filter: string, base: string) => void;
   onReviewChangeset?: () => void;
   editing: boolean;
@@ -321,7 +359,13 @@ function EntryHeader({
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
         <div className="min-w-0 max-w-full">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="min-w-0 truncate text-base font-semibold">{safeText(rdnOf(entry.dn))}</h2>
+            <h2
+              ref={headingRef}
+              tabIndex={-1}
+              className="min-w-0 truncate text-base font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+            >
+              {safeText(rdnOf(entry.dn))}
+            </h2>
             {entry.requirements?.structural ? (
               <Badge variant="secondary">{entry.requirements.structural}</Badge>
             ) : (
