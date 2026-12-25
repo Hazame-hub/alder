@@ -97,6 +97,14 @@ type server struct {
 	lockAttr  string
 	lockValue string
 
+	// lockPolicy is the policy entry an account must name for a lock written
+	// by an administrator to be enforced, where the server needs one. The
+	// ppolicy overlay ignores pwdAccountLockedTime on an account no policy
+	// with pwdLockout TRUE applies to -- measured on the harness -- and this
+	// OpenLDAP has no default (see defaultPolicy). 389 DS enforces
+	// nsAccountLock on any entry, so it names none.
+	lockPolicy string
+
 	// configWriteDN, configWriteAttr and configWriteValue name a harmless,
 	// restorable setting in this server's configuration.
 	//
@@ -162,8 +170,9 @@ var servers = []server{
 		restrictedPW: "alder-service",
 		hiddenDN:     "ou=services,dc=alder,dc=test",
 
-		lockAttr:  "pwdAccountLockedTime",
-		lockValue: "20260101000000Z",
+		lockAttr:   "pwdAccountLockedTime",
+		lockValue:  "20260101000000Z",
+		lockPolicy: "cn=default,ou=policies,dc=alder,dc=test",
 
 		configWriteDN:    "cn=config",
 		configWriteAttr:  "olcIdleTimeout",

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { EntryUnlockButton } from "./policy";
+import { EntryUnlockButton, LockAccountButton, NoLockNote, lockStepFrom } from "./policy";
 import { looksLocked } from "@/lib/locked";
 import type { components } from "@/lib/api.gen";
 
@@ -118,5 +118,66 @@ describe("the unlock beside the badge", () => {
         true,
       ),
     ).toBe("");
+  });
+});
+
+// Locking an account, the counterpart of the unlock. The change is the
+// server's; what the browser decides is only whether there is one to review
+// or a reason to show.
+
+describe("locking an account", () => {
+  const unlocked = (over: Partial<PolicyReport>): PolicyReport =>
+    ({
+      dn: DN,
+      disclaimer: "what the server records",
+      state: { locked: false, mustChange: false, attributes: [] },
+      ...over,
+    }) as PolicyReport;
+
+  it("reviews the change the report derived, exactly as given", () => {
+    const change = {
+      dn: DN,
+      type: "modify" as const,
+      mods: [{ op: "replace" as const, name: "pwdAccountLockedTime", values: [{ text: "000001010000Z" }] }],
+    };
+    const step = lockStepFrom(
+      unlocked({ lock: { attributes: ["pwdAccountLockedTime"], why: "sets the permanent lock", change } }),
+    );
+    expect(step).toEqual({
+      kind: "review",
+      change,
+      why: "sets the permanent lock",
+      attributes: ["pwdAccountLockedTime"],
+    });
+  });
+
+  it("explains instead when the server would not enforce a lock", () => {
+    const report = unlocked({
+      lockUnavailable: "the password policy overlay enforces pwdAccountLockedTime only on an account a policy applies to",
+    });
+    const step = lockStepFrom(report);
+    expect(step.kind).toBe("explain");
+    const text = textOf(renderToStaticMarkup(<NoLockNote report={report} />));
+    expect(text).toContain("Alder offers no lock for this account");
+    expect(text).toContain("only on an account a policy applies to");
+  });
+
+  it("points at the unlock when the account is already locked", () => {
+    const text = textOf(
+      renderToStaticMarkup(<NoLockNote report={unlocked({ state: { locked: true, mustChange: false, attributes: [] } })} />),
+    );
+    expect(text).toContain("already locked");
+    expect(text).toContain("Unlock");
+  });
+
+  it("is a row named for what it does, reading nothing until chosen", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <LockAccountButton dn={DN} />
+      </QueryClientProvider>,
+    );
+    expect(textOf(html)).toContain("Lock account");
+    expect(client.getQueryCache().find({ queryKey: ["policy", DN] })).toBeUndefined();
   });
 });

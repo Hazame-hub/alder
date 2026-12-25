@@ -3668,6 +3668,14 @@ components:
           description: Where the policy might be that could not be read.
           items: { $ref: "#/components/schemas/AccessUnread" }
         unlock: { $ref: "#/components/schemas/AccountUnlock" }
+        lock: { $ref: "#/components/schemas/AccountLock" }
+        lockUnavailable:
+          type: string
+          description: |
+            Why no `lock` is offered on an account that is not locked, in a
+            person's words: the schema defines no attribute that locks, or
+            (on the password policy overlay) no policy with pwdLockout TRUE
+            applies, so a lock written now would not stop a bind.
         disclaimer: { type: string }
 
     ReplicationRole:
@@ -3962,6 +3970,27 @@ components:
         why:
           type: string
           description: What clearing them means, in a person's words.
+        change: { $ref: "#/components/schemas/ChangeRequest" }
+
+    AccountLock:
+      type: object
+      required: [attributes, why, change]
+      description: |
+        The change that would lock (disable) this account, the counterpart of
+        `AccountUnlock`. Present only when the account is not locked and the
+        server would enforce the lock: `nsAccountLock: TRUE` where the schema
+        defines nsAccountLock, or `pwdAccountLockedTime: 000001010000Z` where
+        the password policy overlay is loaded and the policy in force sets
+        pwdLockout TRUE. Derived by the server; an ordinary `ChangeRequest`
+        that goes through the same plan, review and apply as any other write.
+      properties:
+        attributes:
+          type: array
+          description: The attributes the change sets.
+          items: { type: string }
+        why:
+          type: string
+          description: What setting them means, in a person's words.
         change: { $ref: "#/components/schemas/ChangeRequest" }
 
     PasswordPolicy:
