@@ -1,12 +1,14 @@
 import { useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, ClipboardCheck, Upload } from "lucide-react";
+import { Camera, ChevronDown, ChevronRight, ClipboardCheck, Upload } from "lucide-react";
 import { api, ApiFailure, unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { ErrorNote } from "@/components/change-dialog";
 import { safeText } from "@/lib/display";
+import { EmptyState } from "@/components/empty-state";
+import { navigate } from "@/lib/navigate";
 import { SIGNATURE_LOOK, signerLine, worthShowing } from "@/lib/signature";
 import {
   CATEGORY_LABEL,
@@ -127,7 +129,29 @@ export function PreflightPanel() {
         {run.isError ? <ErrorNote title="The preflight could not run" error={run.error} /> : null}
       </section>
 
-      {report ? <ReportView report={report} /> : null}
+      {report ? (
+        <ReportView report={report} />
+      ) : loaded ? null : (
+        <EmptyState
+          icon={<ClipboardCheck />}
+          title="Nothing to check yet"
+          action={
+            <>
+              <Button variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
+                <Upload />
+                Open artifact
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => navigate({ view: "snapshots" })}>
+                <Camera />
+                Capture a snapshot
+              </Button>
+            </>
+          }
+        >
+          Open a change package or a snapshot taken from another directory, and the
+          preflight says how much of it would carry across to this one.
+        </EmptyState>
+      )}
     </div>
   );
 }
