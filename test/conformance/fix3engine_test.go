@@ -355,5 +355,18 @@ func TestMemberUidIsResolvedInMembersTheAuditAndPlanImpact(t *testing.T) {
 		}) {
 			t.Errorf("item references = %+v, want one memberUid", ref)
 		}
+
+		// "Delete with contents", deepest first: the person, then entries
+		// with no login. The second subject used to blank the login
+		// attribute and the plan answered 500 with "filter: empty attribute
+		// description".
+		whole := planOver(t, client, base, deleteChange(person), deleteChange(posix), deleteChange(fix3Root))
+		if len(whole.Items) != 3 {
+			t.Fatalf("%d items, want 3", len(whole.Items))
+		}
+		// The group naming the login goes too, so nothing is left dangling.
+		if whole.Impact == nil || !whole.Impact.References.Analysed || whole.Impact.References.Dangling != 0 {
+			t.Errorf("impact = %+v, want references analysed and none dangling", whole.Impact)
+		}
 	})
 }

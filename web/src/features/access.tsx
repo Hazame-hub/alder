@@ -420,7 +420,7 @@ const APPLIES_LOOK: Record<"yes" | "maybe" | "no", Look> = {
 function RuleRow({ rule }: { rule: AccessRule }) {
   const look: Look = APPLIES_LOOK[rule.applies] ?? APPLIES_LOOK.maybe;
   return (
-    <li className={`rounded-md border p-3 ${rule.applies === "yes" ? "" : "opacity-70"}`}>
+    <li className={`rounded-md border p-3 ${rule.applies === "yes" ? "" : "border-dashed bg-muted/40"}`}>
       <div className="flex flex-wrap items-center gap-2 text-sm">
         {rule.index !== undefined ? (
           <Badge variant="secondary" title="The order the server consults its rules in">

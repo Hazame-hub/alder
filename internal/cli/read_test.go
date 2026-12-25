@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -230,7 +231,9 @@ func TestGetWritesAnOutputFileOnlyItsOwnerReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	// Windows has no Unix permission bits to report; it answers 0666 for any
+	// file that is not read-only.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v, want 0600", info.Mode().Perm())
 	}
 	r = s.run(t, runOpts{}, "get", "uid=alice,ou=people,dc=example,dc=test", "-o", out)

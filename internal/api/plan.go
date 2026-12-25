@@ -627,12 +627,16 @@ func (s *Server) referenceImpact(
 			if err != nil {
 				return nil, PlanImpactReferences{}, err
 			}
-			uidAttr = attr
+			// Only a subject that has a login names the attribute: a later
+			// entry without one must not blank it for the searches below.
+			if attr != "" {
+				uidAttr = attr
+			}
 			for _, uid := range uids {
 				byLogin[uid] = append(byLogin[uid], i)
 			}
 		}
-		if len(byLogin) == 0 {
+		if len(byLogin) == 0 || uidAttr == "" {
 			continue
 		}
 		logins := make([]string, 0, len(byLogin))

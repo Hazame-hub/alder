@@ -123,8 +123,14 @@ func validate(sch *schema.Schema, op directory.ChangeRecord, live *directory.Ent
 			if sch.AttributeType(schema.BaseName(name)) == nil && live != nil && len(live.Get(name)) > 0 {
 				continue
 			}
-			if p := check(name, count); p != nil {
-				return p
+			// An attribute the modify takes away entirely is not one the
+			// entry goes on holding, so whether its classes still permit it
+			// does not arise: removing an auxiliary class together with its
+			// MUST attributes would otherwise plan invalid in every order.
+			if count > 0 {
+				if p := check(name, count); p != nil {
+					return p
+				}
 			}
 			// A modify that leaves a required attribute with no value -- a
 			// delete naming every value the entry holds, or the whole

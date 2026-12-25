@@ -271,6 +271,44 @@ func TestAnObjectClassChangeIsJudgedAgainstTheWholeEntry(t *testing.T) {
 	}
 }
 
+// Removing an auxiliary class together with the MUST attributes it brought:
+// every attribute taken away entirely is gone, so the classes left need not
+// permit it. Before, this planned invalid in every order.
+func TestRemovingAnAuxiliaryClassWithItsAttributesIsValid(t *testing.T) {
+	sch := posixTestSchema(t)
+	target := mustParse(t, "cn=p,ou=people,dc=alder,dc=test")
+	live := directory.NewEntry(target)
+	live.Set("objectClass", values("top", "person", "posixAccount"))
+	live.Set("cn", values("p"))
+	live.Set("sn", values("P"))
+	live.Set("uid", values("p"))
+	live.Set("uidNumber", values("10"))
+	live.Set("gidNumber", values("10"))
+	live.Set("homeDirectory", values("/home/p"))
+
+	drop := directory.ChangeRecord{DN: target, Type: directory.ChangeModify, Mods: []directory.Mod{
+		{Op: directory.ModDelete, Name: "objectClass", Values: values("posixAccount")},
+		{Op: directory.ModDelete, Name: "uid"},
+		{Op: directory.ModDelete, Name: "uidNumber"},
+		{Op: directory.ModDelete, Name: "gidNumber"},
+		{Op: directory.ModDelete, Name: "homeDirectory"},
+	}}
+	if p := validate(sch, drop, live); p != nil {
+		t.Errorf("removing posixAccount with its attributes: %+v, want valid", p)
+	}
+
+	// Leaving one of them behind is still refused.
+	half := directory.ChangeRecord{DN: target, Type: directory.ChangeModify, Mods: []directory.Mod{
+		{Op: directory.ModDelete, Name: "objectClass", Values: values("posixAccount")},
+		{Op: directory.ModDelete, Name: "uidNumber"},
+		{Op: directory.ModDelete, Name: "gidNumber"},
+		{Op: directory.ModDelete, Name: "homeDirectory"},
+	}}
+	if p := validate(sch, half, live); p == nil || p.Code != ProblemAttributeNotPermitted {
+		t.Errorf("removing posixAccount but keeping uid: %+v, want attribute_not_permitted", p)
+	}
+}
+
 // deleteOldRdn removing the only value of a required attribute.
 func TestARenameThatDropsARequiredNamingValueIsInvalid(t *testing.T) {
 	sch := posixTestSchema(t)

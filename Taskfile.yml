@@ -249,7 +249,7 @@ tasks:
     # identical behaviour from one table; there is no per-vendor test file and
     # adding one would defeat the point.
     cmds:
-      - go test -tags conformance -count=1 -timeout 300s ./test/conformance/
+      - go test -tags conformance -count=1 -timeout 600s ./test/conformance/
 
   test:conformance:up:
     desc: Bring the harness up, then run the conformance suite

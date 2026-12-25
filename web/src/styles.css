@@ -225,7 +225,9 @@
     font-weight: 500;
   }
   .ldif-directive {
-    color: var(--warning);
+    /* The warning hue alone is 2.4:1 on the preview's background; mixed
+       toward the text colour it keeps the hue and reaches 4.5:1. */
+    color: color-mix(in oklch, var(--warning) 55%, var(--foreground));
     font-weight: 600;
   }
   .ldif-comment {
