@@ -50,6 +50,23 @@ func New(logger *slog.Logger, allowPlaintext bool) *Driver {
 var ErrPlaintextRefused = errors.New("directory: refusing a plaintext LDAP connection; " +
 	"use ldaps or StartTLS, or start alder with --i-know-this-is-insecure")
 
+// ErrCertificateRejected marks a StartTLS handshake that failed on the
+// server's certificate. go-ldap formats the handshake's error into its own
+// message (%v), so the x509 error an ldaps connection carries is lost there,
+// and a certificate a person must name a CA for read as an unreachable
+// directory. The text crypto/tls writes for a failed verification is stable
+// ("tls: failed to verify certificate"); it is matched once, here.
+var ErrCertificateRejected = errors.New("the server's TLS certificate was not trusted")
+
+// startTLSError is the error a failed StartTLS is reported with.
+func startTLSError(address string, err error) error {
+	if msg := err.Error(); strings.Contains(msg, "tls: failed to verify certificate") ||
+		strings.Contains(msg, "x509: ") {
+		return fmt.Errorf("directory: StartTLS on %s: %w: %w", address, ErrCertificateRejected, err)
+	}
+	return fmt.Errorf("directory: StartTLS on %s: %w", address, err)
+}
+
 // Connect dials the server, secures the connection, binds, and reads the
 // RootDSE.
 //
@@ -185,7 +202,7 @@ func (d *Driver) dial(ctx context.Context, cfg directory.ConnConfig, timeout tim
 	if cfg.TLS == directory.TLSModeStartTLS {
 		if err := conn.StartTLS(tlsCfg); err != nil {
 			_ = conn.Close()
-			return nil, fmt.Errorf("directory: StartTLS on %s: %w", cfg.Address(), err)
+			return nil, startTLSError(cfg.Address(), err)
 		}
 	}
 	// The context governs the dial; ldap.Conn has no context-aware dial of its

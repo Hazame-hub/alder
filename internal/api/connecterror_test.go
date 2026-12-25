@@ -91,6 +91,8 @@ func TestAFailedConnectionHasAHeadlineThatNamesTheFailure(t *testing.T) {
 		&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: connection refused")})
 	untrusted := fmt.Errorf("directory: connecting to ldaps://intranet:636: %w",
 		x509.UnknownAuthorityError{})
+	untrustedStartTLS := fmt.Errorf("directory: StartTLS on intranet:389: %w: %w",
+		ldapdriver.ErrCertificateRejected, errors.New("LDAP Result Code 200: TLS handshake failed (tls: failed to verify certificate)"))
 	wrongPassword := fmt.Errorf("directory: bind as cn=admin failed: %w",
 		&ldapdriver.Error{Code: 49, Message: "Invalid Credentials"})
 	locked := fmt.Errorf("directory: bind as cn=admin failed: %w",
@@ -108,6 +110,7 @@ func TestAFailedConnectionHasAHeadlineThatNamesTheFailure(t *testing.T) {
 		{"a wrong password", wrongPassword, connectHeadlineWrongBind, 49, "bind DN"},
 		{"a refused bind", locked, connectHeadlineRefusedBind, 53, "locked"},
 		{"an untrusted certificate", untrusted, connectHeadlineCertificate, 0, "CA certificate"},
+		{"an untrusted certificate over StartTLS", untrustedStartTLS, connectHeadlineCertificate, 0, "CA certificate"},
 		{"plaintext refused", ldapdriver.ErrPlaintextRefused, connectHeadlinePlaintext, 0, "StartTLS"},
 		{"a refused dial", refused, connectHeadlineUnreachable, 0, "port"},
 		// go-ldap's own numbers are not the directory's and are never shown.
