@@ -35,6 +35,7 @@ import (
 	"github.com/hazame-hub/alder/internal/directory/ldapdriver"
 	"github.com/hazame-hub/alder/internal/dn"
 	"github.com/hazame-hub/alder/internal/filter"
+	"github.com/hazame-hub/alder/internal/ldif"
 	"github.com/hazame-hub/alder/internal/schema"
 )
 
@@ -85,12 +86,6 @@ type server struct {
 	// the case below be identical -- it asserts that the schema's own
 	// declaration predicts what the server will accept, without knowing which
 	// server it is talking to.
-	// policyEntries is how many entries this server's own password policy
-	// adds below the suffix. The data is byte-identical on both; policy is
-	// not data, and the two servers keep it in different numbers of entries:
-	// OpenLDAP an ou and two policy entries the ppolicy overlay reads, 389 DS
-	// a container whose subentry an ordinary search does not return.
-	policyEntries int
 
 	// defaultPolicy says whether this server has a password policy that
 	// applies to accounts naming none. 389 DS keeps one in cn=config. The
@@ -167,8 +162,6 @@ var servers = []server{
 		restrictedPW: "alder-service",
 		hiddenDN:     "ou=services,dc=alder,dc=test",
 
-		policyEntries: 3,
-
 		lockAttr:  "pwdAccountLockedTime",
 		lockValue: "20260101000000Z",
 
@@ -193,7 +186,6 @@ var servers = []server{
 		restrictedPW: "alder-service",
 		hiddenDN:     "ou=services,dc=alder,dc=test",
 
-		policyEntries: 1,
 		defaultPolicy: true,
 
 		lockAttr:  "nsAccountLock",
@@ -2946,12 +2938,22 @@ func TestInventoryAssumptionsHold(t *testing.T) {
 			t.Fatalf("%s: the subtree search truncated, so these counts are not the whole answer", s.name)
 		}
 
+		// Only the seeded fixtures are counted. The suffix is shared -- other
+		// tests, and people, add entries below it -- and a count of everything
+		// there failed whenever anyone had added an OU. Each server's own
+		// password policy entries are not seed data either.
+		seeded := seededDNs(t)
+
 		// The tally, as the feature computes it: an entry counts once per
 		// distinct value it holds, and holding one value twice is still one
 		// entry.
 		perValue := map[string]int{}
-		withValue := 0
+		withValue, examined := 0, 0
 		for _, e := range res.Entries {
+			if !seeded[e.DN.Key()] {
+				continue
+			}
+			examined++
 			values := e.Get(attribute)
 			if len(values) == 0 {
 				continue
@@ -2966,12 +2968,8 @@ func TestInventoryAssumptionsHold(t *testing.T) {
 			}
 		}
 
-		// The data is identical on both servers; the count is not, because
-		// each carries its own password policy objects. What has to match is
-		// the tally below, which is what the feature answers.
-		if want := wantExamined + s.policyEntries; len(res.Entries) != want {
-			t.Errorf("%s examined %d entries, want %d (%d seeded, %d this server's own policy)",
-				s.name, len(res.Entries), want, wantExamined, s.policyEntries)
+		if examined != wantExamined || len(seeded) != wantExamined {
+			t.Errorf("%s holds %d of the %d seeded entries, want all %d", s.name, examined, len(seeded), wantExamined)
 		}
 		if withValue != wantWithValue {
 			t.Errorf("%s: %d entries hold %s, want %d", s.name, withValue, attribute, wantWithValue)
@@ -2985,8 +2983,33 @@ func TestInventoryAssumptionsHold(t *testing.T) {
 				s.name, wantLargestValue, got, wantLargestCount)
 		}
 		t.Logf("%s: %d/%d entries hold %s across %d distinct values",
-			s.name, withValue, len(res.Entries), attribute, len(perValue))
+			s.name, withValue, examined, attribute, len(perValue))
 	})
+}
+
+// seededDNs is every entry the harness seeds, read from the seed LDIF itself,
+// keyed by DN.
+func seededDNs(t *testing.T) map[string]bool {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("..", "compose", "seed", "*.ldif"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("finding the seed LDIF: %v (%d files)", err, len(files))
+	}
+	out := map[string]bool{}
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("reading %s: %v", f, err)
+		}
+		records, err := ldif.Unmarshal(raw)
+		if err != nil {
+			t.Fatalf("parsing %s: %v", f, err)
+		}
+		for _, r := range records {
+			out[r.DN.Key()] = true
+		}
+	}
+	return out
 }
 
 // --- the delegated bind -----------------------------------------------------
