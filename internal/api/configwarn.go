@@ -57,6 +57,19 @@ var lockoutClasses = []lockoutClass{
 			"than in Alder.",
 	},
 	{
+		// Kept writable: it is the setting an engineer turns on to find out
+		// who changed what, and it round-trips on the pinned 389 DS image.
+		// But on 389 DS 3.1.2 a review saw the server stop within a second
+		// of it being turned on at run time, and refuse to start again until
+		// the value was set back to off in dse.ldif by hand.
+		attrs: []string{"nsslapd-auditlog-logging-enabled"},
+		explain: "Turning the audit log on at run time has stopped some 389 Directory Server " +
+			"releases (3.1.2 in Alder's testing), and the server then would not start until " +
+			"nsslapd-auditlog-logging-enabled was set back to off in dse.ldif. Check that " +
+			"nsslapd-auditlog names a file the server can write, and apply this only where " +
+			"you can reach the server's console and its dse.ldif.",
+	},
+	{
 		attrs: []string{"olcSuffix", "olcDbDirectory", "nsslapd-suffix", "nsslapd-directory"},
 		explain: "This defines what the database holds and where. Changing it on a populated " +
 			"database can leave every entry in it unreachable.",
