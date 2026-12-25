@@ -81,6 +81,16 @@ type ExitError struct {
 	Server json.RawMessage
 	// Local is a stable code for a refusal the client made itself.
 	Local string
+	// Problems are an invalid project's, each in its own words, for the
+	// --json document; a person reads them on standard error.
+	Problems []problemDoc
+}
+
+// problemDoc is one problem with a project as --json reports it.
+type problemDoc struct {
+	File    string `json:"file,omitempty"`
+	Line    int    `json:"line,omitempty"`
+	Message string `json:"message"`
 }
 
 func (e *ExitError) Error() string {
@@ -99,10 +109,11 @@ func (e *ExitError) document() json.RawMessage {
 		return e.Server
 	}
 	doc, _ := json.Marshal(struct {
-		Error   string `json:"error"`
-		Message string `json:"message"`
-		Origin  string `json:"origin"`
-	}{Error: e.Local, Message: e.Message, Origin: "cli"})
+		Error    string       `json:"error"`
+		Message  string       `json:"message"`
+		Origin   string       `json:"origin"`
+		Problems []problemDoc `json:"problems,omitempty"`
+	}{Error: e.Local, Message: e.Message, Origin: "cli", Problems: e.Problems})
 	return doc
 }
 
