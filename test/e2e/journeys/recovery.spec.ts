@@ -23,7 +23,7 @@ test("recovery: apply with a bundle, load it, plan it, apply it", async ({ alder
   await alder.openChangeset();
   await page.getByRole("checkbox", { name: "Prepare a recovery bundle" }).check();
   await page.getByRole("button", { name: /^Apply .* in order$/ }).click();
-  await expect(page.getByText("All 1 changes applied.")).toBeVisible();
+  await expect(page.getByText("The change applied.")).toBeVisible();
   expect(read(disposable.dn, ["description"])?.description).toEqual([value]);
 
   // Keep the bundle, as the panel says to: Alder does not.
@@ -45,7 +45,7 @@ test("recovery: apply with a bundle, load it, plan it, apply it", async ({ alder
   const apply = page.getByRole("button", { name: /^Apply .* in order$/ });
   await expect(apply).toBeEnabled();
   await apply.click();
-  await expect(page.getByText("All 1 changes applied.")).toBeVisible();
+  await expect(page.getByText("The change applied.")).toBeVisible();
 
   expect(read(disposable.dn, ["description"])?.description).toEqual(["before"]);
 });

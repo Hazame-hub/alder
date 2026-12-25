@@ -5,8 +5,10 @@ import { api, ApiFailure, unwrap } from "@/lib/api";
 import type { ChangeRequest, EntryView, MemberList, SearchResultEntry, SessionInfo } from "@/lib/api";
 import {
   composeMembers,
-  dnMembershipAttributes,
+  isLoginMembership,
+  loginOf,
   looksLikeGroup,
+  membershipToolAttributes,
   memberKey,
   nestingFindings,
   type MembersOperation,
@@ -43,7 +45,10 @@ import { ErrorNote } from "@/components/change-dialog";
  * anything.
  */
 
-const groupFilter = "(|(objectClass=groupOfNames)(objectClass=groupOfUniqueNames))";
+// posixGroup included: a group of logins is a group, and the one the POSIX
+// template creates on OpenLDAP is nothing else.
+export const groupFilter =
+  "(|(objectClass=groupOfNames)(objectClass=groupOfUniqueNames)(objectClass=posixGroup))";
 
 /** How many DNs the dialog names before it counts the rest. */
 const namedAtFirst = 5;
@@ -114,7 +119,7 @@ export function GroupMembersDialog({
       unwrap(await api.GET("/entry", { params: { query: { dn: group as string, includeOperational: false } } })),
   });
 
-  const attributes = dnMembershipAttributes(entry.data?.membershipAttributes);
+  const attributes = membershipToolAttributes(entry.data?.membershipAttributes);
   const chosenAttribute = attributes.find((a) => a.toLowerCase() === attribute.toLowerCase()) ?? attributes[0] ?? "";
   const held = useMemo(
     () => (entry.data && chosenAttribute ? valuesOf(entry.data, chosenAttribute) : []),
@@ -123,10 +128,19 @@ export function GroupMembersDialog({
 
   const members: PickedEntry[] =
     preset ?? (op === "add" ? picked : held.filter((v) => ticked.has(v)).map((dn) => ({ dn, classes: [] })));
+  // A posixGroup holds logins. Picked entries are named by their uid; one
+  // whose name carries none is left out and said so. Ticked values of the
+  // group's own list already are logins.
+  const byLogin = isLoginMembership(chosenAttribute);
+  const fromList = !preset && op === "remove";
+  const noLogin = byLogin && !fromList ? members.filter((m) => loginOf(m.dn) === null).map((m) => m.dn) : [];
+  const askedValues = byLogin && !fromList
+    ? members.map((m) => loginOf(m.dn)).filter((v): v is string => v !== null)
+    : members.map((m) => m.dn);
 
   // Nesting, for an add: each picked group's own expansion (a cycle), and the
   // target's (who it already reaches through another group).
-  const pickedGroups = op === "add" ? members.filter((m) => looksLikeGroup(m.classes)) : [];
+  const pickedGroups = op === "add" && !byLogin ? members.filter((m) => looksLikeGroup(m.classes)) : [];
   const insideQueries = useQueries({
     queries: pickedGroups.map((m) => ({
       queryKey: ["members", m.dn, 2000],
@@ -136,7 +150,7 @@ export function GroupMembersDialog({
   });
   const around = useQuery<MemberList, ApiFailure>({
     queryKey: ["members", group, 2000],
-    enabled: open && op === "add" && group !== null && members.length > 0,
+    enabled: open && op === "add" && !byLogin && group !== null && members.length > 0,
     queryFn: () => expand(group as string),
   });
   const inside = new Map<string, MemberList>();
@@ -144,9 +158,9 @@ export function GroupMembersDialog({
     if (q.data) inside.set(memberKey(pickedGroups[i]!.dn), q.data);
   });
   const nestingPending =
-    op === "add" && (insideQueries.some((q) => q.isPending) || (members.length > 0 && around.isPending));
+    op === "add" && !byLogin && (insideQueries.some((q) => q.isPending) || (members.length > 0 && around.isPending));
   const findings =
-    group && op === "add" && !nestingPending
+    group && op === "add" && !byLogin && !nestingPending
       ? nestingFindings(
           group,
           members.map((m) => ({ dn: m.dn, isGroup: looksLikeGroup(m.classes) })),
@@ -158,13 +172,7 @@ export function GroupMembersDialog({
 
   const composition =
     group && chosenAttribute && members.length > 0
-      ? composeMembers(
-          group,
-          chosenAttribute,
-          held,
-          members.map((m) => m.dn),
-          op,
-        )
+      ? composeMembers(group, chosenAttribute, held, askedValues, op)
       : null;
 
   const reset = () => {
@@ -233,7 +241,8 @@ export function GroupMembersDialog({
             {entry.data && attributes.length === 0 ? (
               <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2">
                 This entry&apos;s classes permit no membership attribute that holds entries
-                (<span className="font-dn">member</span> or <span className="font-dn">uniqueMember</span>).
+                (<span className="font-dn">member</span>, <span className="font-dn">uniqueMember</span>) or
+                logins (<span className="font-dn">memberUid</span>).
               </p>
             ) : null}
 
@@ -351,6 +360,19 @@ export function GroupMembersDialog({
               </p>
             ))}
 
+            {byLogin ? (
+              <p className="text-xs text-muted-foreground">
+                This group names its members by login, so each entry is written as the{" "}
+                <span className="font-dn">uid</span> in its name.
+                {noLogin.length > 0 ? (
+                  <>
+                    {" "}
+                    Left out, because their names carry no uid:{" "}
+                    <span className="font-dn">{named(noLogin)}</span>.
+                  </>
+                ) : null}
+              </p>
+            ) : null}
             {composition && composition.leftOut.length > 0 ? (
               <p className="text-xs text-muted-foreground">
                 {composition.leftOut.length}{" "}

@@ -34,7 +34,7 @@ import { InventoryButton } from "@/features/inventory";
 import { NewFromTemplateButton } from "@/features/template-create";
 import { ColumnPicker } from "@/components/column-picker";
 import { safeText } from "@/lib/display";
-import { narrowRows } from "@/lib/narrow";
+import { narrowRows, serverNarrowFilter } from "@/lib/narrow";
 
 /**
  * Users, groups and organizational units, as pages of their own.
@@ -130,37 +130,78 @@ export function ObjectListPanel({
 
   const attributeNames = (chosen[viewId] ?? view?.columns ?? []).map((c) => c.attribute);
 
+  /*
+   * "Load more" asks again with a bigger limit, rather than continuing from
+   * the paging cookie the last answer ended with. A cookie belongs to the
+   * search that made it, and a fresh request is a fresh search on both
+   * servers: OpenLDAP answers a reused one with a protocol error. Asking
+   * again costs the rows already shown, and is right on every server.
+   */
+  const [pages, setPages] = useState(1);
+  useEffect(() => setPages(1), [viewId, base, pageLimit]);
+  const wanted = Math.min(pageLimit * pages, 10000);
+
+  const searchFor = (filter: string) => async () =>
+    unwrap(
+      await api.POST("/search", {
+        body: {
+          baseDn: base,
+          scope: "sub",
+          filter,
+          limit: wanted,
+          pageSize: Math.min(wanted, 500),
+          // Whatever the columns need. A column chosen after the search ran
+          // would otherwise show a dash for every row, which reads as "this
+          // directory has no such value" rather than "nobody asked for it".
+          attributes: [...alwaysFetch, ...attributeNames],
+        },
+      }),
+    );
+
   const results = useQuery({
     // The chosen columns are part of the key: changing them changes what is
     // asked for, so the previous result is not the answer to the new question.
-    queryKey: ["objects", viewId, base, view?.filter, pageLimit, attributeNames.join(",")],
+    queryKey: ["objects", viewId, base, view?.filter, wanted, attributeNames.join(",")],
     enabled: view !== undefined && base !== "",
-    queryFn: async () =>
-      unwrap(
-        await api.POST("/search", {
-          body: {
-            baseDn: base,
-            scope: "sub",
-            filter: (view as ObjectView).filter,
-            limit: pageLimit,
-            pageSize: 100,
-            // Whatever the columns need. A column chosen after the search ran
-            // would otherwise show a dash for every row, which reads as "this
-            // directory has no such value" rather than "nobody asked for it".
-            attributes: [...alwaysFetch, ...attributeNames],
-          },
-        }),
-      ),
+    queryFn: searchFor(view?.filter ?? ""),
+    // Loading more keeps the rows on screen while the bigger page comes.
+    placeholderData: (previous, query) =>
+      query?.queryKey[1] === viewId && query?.queryKey[2] === base ? previous : undefined,
   });
+  const loaded = useMemo(() => results.data?.entries ?? [], [results.data]);
+  const truncated = results.data?.truncated ?? false;
 
-  // Narrows what is on screen, not what is asked of the directory. The view
-  // stops at its limit and says so; a text box that re-ran the search would
-  // be a different feature and a slower one. An audit found two hundred
-  // unfiltered rows with no way to reach one of them.
+  /*
+   * The filter box, and who answers it.
+   *
+   * While everything the view holds is on screen, the rows already fetched
+   * are narrowed here, which is instant and can match the word "locked".
+   * Once the view has stopped at its limit that can only answer "not on this
+   * page", and an audit created an account and then could not find it in
+   * Users. So the directory is asked instead, with the word folded into the
+   * view's own filter, a moment after typing stops.
+   */
+  const [needle, setNeedle] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setNeedle(narrow.trim()), 300);
+    return () => clearTimeout(t);
+  }, [narrow]);
+  const serverFilter = truncated && view ? serverNarrowFilter(view.filter, needle) : null;
+  const narrowed = useQuery({
+    queryKey: ["objects", viewId, base, serverFilter, wanted, attributeNames.join(",")],
+    enabled: serverFilter !== null && base !== "",
+    queryFn: searchFor(serverFilter ?? ""),
+  });
+  const byServer = serverFilter !== null && narrowed.data !== undefined;
   const rows = useMemo(
-    () => narrowRows(results.data?.entries ?? [], narrow),
-    [results.data, narrow],
+    () => (byServer ? (narrowed.data?.entries ?? []) : narrowRows(loaded, narrow)),
+    [byServer, narrowed.data, loaded, narrow],
   );
+  const searchingServer =
+    truncated && narrow.trim() !== "" && (needle !== narrow.trim() || narrowed.isFetching);
+  const activeTruncated = byServer ? (narrowed.data?.truncated ?? false) : truncated;
+  const canLoadMore = activeTruncated && wanted < 10000;
+  const loadingMore = (byServer ? narrowed : results).isFetching && pages > 1;
 
   if (views.isPending) {
     return (
@@ -288,7 +329,7 @@ export function ObjectListPanel({
               dn={base}
               scope="sub"
               filter={view.filter}
-              limit={pageLimit}
+              limit={wanted}
             />
             <Button
               variant="ghost"
@@ -345,19 +386,28 @@ export function ObjectListPanel({
         ) : results.data ? (
           <div className="flex h-full min-h-0 flex-col">
             <ResultSummary
-              count={results.data.entries.length}
+              count={loaded.length}
               shown={rows.length}
               narrow={narrow}
               onNarrow={setNarrow}
-              truncated={results.data.truncated}
+              truncated={activeTruncated}
               took={results.data.took}
-              limit={pageLimit}
+              byServer={byServer}
+              searching={searchingServer}
             />
+            {serverFilter !== null && narrowed.isError ? (
+              <div className="shrink-0 px-4 pt-2">
+                <ErrorNote
+                  title="The directory could not be asked for that"
+                  error={narrowed.error as ApiFailure}
+                />
+              </div>
+            ) : null}
             <div className="min-h-0 flex-1 overflow-hidden">
               <EntryTable
                 columns={columns}
                 entries={rows}
-                truncated={results.data.truncated}
+                truncated={activeTruncated}
                 readOnly={readOnly}
                 onOpen={onOpenEntry}
                 onEdit={(dn) => onOpenEntry(dn, true)}
@@ -376,7 +426,9 @@ export function ObjectListPanel({
                   narrow.trim() !== "" ? (
                     <NothingMatches
                       narrow={narrow}
-                      count={results.data.entries.length}
+                      count={loaded.length}
+                      byServer={serverFilter !== null}
+                      searching={searchingServer}
                       onClear={() => setNarrow("")}
                     />
                   ) : (
@@ -385,6 +437,22 @@ export function ObjectListPanel({
                 }
               />
             </div>
+            {canLoadMore ? (
+              <div className="flex shrink-0 items-center justify-center gap-3 border-t border-border px-4 py-2 text-sm">
+                <span className="text-muted-foreground tabular-nums">
+                  {rows.length} shown, and the directory holds more
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={loadingMore}
+                  onClick={() => setPages((n) => n + 1)}
+                >
+                  {loadingMore ? <Loader2 className="animate-spin" /> : null}
+                  Load {Math.min(pageLimit, 10000 - wanted)} more
+                </Button>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -481,7 +549,8 @@ function ResultSummary({
   onNarrow,
   truncated,
   took,
-  limit,
+  byServer,
+  searching,
 }: {
   count: number;
   shown: number;
@@ -489,22 +558,35 @@ function ResultSummary({
   onNarrow: (value: string) => void;
   truncated: boolean;
   took?: string;
-  limit: number;
+  /** The rows are the directory's answer to the filter, not a narrowing. */
+  byServer: boolean;
+  searching: boolean;
 }) {
   const filtering = narrow.trim() !== "";
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-1.5 text-sm">
       <span className="font-medium tabular-nums">
-        {filtering ? `${shown} of ${count}` : count}{" "}
+        {byServer
+          ? `${shown} matching`
+          : filtering
+            ? `${shown} of ${count} ${count === 1 ? "entry" : "entries"}`
+            : `${count} ${count === 1 ? "entry" : "entries"}`}
         {/* "1 of 200 entry" is wrong: in that phrasing the noun agrees with
             the total, not with what survived the filter. */}
-        {count === 1 ? "entry" : "entries"}
       </span>
-      {took ? <span className="text-muted-foreground">in {took}</span> : null}
+      {byServer ? (
+        <span className="text-muted-foreground">found by the directory</span>
+      ) : took ? (
+        <span className="text-muted-foreground">in {took}</span>
+      ) : null}
+      {searching ? (
+        <span className="flex items-center gap-1 text-muted-foreground">
+          <Loader2 className="size-3.5 animate-spin" />
+          asking the directory
+        </span>
+      ) : null}
       {truncated ? (
-        <Badge variant="warning">
-          stopped at {limit} — there are more than this
-        </Badge>
+        <Badge variant="warning">there are more than these</Badge>
       ) : null}
       {/*
        * Deliberately at the end of the count, not above the table: it filters
@@ -537,23 +619,46 @@ function ResultSummary({
 function NothingMatches({
   narrow,
   count,
+  byServer,
+  searching,
   onClear,
 }: {
   narrow: string;
   count: number;
+  byServer: boolean;
+  searching: boolean;
   onClear: () => void;
 }) {
+  if (searching) {
+    return (
+      <p className="flex items-center gap-2">
+        <Loader2 className="size-4 animate-spin" />
+        Asking the directory for <span className="font-dn">{safeText(narrow)}</span>…
+      </p>
+    );
+  }
   return (
     <div className="max-w-prose space-y-2">
-      <p className="font-medium text-foreground">
-        None of the {count} {count === 1 ? "entry" : "entries"} on this page
-        matches <span className="font-dn">{safeText(narrow)}</span>.
-      </p>
-      <p>
-        This filters the rows already fetched, so an entry the search stopped
-        short of will not appear here. Raise the limit, or narrow the search
-        itself, if what you are looking for is further down the directory.
-      </p>
+      {byServer ? (
+        <>
+          <p className="font-medium text-foreground">
+            Nothing in this view matches <span className="font-dn">{safeText(narrow)}</span>.
+          </p>
+          <p>
+            The directory was asked, in the user ID, name, email, unit and
+            description, so this is its answer and not only this page&apos;s.
+            Entries this session cannot read are not among the results.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="font-medium text-foreground">
+            None of the {count} {count === 1 ? "entry" : "entries"} matches{" "}
+            <span className="font-dn">{safeText(narrow)}</span>.
+          </p>
+          <p>These are all the entries this view holds, so nothing further down was missed.</p>
+        </>
+      )}
       <Button size="sm" variant="outline" onClick={onClear}>
         Clear the filter
       </Button>

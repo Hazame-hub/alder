@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Check, Loader2 } from "lucide-react";
 import { api, unwrap } from "@/lib/api";
@@ -63,6 +63,11 @@ export function CreateEntryDialog({
   /** The view whose classes are on offer, or null for the whole schema. */
   const [kind, setKind] = useState<ObjectView | null>(null);
   const [browsingAll, setBrowsingAll] = useState(false);
+  // The full schema is read for the auxiliary list as well as for "browse
+  // every class". The two used to share browsingAll, so asking for the
+  // auxiliaries switched the class step to the whole schema and the kind
+  // chosen on the first step was ignored.
+  const [needSchema, setNeedSchema] = useState(false);
   const [structural, setStructural] = useState("");
   const [auxiliary, setAuxiliary] = useState<string[]>([]);
   const [rdnAttr, setRdnAttr] = useState("");
@@ -76,6 +81,7 @@ export function CreateEntryDialog({
     setStep("kind");
     setKind(null);
     setBrowsingAll(false);
+    setNeedSchema(false);
     setStructural("");
     setAuxiliary([]);
     setRdnAttr("");
@@ -94,9 +100,12 @@ export function CreateEntryDialog({
 
   const schema = useQuery({
     queryKey: ["schema"],
-    enabled: open && browsingAll,
+    enabled: open && (browsingAll || needSchema),
     queryFn: async () => unwrap(await api.GET("/schema")),
   });
+
+  // Stable, because ClassStep asks for it from an effect on mount.
+  const needAuxiliaries = useCallback(() => setNeedSchema(true), []);
 
   const classes = useMemo(
     () => [structural, ...auxiliary].filter((c) => c !== ""),
@@ -185,7 +194,12 @@ export function CreateEntryDialog({
                 onPick={(v) => {
                   setKind(v);
                   setBrowsingAll(false);
-                  setStructural("");
+                  // A kind that offers one structural class has made the
+                  // choice already; the step still shows it, and the
+                  // auxiliaries, but Next is not held back for a click.
+                  const only = v.createClasses ?? [];
+                  setStructural(only.length === 1 ? (only[0] as string) : "");
+                  setRdnAttr("");
                   setStep("class");
                 }}
                 onBrowseAll={() => {
@@ -210,7 +224,7 @@ export function CreateEntryDialog({
                   .filter((c) => c.kind === "AUXILIARY")
                   .map((c) => c.name)
                   .sort()}
-                needAuxiliaries={() => setBrowsingAll(true)}
+                needAuxiliaries={needAuxiliaries}
                 structural={structural}
                 auxiliary={auxiliary}
                 onStructural={(name) => {

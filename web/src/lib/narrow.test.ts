@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { narrowRows } from "./narrow";
+import { narrowRows, serverNarrowFilter } from "./narrow";
 import type { components } from "@/lib/api.gen";
 
 type SearchResultEntry = components["schemas"]["SearchResultEntry"];
@@ -67,5 +67,22 @@ describe("narrowing the rows already fetched", () => {
     const bare = entry("uid=bare,dc=alder,dc=test");
     expect(dns(narrowRows([bare], "bare"))).toEqual([bare.dn]);
     expect(narrowRows([bare], "locked")).toEqual([]);
+  });
+});
+
+describe("serverNarrowFilter", () => {
+  it("narrows the view's filter by the word, escaped", () => {
+    const f = serverNarrowFilter("(objectClass=inetOrgPerson)", " a(b* ");
+    expect(f).toBe(
+      "(&(objectClass=inetOrgPerson)(|" +
+        ["uid", "cn", "sn", "givenName", "displayName", "mail", "ou", "description"]
+          .map((a) => `(${a}=*a\\28b\\2a*)`)
+          .join("") +
+        "))",
+    );
+  });
+
+  it("asks nothing for an empty word", () => {
+    expect(serverNarrowFilter("(objectClass=*)", "  ")).toBeNull();
   });
 });

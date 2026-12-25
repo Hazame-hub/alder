@@ -49,6 +49,13 @@ const listeners = new Set<() => void>();
  */
 let origin: ChangesetOrigin | null = null;
 
+/**
+ * Set by whoever stages changes and sends the operator to the changeset to
+ * review them -- an undo of several changes -- so the plan is checked on
+ * arrival rather than after one more click. Read once by the changeset view.
+ */
+let checkOnArrival = false;
+
 function emit() {
   // A new array on every change: useSyncExternalStore compares by identity, and
   // mutating in place would render nothing.
@@ -171,6 +178,18 @@ export const changeset = {
     // changeset it now is.
     if (staged.length === 0 || (appliedIds.length > 0 && origin?.kind === "saved-plan")) origin = null;
     emit();
+  },
+
+  /** Ask the changeset view to plan what is staged as soon as it opens. */
+  requestCheck() {
+    checkOnArrival = true;
+  },
+
+  /** Whether a check was asked for, clearing the request. */
+  takeCheckRequest(): boolean {
+    const asked = checkOnArrival;
+    checkOnArrival = false;
+    return asked;
   },
 
   clear() {

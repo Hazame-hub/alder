@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useBlocker } from "@tanstack/react-router";
 import {
   Ban,
   Copy,
   Download,
   KeyRound,
   Layers,
+  ListChecks,
   Loader2,
   Lock,
   Pencil,
@@ -73,6 +75,10 @@ import { CopyButton, LdifBlock } from "@/components/ldif-block";
 import { safeText } from "@/lib/display";
 import { cn } from "@/lib/utils";
 import { ActionMenu, ActionMenuGroup, ActionTrigger } from "@/components/action-menu";
+import { MemberOfSection } from "@/features/member-of";
+import { changeset } from "@/lib/changeset";
+import { leavesEntry } from "@/lib/unsaved";
+import type { AppSearch } from "@/lib/route";
 
 export function EntryPanel({
   dn,
@@ -224,7 +230,11 @@ export function EntryPanel({
             onNavigate={onNavigate}
           />
         ) : (
-          <EntryReader entry={data} onNavigate={onNavigate} />
+          <>
+            {/* Groups that name a person, with Add to group: features/member-of. */}
+            <MemberOfSection entry={data} readOnly={readOnly} onNavigate={onNavigate} />
+            <EntryReader entry={data} onNavigate={onNavigate} />
+          </>
         )}
       </div>
     </div>
@@ -1204,6 +1214,31 @@ function EntryEditor({
   );
 
   /*
+   * Leaving with edits pending asks first.
+   *
+   * Clicking another node in the tree used to unmount this editor and drop
+   * whatever had been typed, with no prompt and no way back. The router asks
+   * this editor before any navigation that leaves the entry -- the tree, a
+   * link, the palette, the browser's Back -- and the browser asks before a
+   * reload or a closed tab. Staying on the entry (the LDIF toggle, a dialog)
+   * is not leaving and is never interrupted.
+   *
+   * `leaving` is set once the change has applied: the editor navigates to
+   * where the entry now is, and that is not an edit being abandoned.
+   */
+  const leaving = useRef(false);
+  const pending = useRef(0);
+  pending.current = mods.length;
+  const blocker = useBlocker({
+    shouldBlockFn: ({ current, next }) =>
+      !leaving.current &&
+      pending.current > 0 &&
+      leavesEntry(current.search as AppSearch, next.search as AppSearch),
+    enableBeforeUnload: () => !leaving.current && pending.current > 0,
+    withResolver: true,
+  });
+
+  /*
    * The schema's opinion about an attribute, present on the entry or not.
    *
    * The second lookup is the one that matters. An attribute being added is by
@@ -1332,12 +1367,65 @@ function EntryEditor({
         open={change !== null}
         onOpenChange={(open) => !open && setChange(null)}
         onApplied={(result) => {
+          leaving.current = true;
           onDone();
           // Where the entry actually is, which is not always where it was
           // addressed: a server may put its own position into the name.
           onNavigate(result.storedDn ?? result.dn);
         }}
       />
+
+      <Dialog
+        open={blocker.status === "blocked"}
+        onOpenChange={(open) => {
+          if (!open) blocker.reset?.();
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Leave with unsaved edits?</DialogTitle>
+            <DialogDescription>
+              {mods.length === 1 ? "1 modification" : `${mods.length} modifications`} to{" "}
+              <span className="font-dn">{safeText(rdnOf(entry.dn))}</span> have not been
+              reviewed or applied. Leaving this entry discards them, unless you stage them
+              in the changeset first.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" autoFocus onClick={() => blocker.reset?.()}>
+              Keep editing
+            </Button>
+            {/*
+              Staging is not applying: the changeset plans what it holds and
+              shows the LDIF before anything is written, as the review here
+              would have.
+            */}
+            <Button
+              variant="outline"
+              onClick={() => {
+                changeset.add(
+                  { dn: entry.dn, type: "modify", mods },
+                  `Edit ${rdnOf(entry.dn)}: ${mods.length === 1 ? "1 modification" : `${mods.length} modifications`}`,
+                );
+                leaving.current = true;
+                blocker.proceed?.();
+              }}
+            >
+              <ListChecks />
+              Stage in changeset and leave
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                leaving.current = true;
+                blocker.proceed?.();
+              }}
+            >
+              Discard and leave
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
