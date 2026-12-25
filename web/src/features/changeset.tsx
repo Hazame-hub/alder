@@ -12,6 +12,7 @@ import {
   Minus,
   ShieldAlert,
   Trash2,
+  Undo2,
   X,
 } from "lucide-react";
 import { api, ApiFailure, unwrap } from "@/lib/api";
@@ -42,6 +43,7 @@ import { ProjectHeading } from "@/features/project";
 import { BulkEditHeading } from "@/features/bulk-edit";
 import { ManyMembersStaleNote } from "@/components/many-members-note";
 import { safeText } from "@/lib/display";
+import { undo } from "@/lib/undo";
 
 /**
  * The changeset view: several staged changes, read as one document and applied
@@ -83,7 +85,8 @@ export function ChangesetView({
   const [prepareRecovery, setPrepareRecovery] = useState(false);
   // Set when a recovery bundle or a saved plan has just been staged, so the
   // plan is made as soon as the staged changes have rendered.
-  const [pendingCheck, setPendingCheck] = useState(false);
+  // An undo of several changes stages them and comes here asking for the plan.
+  const [pendingCheck, setPendingCheck] = useState(() => changeset.takeCheckRequest());
 
   const body = { changes: staged.map((s) => s.change) };
 
@@ -193,7 +196,9 @@ export function ChangesetView({
   // pulling it out by name is the form exhaustive-deps can see that in.
   const { mutate: runCheck } = check;
   useEffect(() => {
-    if (pendingCheck && staged.length > 0) {
+    // The request can also arrive while this view is open: an Undo from the
+    // result panel below stages its changes into the list on screen.
+    if (staged.length > 0 && (pendingCheck || changeset.takeCheckRequest())) {
       setPendingCheck(false);
       runCheck();
     }
@@ -566,7 +571,7 @@ export function ChangesetView({
 function headline(result: ChangesetResult, hasUnknown: boolean): string {
   const stoppedAt = (result.failedIndex ?? 0) + 1;
   if (result.failedIndex === undefined) {
-    return `All ${result.appliedCount} changes applied.`;
+    return result.appliedCount === 1 ? "The change applied." : `All ${result.appliedCount} changes applied.`;
   }
   if (hasUnknown) {
     return result.appliedCount === 0
@@ -648,6 +653,18 @@ function ResultPanel({
             label="Download recovery bundle"
             mime="application/json"
           />
+          {/* The same Undo as the single-change toast: the compensating
+              changes are opened for review, never applied from here. */}
+          {result.recovery.recoverability !== "unavailable" ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => result.recovery && undo.request(result.recovery)}
+            >
+              <Undo2 />
+              Undo
+            </Button>
+          ) : null}
         </div>
       ) : null}
 

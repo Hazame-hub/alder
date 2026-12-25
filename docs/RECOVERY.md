@@ -29,8 +29,14 @@ there is no endpoint that would.
 
 In the interface:
 - A plan shows each change's recoverability.
-- "Prepare a recovery bundle" in the change dialog and in the changeset offers
-  the bundle for download after applying.
+- "Prepare a recovery bundle" in the change dialog and in the changeset asks
+  for a bundle. In the change dialog it is ticked by default for a
+  modification, a delete and a rename (since 1.44).
+- After a single change, the "Change applied" toast offers Undo when a bundle
+  came back. Undo opens the compensating change in the same review dialog, with
+  its plan, its LDIF, Apply and the bundle's download. Several compensating
+  changes, as from a changeset's result, are staged in the changeset and
+  checked there. Undo writes nothing by itself.
 - "Load recovery bundle" in the Changeset view previews a bundle and stages its
   changes for review.
 - "Load saved plan", next to it, does the same for a plan `alder plan --output`

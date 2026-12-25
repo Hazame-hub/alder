@@ -99,13 +99,13 @@ describe("DN handling", () => {
 
 describe("inputType and inputHints", () => {
   it("never makes an integer a spinner a mouse wheel can change", () => {
-    const integer = { name: "uidNumber", kind: "integer" as const };
+    const integer = { name: "uidNumber", kind: "integer" as const, known: true };
     expect(inputType(integer)).toBe("text");
     expect(inputHints(integer)).toEqual({ inputMode: "numeric", pattern: "-?[0-9]*" });
   });
 
   it("leaves other kinds alone", () => {
-    expect(inputType({ name: "userPassword", kind: "password" as const })).toBe("password");
-    expect(inputHints({ name: "cn", kind: "string" as const })).toEqual({});
+    expect(inputType({ name: "userPassword", kind: "password" as const, known: true })).toBe("password");
+    expect(inputHints({ name: "cn", kind: "string" as const, known: true })).toEqual({});
   });
 });
