@@ -1,6 +1,9 @@
 package api
 
 import (
+	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/hazame-hub/alder/internal/directory"
@@ -171,5 +174,87 @@ func TestReferenceSearchBasePicksTheContainingContext(t *testing.T) {
 	outside, _ := referenceSearchBase(caps, mustParse(t, "cn=schema"))
 	if !outside.IsEmpty() {
 		t.Errorf("got base %v for an entry outside every naming context", outside)
+	}
+}
+
+// A posixGroup names its members by login. The match is exact, as
+// memberUid's caseExactIA5Match is, and the value comes back verbatim.
+func TestMemberUidMatchesTheSubjectsLogin(t *testing.T) {
+	subject := mustParse(t, "uid=alice,ou=people,dc=alder,dc=test")
+	posix := entryWith(t, "memberUid", "bob", "alice")
+	other := entryWith(t, "memberUid", "Alice")
+	other.DN = mustParse(t, "cn=other,ou=groups,dc=alder,dc=test")
+
+	got := matchReferences([]*directory.Entry{posix, other}, subject, []string{"member", "memberUid"},
+		uidMatch{attr: "memberUid", uids: []string{"alice"}})
+	if len(got) != 1 {
+		t.Fatalf("got %d rows, want only the exact login: %+v", len(got), got)
+	}
+	if got[0].Attribute != "memberUid" || got[0].Value != "alice" {
+		t.Errorf("row is %+v, want memberUid alice", got[0])
+	}
+}
+
+// Without logins to look for, memberUid matches nothing: a login is not a DN.
+func TestMemberUidWithoutLoginsMatchesNothing(t *testing.T) {
+	subject := mustParse(t, "uid=alice,ou=people,dc=alder,dc=test")
+	got := matchReferences([]*directory.Entry{entryWith(t, "memberUid", "alice")}, subject, []string{"memberUid"})
+	if len(got) != 0 {
+		t.Errorf("got %+v, want nothing", got)
+	}
+}
+
+// The endpoint reads the subject's uid and asks for groups holding it as a
+// memberUid beside the DN-valued references.
+func TestTheReferencesEndpointFindsPosixGroupsByLogin(t *testing.T) {
+	alice := entryFixture(t)
+	posix := directory.NewEntry(mustParse(t, "cn=devs,ou=groups,dc=alder,dc=test"))
+	posix.Set("objectClass", [][]byte{[]byte("top"), []byte("posixGroup")})
+	posix.Set("memberUid", [][]byte{[]byte("alice"), []byte("bob")})
+	names := directory.NewEntry(mustParse(t, "cn=admins,ou=groups,dc=alder,dc=test"))
+	names.Set("member", [][]byte{[]byte(alice.DN.String())})
+
+	fake := &fakeSession{
+		caps: defaultCaps(), sch: testSchema(t),
+		byDN:    map[string]*directory.Entry{strings.ToLower(alice.DN.String()): alice},
+		entries: []*directory.Entry{posix, names},
+	}
+	rig := newRig(t, Config{}, fake)
+	res := rig.do(t, http.MethodGet, "/api/v1/references?dn="+url.QueryEscape(alice.DN.String()), nil)
+	if res.Status != http.StatusOK {
+		t.Fatalf("status %d\n%s", res.Status, res.Body)
+	}
+	out := decode[ReferenceList](t, res)
+	byAttr := map[string]string{}
+	for _, r := range out.References {
+		byAttr[r.Attribute] = r.Dn
+	}
+	if byAttr["memberUid"] != "cn=devs,ou=groups,dc=alder,dc=test" {
+		t.Errorf("memberUid row missing: %+v", out.References)
+	}
+	if byAttr["member"] != "cn=admins,ou=groups,dc=alder,dc=test" {
+		t.Errorf("member row missing: %+v", out.References)
+	}
+	rendered, err := fake.last().Filter.Render()
+	if err != nil || !strings.Contains(rendered, "(memberUid=alice)") {
+		t.Errorf("the search filter %q (%v) does not ask for memberUid=alice", rendered, err)
+	}
+}
+
+// A subject that is already gone contributes no logins, and the DN-valued
+// references are still answered.
+func TestReferencesToAMissingSubjectStillAnswer(t *testing.T) {
+	fake := &fakeSession{
+		caps: defaultCaps(), sch: testSchema(t),
+		byDN: map[string]*directory.Entry{},
+	}
+	rig := newRig(t, Config{}, fake)
+	res := rig.do(t, http.MethodGet, "/api/v1/references?dn="+url.QueryEscape("uid=gone,ou=people,dc=alder,dc=test"), nil)
+	if res.Status != http.StatusOK {
+		t.Fatalf("status %d\n%s", res.Status, res.Body)
+	}
+	rendered, _ := fake.last().Filter.Render()
+	if strings.Contains(rendered, "memberUid") {
+		t.Errorf("asked for memberUid with no login to ask about: %s", rendered)
 	}
 }
