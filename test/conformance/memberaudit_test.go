@@ -170,7 +170,9 @@ func TestTheMembershipAuditOnBothServers(t *testing.T) {
 				t.Errorf("ma-orphan classesRequireMember = %v, the schema says %v", orphan.ClassesRequireMember, requires("top", "groupOfNames"))
 			}
 			posix := auditGroup(t, audit, "cn=ma-posix")
-			if posix.ClassesRequireMember || len(posix.NotChecked) != 1 || posix.NotChecked[0].Reason != api.UncheckedNotADn {
+			// The login is checked through the uid that holds it (GAP-4 of the
+			// 2026-12-25 review), and uid=ma-a holds it.
+			if posix.ClassesRequireMember || len(posix.NotChecked) != 0 || len(posix.NotFound) != 0 {
 				t.Errorf("ma-posix = %s", mustEncode(t, posix))
 			}
 		})
