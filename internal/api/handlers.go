@@ -210,11 +210,13 @@ func (s *Server) ListChildren(c *fiber.Ctx, params ListChildrenParams) error {
 	if !ok {
 		return s.fail(c, errors.New("the directory driver does not support tree browsing"))
 	}
-	cookie, ok := pagingCookieParam(c, params.Cookie)
-	if !ok {
-		return nil
+	cont, err := decodeTreeContinuation(deref(params.Cookie))
+	if err != nil {
+		return badRequest(c, "The paging cookie is not one Alder issued.",
+			"Send back the cookie from the previous tree page exactly as it was received, or leave "+
+				"it out to start from the first child.")
 	}
-	res, err := browser.Children(ctx, parent, childListingAttrs, limit, cookie)
+	res, err := listChildrenFrom(ctx, browser, parent, childListingAttrs, limit, cont)
 	if err != nil {
 		return s.fail(c, err)
 	}
@@ -235,13 +237,15 @@ func (s *Server) ListChildren(c *fiber.Ctx, params ListChildrenParams) error {
 		page.Nodes = append(page.Nodes, treeNode(e, sch, hasKids, false))
 	}
 	sortNodes(page.Nodes)
+	shown := cont.offset + len(page.Nodes)
 	if len(res.Cookie) > 0 {
-		page.Cookie = ptr(encodePagingCookie(res.Cookie))
+		page.Cookie = ptr(encodeTreeContinuation(shown, res.Cookie))
 	}
 	page.Truncated = ptr(res.Truncated)
 	// Where the server counts children for us, say how many of them this
-	// session did not get to see.
-	if hidden, ok := hiddenChildCount(ctx, sess.Conn, parent, len(page.Nodes), res.Truncated); ok {
+	// session did not get to see. On a later page that is counted against
+	// every child listed so far, not only this page's.
+	if hidden, ok := hiddenChildCount(ctx, sess.Conn, parent, shown, res.Truncated); ok {
 		page.HiddenChildren = ptr(hidden)
 	}
 	return c.JSON(page)

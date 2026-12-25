@@ -7405,3 +7405,34 @@ The 2026-12-24 CLI review found no ad-hoc read in the client: the only one was
 - **`get` of a missing entry exits 3**, so a script can tell "not there" from
   a failure (8). A `search` that matches nothing is an answer, exit 0, as for
   a saved search.
+
+### 2026-12-25 — The tree reaches every child, a page at a time
+
+The 2026-12-24 review found the tree stopped at the first 500 children of a
+node ("more children than were listed") with no way to the rest (GAP-3).
+
+- **A "Show more children…" row, not a bigger page.** The tree reads 500
+  children per request and the next 500 only when asked, so opening a
+  container of 100,000 costs one page. The row is a tree item: the arrow keys
+  reach it, Enter or Space reads the next page, and focus moves to the first
+  child it brought. It also says to press Ctrl K (⌘K) to find an entry by
+  name, which is usually what somebody that far down wants.
+- **The continuation carries an offset beside the server's cookie.** A
+  paged-results cookie belongs to the connection, and OpenLDAP keeps one
+  paged search per connection: any search in between (the search page, the
+  jump box, another big container) and the tree's cookie is refused (502 in
+  the conformance case without this). So `/tree`'s `cookie` is now opaque
+  base64url of a version byte, the number of children already listed and the
+  server's cookie. When the server refuses the cookie, the listing starts
+  over and steps past that many children a page at a time, keeping none, and
+  continues. 389 DS keeps several paged searches per connection and never
+  takes that path, but nothing here asks which server it is.
+- **Pages are sorted within themselves, not across.** Re-sorting everything
+  on each page would move children already on screen. A container that
+  changes between pages can show a child twice or not at all until it is
+  reopened, as any paging over a live directory does.
+- **`hiddenChildren` counts every page listed so far**, not only the last;
+  before, a last page on a server publishing `numSubordinates` would have
+  called the earlier pages hidden.
+- A server without the paged results control still lists one page and says
+  the rest are reachable by search: there is no cookie to continue with.

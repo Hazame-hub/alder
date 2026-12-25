@@ -6888,8 +6888,10 @@ type TreeNode struct {
 type TreePage struct {
 	// Cookie Present when the parent has more children than this page holds.
 	// Send it back as the `cookie` parameter, with the same `dn`, for the
-	// next page. Opaque (unpadded base64url of the server's cookie). The
-	// nodes are sorted within a page, not across pages.
+	// next page. Opaque (unpadded base64url). The nodes are sorted
+	// within a page, not across pages. Following cookies until none is
+	// returned reaches every child the session may see, one bounded page
+	// at a time.
 	Cookie *string `json:"cookie,omitempty"`
 
 	// HiddenChildren Children this parent has that the session could not see.
@@ -6904,7 +6906,9 @@ type TreePage struct {
 	HiddenChildren *int       `json:"hiddenChildren,omitempty"`
 	Nodes          []TreeNode `json:"nodes"`
 
-	// Truncated True when there are children after this page.
+	// Truncated True when there are children after this page. With no `cookie`
+	// beside it, the server cannot page and the rest are reachable only
+	// through a search.
 	Truncated *bool `json:"truncated,omitempty"`
 }
 
@@ -7157,8 +7161,12 @@ type ListChildrenParams struct {
 	Limit *int    `form:"limit,omitempty" json:"limit,omitempty"`
 
 	// Cookie The `cookie` of the previous page, sent back exactly as received,
-	// to list the children after it. Opaque: the server's paged-results
-	// cookie as unpadded base64url. A value Alder did not issue is 400.
+	// to list the children after it. Opaque (unpadded base64url); it
+	// carries the server's paged-results cookie and how many children
+	// came before it, so the next page is still found when the server
+	// no longer honours its cookie -- another paged search on the same
+	// connection, or a reconnect, in between. A value Alder did not
+	// issue is 400.
 	Cookie *string `form:"cookie,omitempty" json:"cookie,omitempty"`
 }
 
