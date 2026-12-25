@@ -57,13 +57,25 @@ export function multiline(kind: AttributeKind, values: AttributeValue[]): boolea
 /** inputType maps a schema kind onto an HTML input type. */
 export function inputType(kind: AttributeKind): string {
   switch (kind.kind) {
-    case "integer":
-      return "number";
+    // Not "number". A number input is a spinner, and a mouse wheel passing
+    // over a focused one changes it: a uidNumber went from 10301 to 10300
+    // that way, seen only in the review's LDIF. The keyboard hint and the
+    // pattern below are what an integer field needs from the browser.
     case "password":
       return "password";
     default:
       return "text";
   }
+}
+
+/**
+ * inputHints are the attributes that make an integer box behave like one
+ * without being a spinner: the numeric keyboard on a phone, and a pattern the
+ * browser can flag. Nothing stops a value being typed: the schema check in the
+ * review is what says whether it is an integer.
+ */
+export function inputHints(kind: AttributeKind): { inputMode?: "numeric"; pattern?: string } {
+  return kind.kind === "integer" ? { inputMode: "numeric", pattern: "-?[0-9]*" } : {};
 }
 
 /**

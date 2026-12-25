@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { Plus, Search as SearchIconAlias, X } from "lucide-react";
 import type { EntryAttribute } from "@/lib/api";
-import { booleanPairFor, inputType, multiline, textValue } from "@/lib/values";
+import { booleanPairFor, inputHints, inputType, multiline, textValue } from "@/lib/values";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -334,6 +334,7 @@ export function AttributeEditor({
                 <Input
                   value={value}
                   type={inputType(kind)}
+                  {...inputHints(kind)}
                   maxLength={kind.maxLength}
                   className="font-dn"
                   aria-label={valueLabel(name, i, values.length)}

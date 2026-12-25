@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { booleanPairFor, displayText, formatInstant, parentOf, rdnOf, splitDN } from "./values";
+import {
+  booleanPairFor,
+  displayText,
+  formatInstant,
+  inputHints,
+  inputType,
+  parentOf,
+  rdnOf,
+  splitDN,
+} from "./values";
 
 describe("booleanPairFor", () => {
   it("recognises the vocabularies a directory actually uses", () => {
@@ -85,5 +94,18 @@ describe("DN handling", () => {
     expect(shown).toContain("2026");
     expect(shown).not.toContain("T18:18:12Z");
     expect(formatInstant("not a time")).toBe("not a time");
+  });
+});
+
+describe("inputType and inputHints", () => {
+  it("never makes an integer a spinner a mouse wheel can change", () => {
+    const integer = { name: "uidNumber", kind: "integer" as const };
+    expect(inputType(integer)).toBe("text");
+    expect(inputHints(integer)).toEqual({ inputMode: "numeric", pattern: "-?[0-9]*" });
+  });
+
+  it("leaves other kinds alone", () => {
+    expect(inputType({ name: "userPassword", kind: "password" as const })).toBe("password");
+    expect(inputHints({ name: "cn", kind: "string" as const })).toEqual({});
   });
 });
