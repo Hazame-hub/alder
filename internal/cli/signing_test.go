@@ -282,3 +282,20 @@ func TestVerifyMarksAnOlderSignaturesLabelAsNotSigned(t *testing.T) {
 	r = newStub(t).run(t, runOpts{noConnection: true}, "verify", edited, "--trusted-keys", filepath.Join(dir, "k.pub.pem"))
 	expectCode(t, r, ExitFailed)
 }
+
+// sign takes -o, writes to a pipe without it, and needs -o at a terminal.
+func TestSignOutputFollowsTheTerminal(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "k.pem")
+	expectCode(t, newStub(t).run(t, runOpts{noConnection: true}, "key", "generate", "-o", key), ExitOK)
+	doc := writeTemp(t, dir, "doc.json", `{"format":"alder-snapshot","version":1}`)
+	r := newStub(t).run(t, runOpts{noConnection: true}, "sign", doc, "--key", key)
+	expectCode(t, r, ExitOK)
+	if !strings.Contains(r.stdout, `"alder-signed"`) {
+		t.Errorf("stdout is not the signed document:\n%s", r.stdout)
+	}
+	r = newStub(t).run(t, runOpts{noConnection: true, stdoutTerminal: true}, "sign", doc, "--key", key)
+	expectCode(t, r, ExitUsage)
+	out := filepath.Join(dir, "s.json")
+	expectCode(t, newStub(t).run(t, runOpts{noConnection: true, stdoutTerminal: true}, "sign", doc, "--key", key, "-o", out), ExitOK)
+}

@@ -125,6 +125,10 @@ type Env struct {
 	// Interactive reports whether standard input is a terminal a person can
 	// answer a question at.
 	Interactive func() bool
+	// StdoutIsTerminal reports whether standard output is a terminal, where a
+	// document written without --output would scroll past a person. Nil is
+	// not a terminal.
+	StdoutIsTerminal func() bool
 	// ReadPassword asks for a password at the terminal, showing prompt and
 	// not echoing the answer. It is called only when Interactive is true and
 	// standard input is not claimed for anything else. Nil never asks.
@@ -139,16 +143,32 @@ type Env struct {
 // OSEnv is the process's own environment.
 func OSEnv(version string) *Env {
 	return &Env{
-		Stdin:       os.Stdin,
-		Stdout:      os.Stdout,
-		Stderr:      os.Stderr,
-		Getenv:      os.LookupEnv,
-		Interactive: stdinIsTerminal,
+		Stdin:            os.Stdin,
+		Stdout:           os.Stdout,
+		Stderr:           os.Stderr,
+		Getenv:           os.LookupEnv,
+		Interactive:      stdinIsTerminal,
+		StdoutIsTerminal: stdoutIsTerminal,
 		ReadPassword: func(ctx context.Context, prompt string) (string, error) {
 			return askTerminal(ctx, os.Stdin, os.Stderr, prompt)
 		},
 		Version: version,
 	}
+}
+
+// documentOutput is where a command that writes one document writes it when
+// --output was not given: standard output when that is a pipe or a file, as
+// any Unix filter does. At a terminal --output is still required, since a
+// snapshot scrolling past is nobody's intent.
+func (e *Env) documentOutput(output string) (string, error) {
+	if output != "" {
+		return output, nil
+	}
+	if e.StdoutIsTerminal != nil && e.StdoutIsTerminal() {
+		return "", usagef("--output is required at a terminal: a file to write, or - for standard output. " +
+			"Without --output, the document goes to standard output when that is a pipe or a file")
+	}
+	return "-", nil
 }
 
 // claimStdin gives standard input to one purpose, and refuses a second.

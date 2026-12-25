@@ -18,6 +18,13 @@ commands. The main ones:
 They exist so that the workflow the web interface offers, from snapshot through
 diff and plan to apply, can be run from a shell and from automation.
 
+**Conventions every command follows.** `-o`/`--output` names the file a command
+writes; for `snapshot`, `replication` and `sign`, leaving it out writes to
+standard output when that is a pipe or a file, and is refused at a terminal.
+Every command's `--help` ends with its exit status. `alder completion bash`
+(or `zsh`, `fish`, `powershell`) prints a completion script; for bash,
+`source <(alder completion bash)`.
+
 ---
 
 ## How it works
@@ -278,8 +285,10 @@ the same document the web interface downloads, byte for byte. See
   configuration tree is refused, and a capture that cannot read the whole
   subtree fails rather than writing part of it.
 
-`--output` is required: a path, or `-` for standard output. On success the
-client prints one line to standard error, with the entry count and checksum.
+`-o`/`--output` is a path, or `-` for standard output. Without it the snapshot
+goes to standard output when that is a pipe or a file (`alder snapshot --base
+... > s.json`), and the command refuses at a terminal. On success the client
+prints one line to standard error, with the entry count and checksum.
 
 ### The schema
 
@@ -789,6 +798,14 @@ alder replication compare supplier.json replica.json
 replication, the same report as the web interface's Replication card, and
 writes it as an `alder-replication` version 1 document with the server's
 address and when it was read. Alder does not contact the peers named in it.
+As for `snapshot`, `-o` may be left out when standard output is a pipe or a
+file.
+
+On OpenLDAP the replication settings are under `cn=config`, which a
+database's rootdn cannot read: give `--config-bind-dn` with
+`ALDER_CONFIG_BIND_PASSWORD` (or `--config-bind-password-file`) for an
+identity that can, such as `cn=admin,cn=config`. Without it the command says
+so rather than failing with a bare "No such entry".
 
 `alder replication compare A B` compares two such documents and contacts
 nothing at all, the way `alder diff` compares two snapshots. Read each server
@@ -1072,7 +1089,7 @@ recovery bundle (which says the password was not captured) or a log line.
 
 ```sh
 # reset.json: [{"dn": "uid=svc,ou=services,dc=example,dc=com", "type": "setpassword"}]
-alder plan --changes reset.json --out reset.plan.json
+alder plan --changes reset.json --output reset.plan.json
 alder sign reset.plan.json --key reviewer.pem --output reset.plan.signed.json
 
 # Later, the new password straight from a secret store, on descriptor 3:
@@ -1314,7 +1331,8 @@ promise: version 1 is read by every 1.x release from 1.7 on.
   the applicable part and plans again. The same holds for an entry deleted and
   added again within one original apply.
 - **Every comparison must fit in one 16 MB request.**
-- No colour, no shell completion, no configuration file, and no YAML or table
-  output formats.
+- No colour, no configuration file, and no YAML or table output formats.
+  Shell completion completes commands, flags, and the values of `--tls`,
+  `--kind`, `--mode` and `--scope`; it does not complete environment names.
 - **A project is planned in one request,** so it is bounded by what one plan
   carries: the changeset limit on records, and 8 MB of LDIF.

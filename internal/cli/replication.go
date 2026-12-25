@@ -48,7 +48,7 @@ func replicationCmd(env *Env) *cobra.Command {
 	var conn connection
 	var o replicationOptions
 	cmd := command(env, &cobra.Command{
-		Use:   "replication --output FILE",
+		Use:   "replication [-o FILE]",
 		Short: "Write what one server records about its own replication",
 		Long: "Reads what the server records about its own replication -- its role, its links,\n" +
 			"and for each origin the latest change it holds -- through a running Alder server,\n" +
@@ -56,9 +56,14 @@ func replicationCmd(env *Env) *cobra.Command {
 			"the other servers named in it.\n\n" +
 			"Read two servers this way, from wherever each is reachable and with each one's\n" +
 			"own credentials, and compare the two files with alder replication compare.\n\n" +
-			"--output - writes the document to standard output. A file is written to a\n" +
-			"temporary name and renamed when complete, and an existing file is never replaced\n" +
-			"without --force.",
+			"-o FILE writes the document to a file: to a temporary name, renamed when\n" +
+			"complete, and an existing file is never replaced without --force. -o - (or no\n" +
+			"-o, when standard output is a pipe or a file) writes it to standard output. At\n" +
+			"a terminal, -o is required.\n\n" +
+			"On OpenLDAP the replication settings live under cn=config, which the rootdn of\n" +
+			"a database cannot read: give --config-bind-dn (and ALDER_CONFIG_BIND_PASSWORD or\n" +
+			"--config-bind-password-file) for an identity that can.\n\n" +
+			"Exit status: 0 written, 7 usage error, 8 failure.",
 		Args: argsBetween(0, 0, "no arguments"),
 	}, func(ctx context.Context, _ []string) error {
 		return runReplication(ctx, env, &conn, o)
@@ -67,16 +72,20 @@ func replicationCmd(env *Env) *cobra.Command {
 	conn.registerDirectory(cmd)
 	f := cmd.Flags()
 	f.StringVarP(&o.output, "output", "o", "", "the file to write, or - for standard output")
+	f.StringVar(&o.output, "out", "", "the spelling of --output that plan once used")
+	_ = f.MarkHidden("out")
 	f.BoolVar(&o.force, "force", false, "replace --output if it already exists")
-	envflags.Exclude(f, "output", "force")
+	envflags.Exclude(f, "output", "out", "force")
 	cmd.AddCommand(replicationCompareCmd(env))
 	return cmd
 }
 
 func runReplication(ctx context.Context, env *Env, conn *connection, o replicationOptions) error {
-	if o.output == "" {
-		return usagef("--output is required: a file to write, or - for standard output")
+	output, err := env.documentOutput(o.output)
+	if err != nil {
+		return err
 	}
+	o.output = output
 	if err := conn.check(false); err != nil {
 		return err
 	}

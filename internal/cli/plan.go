@@ -675,7 +675,7 @@ func applyReviewed(ctx context.Context, env *Env, r *remote, p apiclient.Plan, r
 		if item.PasswordSuppliedAtApply != nil && *item.PasswordSuppliedAtApply {
 			return &ExitError{Code: ExitNotApplicable, Local: "password_missing",
 				Message: fmt.Sprintf("not applied: the password change of %s carries no password. "+
-					"Give newPassword, or save the plan with alder plan --out and apply it with alder apply --plan", safe(item.Dn))}
+					"Give newPassword, or save the plan with alder plan --output and apply it with alder apply --plan", safe(item.Dn))}
 		}
 	}
 	if applicable(p) == 0 {

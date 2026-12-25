@@ -174,7 +174,7 @@ and `alder project apply --plan` read the envelope. In CI:
 
 ```sh
 # The plan job, on the default branch: save the plan and publish the file.
-alder project plan --env prod --out prod.plan.json
+alder project plan --env prod --output prod.plan.json
 
 # The reviewer, on their own machine, after reading the plan:
 alder sign prod.plan.json --key ~/.alder/signing.pem --signer "reviewer" \

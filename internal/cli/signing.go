@@ -62,20 +62,22 @@ func keyCmd(env *Env) *cobra.Command {
 func keyGenerateCmd(env *Env) *cobra.Command {
 	var o keyOptions
 	cmd := command(env, &cobra.Command{
-		Use:   "generate --output FILE",
+		Use:   "generate -o FILE",
 		Short: "Generate an Ed25519 signing key",
 		Long: "Writes a new Ed25519 private key to --output and its public key to\n" +
 			"--public-output, which defaults to the private key's path with .pub before\n" +
 			"the extension. The private key is written readable by you only.\n\n" +
 			"There is no passphrase: protecting the file is your system's job, and a\n" +
 			"passphrase Alder invented would be one more secret in one more place.\n\n" +
-			"Give the public key to whoever runs the Alder server, for --trusted-keys.",
+			"Give the public key to whoever runs the Alder server, for --trusted-keys.\n\n" +
+			"Exit status: 0 written, 7 usage error (including a file that exists without\n" +
+			"--force), 8 failure.",
 		Args: argsBetween(0, 0, "no arguments"),
 	}, func(_ context.Context, _ []string) error {
 		return runKeyGenerate(env, o)
 	})
 	f := cmd.Flags()
-	f.StringVar(&o.out, "output", "", "where to write the private key")
+	f.StringVarP(&o.out, "output", "o", "", "where to write the private key")
 	f.StringVar(&o.publicOut, "public-output", "", "where to write the public key (default: the private key's path with .pub)")
 	f.BoolVar(&o.force, "force", false, "overwrite existing files")
 	// None of these is a connection setting, so none reads ALDER_*: an
@@ -160,7 +162,8 @@ func keyShowCmd(env *Env) *cobra.Command {
 		Short: "Print the key id of a public key file",
 		Long: "Reads a public key file and prints the key id a signature names, so you can\n" +
 			"tell which key signed a document without running a server. A private key is\n" +
-			"refused: this command is for the half you hand out.",
+			"refused: this command is for the half you hand out.\n\n" +
+			"Exit status: 0 printed, 7 usage error, 8 the file is not a public key.",
 		Args: argsBetween(1, 1, "one public key file"),
 	}, func(_ context.Context, args []string) error {
 		trusted, err := signing.LoadTrustedKeys([]string{args[0]})
@@ -178,7 +181,7 @@ func keyShowCmd(env *Env) *cobra.Command {
 func signCmd(env *Env) *cobra.Command {
 	var o signOptions
 	cmd := command(env, &cobra.Command{
-		Use:   "sign DOCUMENT_FILE | - --key KEY_FILE --output FILE",
+		Use:   "sign DOCUMENT_FILE | - --key KEY_FILE [-o FILE]",
 		Short: "Sign a snapshot, change package or recovery bundle",
 		Long: "Wraps an Alder document in a signed envelope: the document exactly as it\n" +
 			"is, and a signature over it made with your key. Nothing inside the document\n" +
@@ -186,7 +189,13 @@ func signCmd(env *Env) *cobra.Command {
 			"Signing needs no server and no directory. The key is read, used and\n" +
 			"forgotten; it is never sent anywhere.\n\n" +
 			"Signing a document that is already signed adds your signature beside the\n" +
-			"one that is there, so two people can sign one document.",
+			"one that is there, so two people can sign one document. The signature covers\n" +
+			"the document, --signer and the time.\n\n" +
+			"-o FILE writes the signed document to a file; -o - (or no -o, when standard\n" +
+			"output is a pipe or a file) writes it to standard output. At a terminal, -o is\n" +
+			"required.\n\n" +
+			"Exit status: 0 signed, 7 usage error, 8 failure (an unreadable key or\n" +
+			"document, or a key that has already signed it).",
 		Args: argsBetween(1, 1, "one document file, or - for standard input"),
 	}, func(_ context.Context, args []string) error {
 		return runSign(env, o, args)
@@ -194,16 +203,23 @@ func signCmd(env *Env) *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&o.key, "key", "", "the private key to sign with, in PEM")
 	f.StringVar(&o.signer, "signer", "", "a label recorded beside the signature, such as a name or a pipeline")
-	f.StringVar(&o.output, "output", "", "where to write the signed document, or - for standard output")
+	f.StringVarP(&o.output, "output", "o", "", "where to write the signed document, or - for standard output")
 	f.BoolVar(&o.force, "force", false, "overwrite an existing file")
 	f.BoolVar(&o.json, "json", false, "report what was signed as JSON on standard output")
 	envflags.Exclude(f, "key", "signer", "output", "force", "json")
 	_ = cmd.MarkFlagRequired("key")
-	_ = cmd.MarkFlagRequired("output")
 	return cmd
 }
 
 func runSign(env *Env, o signOptions, args []string) (err error) {
+	if o.json && o.output == "" {
+		return usagef("--json reports on standard output, so the signed document needs -o FILE")
+	}
+	output, err := env.documentOutput(o.output)
+	if err != nil {
+		return err
+	}
+	o.output = output
 	if o.json && o.output == "-" {
 		// Both would go to standard output, which carries one document.
 		return usagef("--json and --output - both write to standard output; write the signed document to a file")
