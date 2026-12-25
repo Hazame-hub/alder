@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -68,7 +69,7 @@ export function SetPasswordDialog({
             <DialogDescription className="font-dn">{safeText(dn)}</DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 px-5 py-4">
+          <DialogBody className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="new-password">New password</Label>
               <Input
@@ -98,7 +99,7 @@ export function SetPasswordDialog({
               password policy. That also means this change has no LDIF: the next
               screen shows the equivalent ldappasswd command instead.
             </p>
-          </div>
+          </DialogBody>
 
           <DialogFooter>
             <Button
@@ -205,7 +206,7 @@ export function CopyEntryDialog({
             <DialogDescription className="font-dn">{safeText(entry.dn)}</DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 px-5 py-4">
+          <DialogBody className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="copy-rdn">New RDN</Label>
               <Input
@@ -240,7 +241,7 @@ export function CopyEntryDialog({
                 . Set a password on the copy afterwards.
               </p>
             ) : null}
-          </div>
+          </DialogBody>
 
           <DialogFooter>
             <Button variant="outline" onClick={() => onOpenChange(false)}>

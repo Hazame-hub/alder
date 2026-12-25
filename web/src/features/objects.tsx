@@ -210,14 +210,14 @@ export function ObjectListPanel({
             How this is built
           </Button>
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2">
             {namingContexts.length > 1 ? (
               <>
                 <Label htmlFor="objects-base" className="text-xs text-muted-foreground">
                   Under
                 </Label>
                 <Select value={base} onValueChange={setBase}>
-                  <SelectTrigger id="objects-base" className="w-72">
+                  <SelectTrigger id="objects-base" className="w-72 max-w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

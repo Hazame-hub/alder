@@ -5,6 +5,7 @@ export { Input, Textarea } from "./input";
 export { Label } from "./label";
 export {
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogDescription,

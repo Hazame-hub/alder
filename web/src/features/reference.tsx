@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -58,9 +59,11 @@ export function ReferenceChip({ session }: { session: SessionInfo }) {
           size="sm"
           onClick={() => setOpen(true)}
           title="Connect to a second server, read-only, to compare this one with"
+          aria-label="Add a reference"
         >
           <Eye />
-          Add a reference
+          {/* Its icon alone where the header is short of room. */}
+          <span className="hidden 2xl:inline">Add a reference</span>
         </Button>
         {open ? (
           <AttachReferenceDialog
@@ -83,9 +86,9 @@ export function ReferenceChip({ session }: { session: SessionInfo }) {
       title="A second server held for comparison. Nothing can be written to it."
     >
       <Eye className="size-3.5" />
-      <span>reference:</span>
-      <span className="font-dn text-foreground">{safeText(serverLabel(reference))}</span>
-      <Badge variant="outline" className="px-1.5">
+      <span className="sr-only 2xl:not-sr-only">reference:</span>
+      <span className="max-w-40 truncate font-dn text-foreground">{safeText(serverLabel(reference))}</span>
+      <Badge variant="outline" className="hidden px-1.5 2xl:inline-flex">
         read-only
       </Badge>
       {reference.verified === false ? (
@@ -161,6 +164,7 @@ function AttachReferenceDialog({
             entry comparisons, replication and schema. Nothing can be written to it.
           </DialogDescription>
         </DialogHeader>
+        <DialogBody className="space-y-3">
 
         <div className="space-y-4">
           <div className="flex flex-wrap gap-3">
@@ -270,6 +274,7 @@ function AttachReferenceDialog({
             <ErrorNote title="The reference could not be attached" error={attach.error} />
           ) : null}
         </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -15,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { ChangeDialog, ErrorNote } from "@/components/change-dialog";
 import { safeText } from "@/lib/display";
+import { ActionTrigger } from "@/components/action-menu";
 
 type PolicyReport = components["schemas"]["PolicyReport"];
 type PolicySetting = components["schemas"]["PolicySetting"];
@@ -34,15 +36,13 @@ export function PolicyButton({ dn }: { dn: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => setOpen(true)}
+      <ActionTrigger
+        icon={<Timer />}
+        onSelect={() => setOpen(true)}
         title="The password policy in force here, and what the server records about this account"
       >
-        <Timer />
         Policy
-      </Button>
+      </ActionTrigger>
       <PolicyDialog dn={dn} open={open} onOpenChange={setOpen} />
     </>
   );
@@ -81,6 +81,7 @@ export function PolicyDialog({
               <span className="font-dn">{safeText(dn)}</span>
             </DialogDescription>
           </DialogHeader>
+          <DialogBody className="space-y-3">
 
           {report.isPending ? (
             <p className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
@@ -170,6 +171,7 @@ export function PolicyDialog({
               </p>
             </div>
           ) : null}
+          </DialogBody>
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>

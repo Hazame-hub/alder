@@ -164,6 +164,18 @@
     animation: alder-fade-in 240ms ease-out both;
   }
 
+  /* A group of rows in an action menu (components/action-menu.tsx) with no
+     row in it, because none of its actions applies to this entry, would be a
+     heading over nothing. A second group is set off from the first by a rule. */
+  .action-menu-group:not(:has([role="menuitem"])) {
+    display: none;
+  }
+  .action-menu-group + .action-menu-group {
+    border-top: 1px solid var(--border);
+    margin-top: 0.25rem;
+    padding-top: 0.25rem;
+  }
+
   .screen-kicker {
     color: var(--primary);
     font-size: 0.7rem;

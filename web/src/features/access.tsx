@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -29,6 +30,7 @@ import {
 } from "@/components/ui/dialog";
 import { ErrorNote } from "@/components/change-dialog";
 import { safeText } from "@/lib/display";
+import { ActionTrigger } from "@/components/action-menu";
 
 type AccessReport = components["schemas"]["AccessReport"];
 type AccessRule = components["schemas"]["AccessRule"];
@@ -52,15 +54,13 @@ export function AccessButton({ dn }: { dn: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => setOpen(true)}
+      <ActionTrigger
+        icon={<KeyRound />}
+        onSelect={() => setOpen(true)}
         title="The access control rules the server holds for this entry"
       >
-        <KeyRound />
         Access
-      </Button>
+      </ActionTrigger>
       <AccessDialog dn={dn} open={open} onOpenChange={setOpen} />
     </>
   );
@@ -120,6 +120,7 @@ export function AccessDialog({
               <span className="font-dn">{safeText(dn)}</span>
             </DialogDescription>
           </DialogHeader>
+          <DialogBody className="space-y-3">
 
           {report.isPending ? (
             <p className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
@@ -187,6 +188,7 @@ export function AccessDialog({
               </ol>
             </div>
           ) : null}
+          </DialogBody>
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>
