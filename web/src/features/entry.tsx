@@ -69,6 +69,7 @@ import { configPlace, inConfigTree } from "@/lib/config-tree";
 import { AddAttribute, AttributeEditor, type ConfigMark } from "@/components/attribute-editor";
 import { computeMods, snapshot, type Draft } from "@/lib/mods";
 import { CreateEntryDialog } from "@/features/create-entry";
+import { useNewEntryRequest } from "@/lib/intent";
 import { CopyButton, LdifBlock } from "@/components/ldif-block";
 import { safeText } from "@/lib/display";
 
@@ -252,6 +253,8 @@ function EntryHeader({
   const [renaming, setRenaming] = useState(false);
   const [deleteChange, setDeleteChange] = useState<ChangeRequest | null>(null);
   const [adding, setAdding] = useState(false);
+  // The jump palette's "New entry" command.
+  useNewEntryRequest(() => setAdding(true));
   const [copying, setCopying] = useState(false);
   const [settingPassword, setSettingPassword] = useState(false);
 
