@@ -313,9 +313,11 @@ directory, which evaluates it in the same operation:
   values. If somebody else has removed or changed any of them, the deletion
   fails with `noSuchAttribute` and nothing is written. If they are all there,
   the entry ends exactly as the reviewed change alone would leave it. A delete
-  or a rename needs no guard to be refused once the entry is gone or moved
-  (`noSuchObject`), and an add is refused by the directory when the entry
-  exists.
+  or a rename is refused by the directory once the entry is gone or moved
+  (`noSuchObject`), and an add is refused when the entry exists. A delete's
+  baseline binds every user attribute of the entry, so an edit landed after
+  the plan makes it stale at the check; what that cannot see is an edit
+  landing in the moment between the check and the delete.
 
 A write the directory refuses that way is answered as the check before it
 would have been: `409 conflict` with `cause: plan_stale`, nothing applied. An
@@ -345,6 +347,13 @@ What is still not seen, on a server without the Assertion control:
   implement for every value (`caseIgnoreMatch`, `distinguishedNameMatch`,
   `integerMatch`, `octetStringMatch` and the like; not certificates), or
   holds more than 256 values — those go out as planned;
+- an edit to an entry landing between the check and a **delete** or a
+  **rename** of it. Since 2026-12-25 a delete's baseline binds the whole entry,
+  so an edit made any time before the check refuses it; one made in the
+  milliseconds after can still be deleted with the entry. Measured on the
+  harness 389 DS before that change, two applies racing a modify against a
+  delete of the same entry both succeeded in 8 of 10 trials. A rename's
+  baseline binds only the entry's existence, as before;
 - an entry of the schema or the configuration, which is never guarded on
   either kind of server.
 
@@ -353,6 +362,15 @@ milliseconds between the check and the write. On a server with the control,
 any change to the entry in that window refuses the write — including one to
 an attribute the change does not depend on, which the check alone would have
 let through. Planning again shows the same change and applies.
+
+A planned delete binds its entry, not the entries below it. Before the first
+change of a set runs, each container the set deletes is searched one level
+down, and every child found there must be one an earlier change in the same
+set deletes or moves away. A child added since the plan refuses the whole set
+as `409 conflict`, `cause: plan_stale`, with nothing written; before this, the
+set deleted the leaves and stopped at the container with
+`notAllowedOnNonLeaf`, half a subtree gone. The window that remains is the
+moment between that search and the container's delete.
 
 A second change to an entry an earlier change in the same set has already
 written is sent without a guard: it was checked against the entry before the

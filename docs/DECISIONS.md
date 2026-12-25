@@ -7541,3 +7541,28 @@ administrator disabling an account is neither.
   logged, stored, or put in a URL, and gone when the dialog closes. Not in
   the CLI: its only password prompt supplies, at apply, a password already
   chosen for a saved plan, where a generated one could not be the right one.
+
+### 2026-12-25 — a subtree delete re-checks its containers; a delete binds the whole entry
+
+The 2026-12-25 feature review (NEW-1, NEW-5) found a planned subtree delete
+stopping half way when a child appeared between plan and apply, and, on a
+server without the Assertion control, a delete overtaking an edit landed after
+its plan.
+
+- **Containers are re-checked before the first change, not at their turn.** A
+  one-level `1.1` search per planned delete, bounded at the children the set
+  removes plus one, run after every baseline verifies. A child the set does not
+  remove refuses the whole set as `plan_stale`, nothing written. Checking at
+  the container's own turn would find it after the leaves were gone, which is
+  the failure being fixed. Not folded into the baseline: a child appearing is a
+  different failure with a different explanation, and the plan already reports
+  it as `has_children`.
+- **A delete's baseline binds every user attribute** (`*` in the token's
+  dependency list). What a delete destroys is the whole entry, so an edit the
+  reviewer did not see is a reason to stop. On OpenLDAP the `entryCSN`
+  assertion already refused it; on 389 DS 3.1.2 this is what does, for any edit
+  before the check. The moment between the check and the delete stays open
+  there and is written down in PLAN.md. Rejected: a no-op self-checking modify
+  just before the delete -- it is a second check, not a condition on the
+  delete, so it leaves the same window and adds a write to the entry. Tokens
+  already issued carry their dependency list, so they verify as before.

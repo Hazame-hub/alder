@@ -217,6 +217,19 @@ func (f *fakeSession) Search(ctx context.Context, req directory.SearchRequest) (
 		return out, nil
 	}
 
+	// A one-level search asking for no attributes is the changeset's check
+	// that a container it deletes gained no child; it gets the children of
+	// its base and nothing else. Every other search gets everything, as tests
+	// written before it expect.
+	if req.Scope == directory.ScopeOneLevel && len(req.Attributes) == 1 && req.Attributes[0] == "1.1" {
+		var kids []*directory.Entry
+		for _, e := range f.entries {
+			if e.DN.IsChildOf(req.BaseDN) {
+				kids = append(kids, e)
+			}
+		}
+		return &directory.SearchResult{Entries: kids}, nil
+	}
 	return &directory.SearchResult{Entries: f.entries, Referrals: f.referrals}, nil
 }
 

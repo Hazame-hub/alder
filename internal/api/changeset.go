@@ -108,6 +108,23 @@ func (s *Server) ApplyChangeset(c *fiber.Ctx) error {
 			"affected", len(*refusal.Affected))
 		return c.Status(status).JSON(refusal)
 	}
+	// A planned delete binds its entry, not its children: a child added
+	// since the plan would stop the set at its container, after the leaves
+	// below it were gone. Checked here, before anything runs, like a baseline.
+	moved, movedErr := containersMoved(ctx, sess.Conn, records, reads)
+	if movedErr != nil {
+		return s.fail(c, movedErr)
+	}
+	if len(moved) > 0 {
+		refusal := staleRefusal(moved)
+		refusal.Detail = ptr(fmt.Sprintf("%d entry(ies) this set deletes now have children it does not delete, "+
+			"added after the plan, starting with change %d (%s). Deleting the rest would leave the "+
+			"subtree half gone. Plan again to see what these changes would do now.",
+			len(moved), moved[0].Index+1, moved[0].Dn))
+		s.logger.InfoContext(c.UserContext(), "changeset refused before anything ran",
+			"reason", "children_added", "changes", len(records), "affected", len(moved))
+		return c.Status(fiber.StatusConflict).JSON(refusal)
+	}
 
 	result := ChangesetResult{Outcomes: make([]ChangesetOutcome, 0, len(records))}
 	failed := -1
