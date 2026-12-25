@@ -45,7 +45,7 @@ export function SourceLink() {
           className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
           <Scale className="size-3.5" />
-          <span className="hidden lg:inline">{license}</span>
+          <span className="hidden 2xl:inline">{license}</span>
         </a>
       </TooltipTrigger>
       <TooltipContent side="bottom">

@@ -65,9 +65,13 @@ export class Alder {
     await this.page.getByRole("link", { name: /^Changeset/ }).click();
   }
 
-  /** Opens Snapshots & drift by its tab, for the same reason. */
+  /**
+   * Opens Snapshots & drift from the header's Tools menu, for the same
+   * reason. The migration tools share that menu; each is still a link in it.
+   */
   async openSnapshots(): Promise<void> {
-    await this.page.getByRole("link", { name: "Snapshots & drift", exact: true }).click();
+    await this.page.getByRole("button", { name: "Tools" }).click();
+    await this.page.getByRole("menuitem", { name: "Snapshots & drift", exact: true }).click();
     await expect(this.page.getByRole("heading", { name: "Snapshots & drift" })).toBeVisible();
   }
 

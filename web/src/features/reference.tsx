@@ -59,9 +59,11 @@ export function ReferenceChip({ session }: { session: SessionInfo }) {
           size="sm"
           onClick={() => setOpen(true)}
           title="Connect to a second server, read-only, to compare this one with"
+          aria-label="Add a reference"
         >
           <Eye />
-          Add a reference
+          {/* Its icon alone where the header is short of room. */}
+          <span className="hidden 2xl:inline">Add a reference</span>
         </Button>
         {open ? (
           <AttachReferenceDialog
@@ -84,9 +86,9 @@ export function ReferenceChip({ session }: { session: SessionInfo }) {
       title="A second server held for comparison. Nothing can be written to it."
     >
       <Eye className="size-3.5" />
-      <span>reference:</span>
-      <span className="font-dn text-foreground">{safeText(serverLabel(reference))}</span>
-      <Badge variant="outline" className="px-1.5">
+      <span className="sr-only 2xl:not-sr-only">reference:</span>
+      <span className="max-w-40 truncate font-dn text-foreground">{safeText(serverLabel(reference))}</span>
+      <Badge variant="outline" className="hidden px-1.5 2xl:inline-flex">
         read-only
       </Badge>
       {reference.verified === false ? (
