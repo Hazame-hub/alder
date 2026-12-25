@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
@@ -433,6 +435,64 @@ func cleanLDAPError(err error) error {
 	return out
 }
 
+// writeDiagnosticCodes are the result codes about the content of a change:
+// its attributes, values, classes and name. For these, and on a write only,
+// the server's diagnostic is kept.
+//
+// The reason it is dropped everywhere else still holds -- a diagnostic can name
+// an entry the caller may not know exists, or tell two refusals apart that the
+// code keeps together -- and none of it applies here. The bound user is being
+// told by their own server what is wrong with the change they just sent:
+// "attribute 'mail' not allowed" is about their request, and "Object Class
+// Violation (code 65)" without it is not enough to act on. Access refusals,
+// missing entries and binds are not on the list.
+var writeDiagnosticCodes = map[uint16]bool{
+	ldap.LDAPResultConstraintViolation:       true, // 19
+	ldap.LDAPResultAttributeOrValueExists:    true, // 20
+	ldap.LDAPResultInvalidAttributeSyntax:    true, // 21
+	ldap.LDAPResultUndefinedAttributeType:    true, // 17
+	ldap.LDAPResultInappropriateMatching:     true, // 18
+	ldap.LDAPResultUnwillingToPerform:        true, // 53
+	ldap.LDAPResultNamingViolation:           true, // 64
+	ldap.LDAPResultObjectClassViolation:      true, // 65
+	ldap.LDAPResultNotAllowedOnNonLeaf:       true, // 66
+	ldap.LDAPResultNotAllowedOnRDN:           true, // 67
+	ldap.LDAPResultObjectClassModsProhibited: true, // 69
+	ldap.LDAPResultNoSuchAttribute:           true, // 16
+}
+
+// maxDiagnostic bounds what is kept of a server's diagnostic. The useful ones
+// are a sentence; anything longer is not a message for a person.
+const maxDiagnostic = 300
+
+// withWriteDiagnostic keeps the server's diagnostic on a cleaned write error,
+// where writeDiagnosticCodes allows it: printable, trimmed and bounded.
+func withWriteDiagnostic(cleaned, raw error) error {
+	var le *ldap.Error
+	var out *Error
+	if !errors.As(raw, &le) || !errors.As(cleaned, &out) || le.Err == nil ||
+		!writeDiagnosticCodes[le.ResultCode] {
+		return cleaned
+	}
+	out.Diagnostic = sanitizeDiagnostic(le.Err.Error())
+	return cleaned
+}
+
+func sanitizeDiagnostic(text string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(text) {
+		if !unicode.IsPrint(r) {
+			r = ' '
+		}
+		if b.Len() >= maxDiagnostic {
+			b.WriteString("…")
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // referralURLs reads the referral field of an LDAPResult: the URLs a server
 // sends with a referral result, which go-ldap leaves in the packet. Context tag
 // 3, after resultCode, matchedDN and diagnosticMessage (RFC 4511, 4.1.9).
@@ -468,6 +528,12 @@ type Error struct {
 	// it could not check has to know where the referral was.
 	ReferralDN string
 	Referrals  []string
+
+	// Diagnostic is the server's own text, kept only for a refused write
+	// whose code is about the change's content (see writeDiagnosticCodes).
+	// Not part of Error(), so it reaches a log or a message only where a
+	// caller puts it there on purpose.
+	Diagnostic string
 }
 
 func (e *Error) Error() string {

@@ -7309,3 +7309,22 @@ a second way in for the shapes a site creates every week.
   belongs in the changeset), templates inside an Alder project, a CLI
   command, and client-certificate login (still an open question).
 
+
+### 2026-12-25 — a refused write carries the server's own words
+
+The 2026-09-04 entry withheld every server diagnostic and stood by it. A
+review then showed what that costs on a write: `ldapadd` says "attribute
+'mail' not allowed", Alder said "Object Class Violation (code 65)" and a
+generic hint. This narrows it rather than reversing it.
+
+- **Kept for a refused write only, and only for codes about the change's
+  content**: 16 to 21, 53, 64 to 67 and 69. There the diagnostic describes
+  the bound user's own request, to that user, and it is what they need to fix
+  it. It goes out as `serverMessage` on the error, beside `hint`, never
+  inside it.
+- **Still withheld for binds, reads, access refusals (50) and missing entries
+  (32)**, which is where a diagnostic can name an entry the caller may not
+  know exists or tell apart two refusals the code keeps together.
+- **Printable, trimmed and bounded** to about 300 characters, and not part of
+  the driver error's `Error()`, so it reaches neither a log line nor any
+  message that was not written to carry it.

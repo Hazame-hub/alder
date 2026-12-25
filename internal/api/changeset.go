@@ -424,6 +424,9 @@ func errorBody(err error, record directory.ChangeRecord, caps directory.Capabili
 			code := int(ldapErr.Code)
 			body.LdapCode = &code
 		}
+		if ldapErr.Diagnostic != "" {
+			body.ServerMessage = ptr(ldapErr.Diagnostic)
+		}
 		if hint := ldapHint(ldapErr.Code, record, caps); hint != "" {
 			body.Hint = &hint
 		}

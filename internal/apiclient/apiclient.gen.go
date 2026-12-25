@@ -3973,7 +3973,7 @@ type Error struct {
 	// withheld on purpose: some servers name entries the caller may not be
 	// allowed to know exist, and some echo part of the request back. A
 	// result code alone is rarely enough to act on, which is what this is
-	// for.
+	// for. The server's text, where Alder keeps it, is `serverMessage`.
 	Hint *string `json:"hint,omitempty"`
 
 	// LdapCode The LDAP result code, where the failure came from the directory.
@@ -4001,6 +4001,16 @@ type Error struct {
 	// access rules are the reason, only that they are where somebody would
 	// look next.
 	Remedy *Remedy `json:"remedy,omitempty"`
+
+	// ServerMessage The directory's own diagnostic, for a write it refused with a
+	// result code about the change's content: 16-21, 53, 64-67, 69.
+	// For example "attribute 'mail' not allowed" beside code 65.
+	// Printable, trimmed and at most about 300 characters.
+	//
+	// Never sent for a bind, a read, an access refusal or a missing
+	// entry, where a diagnostic can name entries the caller may not know
+	// exist. Here it describes the bound user's own change, to them.
+	ServerMessage *string `json:"serverMessage,omitempty"`
 }
 
 // ErrorCause A more precise reason beside `error`, where the error code has to

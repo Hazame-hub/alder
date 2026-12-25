@@ -680,7 +680,10 @@ function ResultPanel({
                   may already have been applied
                 </span>
               ) : o.error ? (
-                <span className="ml-2 text-destructive">{safeText(o.error.message)}</span>
+                <span className="ml-2 text-destructive">
+                  {safeText(o.error.message)}
+                  {o.error.serverMessage ? ` — ${safeText(o.error.serverMessage)}` : null}
+                </span>
               ) : !o.applied ? (
                 <span className="ml-2 text-muted-foreground">
                   not attempted

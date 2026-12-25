@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/hazame-hub/alder/internal/api"
@@ -151,6 +152,34 @@ func TestASetIsPlannedAgainstWhatItsEarlierChangesLeave(t *testing.T) {
 		}
 		if _, err := sess.Read(ctx(t), mustDN(t, sequenceRoot), []string{"objectClass"}); !notFound(err) {
 			t.Errorf("the subtree's root is still there after one apply (err %v)", err)
+		}
+	})
+}
+
+// A write the directory refuses for its content carries the directory's own
+// words beside the code: "Object Class Violation (code 65)" alone does not say
+// which attribute, and the server knows.
+func TestARefusedWriteCarriesTheServersOwnWords(t *testing.T) {
+	eachServer(t, func(t *testing.T, s server, sess directory.Session) {
+		client, base := alder(t, s)
+		target := "cn=refused," + sequenceRoot
+		t.Cleanup(func() { deleteQuietly(t, sess, target, sequenceRoot) })
+		if err := sess.Apply(ctx(t), directory.ChangeRecord{DN: mustDN(t, sequenceRoot), Type: directory.ChangeAdd,
+			Attrs: []directory.Attribute{
+				{Name: "objectClass", Values: [][]byte{[]byte("top"), []byte("organizationalUnit")}},
+				{Name: "ou", Values: [][]byte{[]byte("plan-sequence")}},
+			}}); err != nil {
+			t.Fatalf("adding %s: %v", sequenceRoot, err)
+		}
+
+		// Sent without a plan, so the directory is what refuses it.
+		res := post(t, client, base+"/changeset/apply", fmt.Sprintf(`{"changes":[{"dn":%q,"type":"add","attributes":[
+			{"name":"objectClass","values":[{"text":"top"},{"text":"person"}]},
+			{"name":"cn","values":[{"text":"refused"}]},{"name":"sn","values":[{"text":"R"}]},
+			{"name":"mail","values":[{"text":"refused@alder.test"}]}]}]}`, target))
+		if !strings.Contains(res.body, `"serverMessage"`) || !strings.Contains(strings.ToLower(res.body), "mail") {
+			t.Errorf("the refusal does not carry the server's diagnostic naming mail: status %d\n%s",
+				res.status, res.body)
 		}
 	})
 }

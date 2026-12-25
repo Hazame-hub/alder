@@ -513,6 +513,11 @@ export function ErrorNote({
         is what the reader wants first.
       */}
       {error.hint ? <p className="mt-1.5 text-sm">{safeText(error.hint)}</p> : null}
+      {error.serverMessage ? (
+        <p className="mt-1 text-sm">
+          The directory said: <q>{safeText(error.serverMessage)}</q>
+        </p>
+      ) : null}
       {error.detail ? (
         <p className="mt-1 font-mono text-xs text-muted-foreground">{safeText(error.detail)}</p>
       ) : null}

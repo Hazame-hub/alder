@@ -244,21 +244,20 @@ func (s *Server) fail(c *fiber.Ctx, err error) error {
 
 	var ldapErr *ldapdriver.Error
 	if errors.As(err, &ldapErr) {
-		code := ldapErr.Code
 		switch {
 		case ldapErr.IsNoSuchObject():
 			return writeErrorWithLDAP(c, fiber.StatusNotFound, ErrorErrorNotFound,
-				"No such entry.", ldapErr.Error(), code)
+				"No such entry.", ldapErr.Error(), ldapErr)
 		case ldapErr.IsInsufficientAccess():
 			return writeErrorWithLDAP(c, fiber.StatusForbidden, ErrorErrorForbidden,
 				"The directory refused this operation for the account you are bound as.",
-				ldapErr.Error(), code)
+				ldapErr.Error(), ldapErr)
 		case ldapErr.IsAuth():
 			return writeErrorWithLDAP(c, fiber.StatusUnauthorized, ErrorErrorUnauthorized,
-				"The directory rejected the bind.", ldapErr.Error(), code)
+				"The directory rejected the bind.", ldapErr.Error(), ldapErr)
 		case ldapErr.IsConstraintViolation():
 			return writeErrorWithLDAP(c, fiber.StatusUnprocessableEntity, ErrorErrorConstraintViolation,
-				"The directory rejected the change.", ldapErr.Error(), code)
+				"The directory rejected the change.", ldapErr.Error(), ldapErr)
 		default:
 			// "Returned an error" is wrong when nothing was returned. The
 			// header badge shows this sentence and nothing else, and a
@@ -269,7 +268,7 @@ func (s *Server) fail(c *fiber.Ctx, err error) error {
 				message = "The directory did not answer."
 			}
 			return writeErrorWithLDAP(c, fiber.StatusBadGateway, ErrorErrorUpstream,
-				message, ldapErr.Error(), code)
+				message, ldapErr.Error(), ldapErr)
 		}
 	}
 
@@ -328,15 +327,20 @@ const hintLocal = "alder.ldap.hint"
 // remedyLocal carries where to look, the same way.
 const remedyLocal = "alder.ldap.remedy"
 
-func writeErrorWithLDAP(c *fiber.Ctx, status int, code ErrorError, message, detail string, ldapCode uint16) error {
+func writeErrorWithLDAP(c *fiber.Ctx, status int, code ErrorError, message, detail string, ldapErr *ldapdriver.Error) error {
 	body := Error{Error: code, Message: message, Detail: &detail}
 	// A result code only when the directory produced one. go-ldap numbers its
 	// own client-side conditions from 200 in the same field, and sending one
 	// of those put "LDAP result code 200" on the screen for a connection that
 	// had died -- a number the server never said, that reads as success.
-	if e := (&ldapdriver.Error{Code: ldapCode}); !e.IsClientSide() {
-		n := int(ldapCode)
+	if !ldapErr.IsClientSide() {
+		n := int(ldapErr.Code)
 		body.LdapCode = &n
+	}
+	// The server's own words, which the driver keeps only for a refused
+	// write about the change's content.
+	if ldapErr.Diagnostic != "" {
+		body.ServerMessage = ptr(ldapErr.Diagnostic)
 	}
 	if hint, ok := c.Locals(hintLocal).(string); ok && hint != "" {
 		body.Hint = &hint

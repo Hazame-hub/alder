@@ -339,7 +339,7 @@ func (s *session) Apply(ctx context.Context, ch directory.ChangeRecord) error {
 	}
 
 	if err != nil {
-		cleaned := cleanLDAPError(err)
+		cleaned := withWriteDiagnostic(cleanLDAPError(err), err)
 		if unusable, _ := classify(l, cleaned); unusable {
 			s.markBroken(l, cleaned)
 			// The connection died with the change in flight. It may have been
