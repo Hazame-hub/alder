@@ -18,6 +18,7 @@ import (
 	"github.com/hazame-hub/alder/internal/apiclient"
 	"github.com/hazame-hub/alder/internal/envflags"
 	"github.com/hazame-hub/alder/internal/ldif"
+	"github.com/hazame-hub/alder/internal/schema"
 )
 
 // alder search and alder get: the ad-hoc reads the client lacked. They run
@@ -412,16 +413,27 @@ func warnMissing(env *Env, s searchSpec, attrs []ldif.Attribute) {
 	for _, a := range attrs {
 		have[strings.ToLower(a.Name)] = true
 	}
-	var missing []string
+	var missing, withheld []string
 	for _, name := range s.attributes {
 		name = strings.TrimSpace(name)
 		switch name {
 		case "", "*", "+", "1.1":
 			continue
 		}
-		if !have[strings.ToLower(name)] {
-			missing = append(missing, name)
+		if have[strings.ToLower(name)] {
+			continue
 		}
+		// A secret is never sent, whether the entry holds one or not:
+		// saying the entry "has no userPassword" would be a guess.
+		if schema.IsSensitive(schema.BaseName(name)) {
+			withheld = append(withheld, name)
+			continue
+		}
+		missing = append(missing, name)
+	}
+	if len(withheld) > 0 {
+		writef(env.Stderr, "alder: %s withheld: Alder never sends a secret's value, so whether %s has one is not shown\n",
+			safe(strings.Join(withheld, ", ")), safe(s.base))
 	}
 	if len(missing) > 0 {
 		writef(env.Stderr, "alder: %s has no %s, or this login may not read it\n",

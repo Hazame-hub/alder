@@ -49,3 +49,22 @@ func TestAMistypedCommandIsSuggestedReadably(t *testing.T) {
 		t.Errorf("stderr does not start with alder: \n%s", r.stderr)
 	}
 }
+
+// A typo below a command group used to print the group's help and exit 0,
+// so a CI job with `alder project valdate` passed green.
+func TestAMistypedSubcommandIsAUsageError(t *testing.T) {
+	for _, args := range [][]string{{"project", "valdate"}, {"key", "genrate"}, {"package", "nope"}, {"indexes", "nope"}} {
+		r := newStub(t).run(t, runOpts{noConnection: true}, args...)
+		expectCode(t, r, ExitUsage)
+		if !strings.Contains(r.stderr, "unknown command") {
+			t.Errorf("%v: stderr:\n%s", args, r.stderr)
+		}
+	}
+	r := newStub(t).run(t, runOpts{noConnection: true}, "project", "valdate")
+	if !strings.Contains(r.stderr, "\n  validate") {
+		t.Errorf("no suggestion:\n%s", r.stderr)
+	}
+	// The group alone is still its help.
+	r = newStub(t).run(t, runOpts{noConnection: true}, "project")
+	expectCode(t, r, ExitOK)
+}

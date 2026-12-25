@@ -232,6 +232,7 @@ func Execute(ctx context.Context, root *cobra.Command, env *Env, args []string) 
 			code = ExitFailed
 		}
 	}()
+	refuseUnknownSubcommands(root)
 	root.SetArgs(args)
 	root.SetIn(env.Stdin)
 	root.SetOut(env.Stdout)
@@ -255,6 +256,42 @@ func Execute(ctx context.Context, root *cobra.Command, env *Env, args []string) 
 	// otherwise print as a literal \x09.
 	writef(env.Stderr, "alder: %s\n", safeLines(strings.ReplaceAll(err.Error(), "\t", "  ")))
 	return ExitUsage
+}
+
+// refuseUnknownSubcommands makes every command group below the root refuse
+// an argument that names none of its subcommands. cobra checks this only at
+// the root: under a group with no action of its own, `alder project valdate`
+// printed the group's help and exited 0, so a typo in a CI job passed green.
+// A group given no argument still prints its help and exits 0.
+func refuseUnknownSubcommands(root *cobra.Command) {
+	for _, c := range root.Commands() {
+		visitGroups(c)
+	}
+}
+
+func visitGroups(c *cobra.Command) {
+	if !c.HasSubCommands() {
+		return
+	}
+	if c.Run == nil && c.RunE == nil {
+		c.Args = cobra.ArbitraryArgs
+		c.RunE = func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return cmd.Help()
+			}
+			msg := fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())
+			if cmd.SuggestionsMinimumDistance <= 0 {
+				cmd.SuggestionsMinimumDistance = 2
+			}
+			if s := cmd.SuggestionsFor(args[0]); len(s) > 0 {
+				msg += "\n\nDid you mean this?\n  " + strings.Join(s, "\n  ")
+			}
+			return usagef("%s\nRun '%s --help' for its commands.", msg, cmd.CommandPath())
+		}
+	}
+	for _, sub := range c.Commands() {
+		visitGroups(sub)
+	}
 }
 
 // command is the shape every client command shares: a usage error for a bad
