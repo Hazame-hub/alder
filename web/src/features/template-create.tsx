@@ -552,6 +552,7 @@ export function TemplateCreateDialog({
         baseDn={defaultParent}
         title={picking === "__parent" ? "Create under" : "Pick an entry"}
         suggestedFilter={picking === "__parent" ? "(objectClass=organizationalUnit)" : "(objectClass=person)"}
+        restrictionLabel={picking === "__parent" ? "organizational units" : "people"}
         onPick={(dn) => {
           if (picking === "__parent") {
             setParentTouched(true);

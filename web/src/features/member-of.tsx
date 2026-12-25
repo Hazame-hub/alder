@@ -154,6 +154,10 @@ export function MemberOfSection({
         baseDn={base}
         title="Add to which group?"
         suggestedFilter={groupFilter}
+        restrictionLabel="groups"
+        unavailable={(dn) =>
+          rows.some((r) => r.dn.toLowerCase() === dn.toLowerCase()) ? "already a member" : null
+        }
         onPick={(dn) => join.mutate(dn)}
       />
       <ChangeDialog

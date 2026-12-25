@@ -5,6 +5,7 @@ import {
   Ban,
   Copy,
   Download,
+  FolderSearch,
   KeyRound,
   Layers,
   ListChecks,
@@ -76,6 +77,8 @@ import { safeText } from "@/lib/display";
 import { cn } from "@/lib/utils";
 import { ActionMenu, ActionMenuGroup, ActionTrigger } from "@/components/action-menu";
 import { MemberOfSection } from "@/features/member-of";
+import { DnPicker } from "@/components/dn-picker";
+import { containerFilter, isAtOrBelow, normalDn, planRename } from "@/lib/rename";
 import { changeset } from "@/lib/changeset";
 import { leavesEntry } from "@/lib/unsaved";
 import type { AppSearch } from "@/lib/route";
@@ -593,6 +596,7 @@ function EntryHeader({
         open={renaming}
         onOpenChange={setRenaming}
         onRenamed={onNavigate}
+        searchBase={membershipBase}
       />
       <CreateEntryDialog
         parentDN={entry.dn}
@@ -1531,24 +1535,38 @@ function RenameDialog({
   open,
   onOpenChange,
   onRenamed,
+  searchBase,
 }: {
   entry: EntryView;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onRenamed: (dn: string) => void;
+  /** Where the parent picker searches: the naming context the entry sits in. */
+  searchBase: string;
 }) {
   const [newRdn, setNewRdn] = useState(rdnOf(entry.dn));
   const [deleteOld, setDeleteOld] = useState(true);
-  const [newSuperior, setNewSuperior] = useState("");
+  const [parent, setParent] = useState(parentOf(entry.dn));
+  const [picking, setPicking] = useState(false);
   const [change, setChange] = useState<ChangeRequest | null>(null);
 
   useEffect(() => {
     if (open) {
       setNewRdn(rdnOf(entry.dn));
-      setNewSuperior("");
+      setParent(parentOf(entry.dn));
       setDeleteOld(true);
     }
   }, [open, entry.dn]);
+
+  const plan = planRename({ dn: entry.dn, newRdn, deleteOldRdn: deleteOld, parent });
+  // "Nothing changes" is the state the dialog opens in; saying so in red
+  // before anything was typed would read as a mistake already made.
+  const untouched = newRdn === rdnOf(entry.dn) && parent === parentOf(entry.dn);
+  const rdnIssue = !plan.ok && plan.field === "rdn" && !untouched ? plan.message : null;
+  const parentIssue = !plan.ok && plan.field === "parent" ? plan.message : null;
+  const review = () => {
+    if (plan.ok) setChange(plan.change);
+  };
 
   return (
     <>
@@ -1556,71 +1574,124 @@ function RenameDialog({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Rename or move</DialogTitle>
-            <DialogDescription className="font-dn">{entry.dn}</DialogDescription>
+            <DialogDescription className="font-dn">{safeText(entry.dn)}</DialogDescription>
           </DialogHeader>
-          <DialogBody className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="newrdn">New RDN</Label>
-              <Input
-                id="newrdn"
-                value={newRdn}
-                className="font-dn"
-                onChange={(e) => setNewRdn(e.target.value)}
-                placeholder="cn=new name"
-              />
-              <p className="text-xs text-muted-foreground">
-                One RDN, written as <code className="font-mono">attribute=value</code>.
-              </p>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="newsuperior">New parent (optional)</Label>
-              <Input
-                id="newsuperior"
-                value={newSuperior}
-                className="font-dn"
-                onChange={(e) => setNewSuperior(e.target.value)}
-                placeholder={parentOf(entry.dn)}
-              />
-              <p className="text-xs text-muted-foreground">
-                Leave empty to rename in place. Fill it in to move the entry.
-              </p>
-            </div>
-            <label className="flex items-start gap-2.5 text-sm">
-              <Checkbox
-                checked={deleteOld}
-                onCheckedChange={(v) => setDeleteOld(v === true)}
-                className="mt-0.5"
-              />
-              <span>
-                Remove the old RDN value
-                <span className="block text-xs text-muted-foreground">
-                  With this off, the entry keeps its previous naming value as an
-                  ordinary attribute.
+          <form
+            className="contents"
+            onSubmit={(e) => {
+              e.preventDefault();
+              review();
+            }}
+          >
+            <DialogBody className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="newrdn">New RDN</Label>
+                <Input
+                  id="newrdn"
+                  value={newRdn}
+                  className="font-dn"
+                  onChange={(e) => setNewRdn(e.target.value)}
+                  placeholder="cn=new name"
+                  aria-invalid={rdnIssue ? true : undefined}
+                  aria-describedby="newrdn-hint"
+                />
+                <p
+                  id="newrdn-hint"
+                  className={cn("text-xs", rdnIssue ? "text-destructive" : "text-muted-foreground")}
+                >
+                  {rdnIssue ?? (
+                    <>
+                      One RDN, written as <code className="font-mono">attribute=value</code>.
+                    </>
+                  )}
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="newsuperior">Parent</Label>
+                <div className="flex gap-2">
+                  <Input
+                    id="newsuperior"
+                    value={parent}
+                    className="font-dn"
+                    onChange={(e) => setParent(e.target.value)}
+                    aria-invalid={parentIssue ? true : undefined}
+                    aria-describedby="newsuperior-hint"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setPicking(true)}
+                    aria-haspopup="dialog"
+                  >
+                    <FolderSearch />
+                    Choose…
+                  </Button>
+                </div>
+                <p
+                  id="newsuperior-hint"
+                  className={cn("text-xs", parentIssue ? "text-destructive" : "text-muted-foreground")}
+                >
+                  {parentIssue ??
+                    (plan.ok && plan.moves ? (
+                      <>
+                        Moves the entry to{" "}
+                        <span className="font-dn">{safeText(plan.target)}</span>.{" "}
+                        <button
+                          type="button"
+                          className="underline underline-offset-2 hover:text-foreground"
+                          onClick={() => setParent(parentOf(entry.dn))}
+                        >
+                          Keep the current parent
+                        </button>
+                      </>
+                    ) : (
+                      "The current parent. Change it, or choose another container, to move the entry."
+                    ))}
+                </p>
+              </div>
+              <label className="flex items-start gap-2.5 text-sm">
+                <Checkbox
+                  checked={deleteOld}
+                  onCheckedChange={(v) => setDeleteOld(v === true)}
+                  className="mt-0.5"
+                />
+                <span>
+                  Remove the old RDN value
+                  <span className="block text-xs text-muted-foreground">
+                    With this off, the entry keeps its previous naming value as an
+                    ordinary attribute.
+                  </span>
                 </span>
-              </span>
-            </label>
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={!newRdn.includes("=")}
-              onClick={() =>
-                setChange({
-                  dn: entry.dn,
-                  type: "modrdn",
-                  newRdn,
-                  deleteOldRdn: deleteOld,
-                  ...(newSuperior ? { newSuperior } : {}),
-                })
-              }
-            >
-              Review the change
-            </Button>
-          </DialogFooter>
+              </label>
+            </DialogBody>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={!plan.ok}>
+                {plan.ok && plan.moves ? "Review the move" : "Review the change"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
+
+      <DnPicker
+        open={picking}
+        onOpenChange={setPicking}
+        baseDn={searchBase}
+        title="Move to which container?"
+        suggestedFilter={containerFilter}
+        restrictionLabel="containers"
+        unavailable={(dn) =>
+          isAtOrBelow(dn, entry.dn)
+            ? normalDn(dn) === normalDn(entry.dn)
+              ? "this entry"
+              : "below this entry"
+            : null
+        }
+        onPick={(dn) => setParent(dn)}
+      />
 
       <ChangeDialog
         change={change}
