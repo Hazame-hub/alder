@@ -7623,3 +7623,30 @@ package records its source product only when asked (`recordSource`,
 missing name as a difference. `crossVendor` is now true only when both sides
 name a product and the names differ. The default stays off: provenance is
 opt-in by design, and turning it on is a format-policy decision, not a fix.
+
+### 2026-12-25 — three more plan checks; two structural classes left to the directory
+
+The 2026-12-25 feature review listed the plan's remaining blind spots (BUG-9).
+Each rule below was measured on the harness before it was written: the change
+is refused by both servers, so planning it `invalid` withholds nothing either
+would accept.
+
+- **Integer syntax** (`invalid_integer_value`, a new problem code): RFC 4517's
+  rule exactly — `0`, or an optional minus and digits without a leading zero.
+  Both servers refuse `abc`, `007`, `-0`, `+5`, `" 5"`, `1e3` with 21 and accept
+  `-5` and twenty-three digits, so there is no size bound.
+- **A modify of `objectClass` is judged against the whole entry**, read with
+  `*` in the plan's one read for that change only (never part of the
+  baseline): an attribute no remaining class permits is
+  `attribute_not_permitted`; an attribute a newly added class requires and the
+  entry lacks is `missing_required_attribute`. Only newly required attributes
+  are judged, so an attribute the old classes required and this bind cannot
+  read is not called missing.
+- **A rename with `deleteOldRdn`** that removes the last value of a required
+  naming attribute the new RDN does not carry (`cn=mv+sn=rdn` to `cn=renamed`)
+  is `missing_required_attribute`.
+- **Not added: two structural object classes.** OpenLDAP refuses
+  `groupOfNames` + `posixGroup` (65) and `person` + `organizationalUnit`; the
+  harness 389 DS accepts both. Calling it invalid would withhold a change one
+  target server accepts, which validate.go's rule forbids, and the plan has no
+  per-item warning to carry it as one.

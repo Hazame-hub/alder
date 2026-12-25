@@ -146,6 +146,10 @@ const (
 	// ProblemInvalidDNValue: a value that is not a DN, for an attribute whose
 	// syntax is one -- member, uniqueMember, owner, seeAlso.
 	ProblemInvalidDNValue ProblemCode = "invalid_dn_value"
+	// ProblemInvalidIntegerValue: a value that is not an RFC 4517 Integer
+	// (an optional minus and digits, no leading zero, no "-0"), for an
+	// attribute of that syntax -- uidNumber, gidNumber.
+	ProblemInvalidIntegerValue ProblemCode = "invalid_integer_value"
 )
 
 // Problem is the typed reason a change would not apply.
@@ -448,6 +452,7 @@ func (pl *Planner) classify(
 	if proposal.Expect != nil {
 		attrs = append(attrs, proposal.Expect.ReadAttributes()...)
 	}
+	attrs = append(attrs, validationAttributes(record)...)
 	if refused, ok := dependsOnMove(state, item); ok {
 		return refused, nil
 	}
@@ -530,6 +535,13 @@ func (pl *Planner) classify(
 		if problem := validate(sch, item.Record, current); problem != nil {
 			item = refuse(item, ActionInvalid, problem.Code, problem.Attribute,
 				problemReason(*problem))
+		}
+	}
+	// A rename that removes its old naming value must not take the last value
+	// of a required attribute with it: cn=x+sn=y renamed to cn=z drops sn.
+	if item.Action == ActionRename && item.Record.DeleteOldRDN {
+		if problem := renameProblem(sch, item.Record, current); problem != nil {
+			item = refuse(item, ActionInvalid, problem.Code, problem.Attribute, problemReason(*problem))
 		}
 	}
 	// After the schema: a change the schema refuses is refused whatever is

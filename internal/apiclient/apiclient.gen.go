@@ -1289,6 +1289,7 @@ const (
 	PlanProblemExpectedStateDiffers     PlanProblemCode = "expected_state_differs"
 	PlanProblemHasChildren              PlanProblemCode = "has_children"
 	PlanProblemInvalidDnValue           PlanProblemCode = "invalid_dn_value"
+	PlanProblemInvalidIntegerValue      PlanProblemCode = "invalid_integer_value"
 	PlanProblemMissingRequiredAttribute PlanProblemCode = "missing_required_attribute"
 	PlanProblemObjectClassUndefined     PlanProblemCode = "object_class_undefined"
 	PlanProblemParentMissing            PlanProblemCode = "parent_missing"
@@ -1319,6 +1320,8 @@ func (e PlanProblemCode) Valid() bool {
 	case PlanProblemHasChildren:
 		return true
 	case PlanProblemInvalidDnValue:
+		return true
+	case PlanProblemInvalidIntegerValue:
 		return true
 	case PlanProblemMissingRequiredAttribute:
 		return true
@@ -5152,7 +5155,14 @@ type PlanProblem struct {
 	// `missing_required_attribute`, `empty_value` (1.44: an empty value for a
 	// syntax that needs one character or more, such as Directory String) and
 	// `invalid_dn_value` (1.44: a value that is not a DN for a DN-syntax
-	// attribute such as `member`). Only rules the schema states outright are
+	// attribute such as `member`) and `invalid_integer_value` (a value that
+	// is not an RFC 4517 Integer, such as `uidNumber: abc` or `007`, which
+	// both target servers refuse). A modify of `objectClass` is judged
+	// against the whole entry (an attribute no remaining class permits is
+	// `attribute_not_permitted`, one a new class requires and the entry
+	// lacks is `missing_required_attribute`), and a rename that deletes its
+	// old RDN value is `missing_required_attribute` when that was the last
+	// value of a required attribute. Only rules the schema states outright are
 	// checked; anything that depends on server behaviour is left for the
 	// directory to refuse.
 	Code PlanProblemCode `json:"code"`
@@ -5182,7 +5192,14 @@ type PlanProblem struct {
 // `missing_required_attribute`, `empty_value` (1.44: an empty value for a
 // syntax that needs one character or more, such as Directory String) and
 // `invalid_dn_value` (1.44: a value that is not a DN for a DN-syntax
-// attribute such as `member`). Only rules the schema states outright are
+// attribute such as `member`) and `invalid_integer_value` (a value that
+// is not an RFC 4517 Integer, such as `uidNumber: abc` or `007`, which
+// both target servers refuse). A modify of `objectClass` is judged
+// against the whole entry (an attribute no remaining class permits is
+// `attribute_not_permitted`, one a new class requires and the entry
+// lacks is `missing_required_attribute`), and a rename that deletes its
+// old RDN value is `missing_required_attribute` when that was the last
+// value of a required attribute. Only rules the schema states outright are
 // checked; anything that depends on server behaviour is left for the
 // directory to refuse.
 type PlanProblemCode string

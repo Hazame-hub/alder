@@ -211,3 +211,59 @@ func TestAPackageWithoutItsSourceIsNotADifferentProduct(t *testing.T) {
 		}
 	})
 }
+
+// The plan checks the 2026-12-25 review found missing. Each is planned
+// invalid, and each is checked against the directory itself: the same change
+// sent straight to the server is refused, so the plan withholds nothing the
+// directory would have accepted.
+func TestPlanChecksMatchWhatBothServersRefuse(t *testing.T) {
+	eachServer(t, func(t *testing.T, s server, sess directory.Session) {
+		fix3Base(t, sess)
+		client, base := alder(t, s)
+		person := "cn=checked," + fix3Root
+		mustApply(t, sess, directory.ChangeRecord{DN: mustDN(t, person), Type: directory.ChangeAdd, Attrs: []directory.Attribute{
+			{Name: "objectClass", Values: bs("top", "person", "posixAccount")},
+			{Name: "cn", Values: bs("checked")}, {Name: "sn", Values: bs("Checked")}, {Name: "uid", Values: bs("checked")},
+			{Name: "uidNumber", Values: bs("4242")}, {Name: "gidNumber", Values: bs("4242")},
+			{Name: "homeDirectory", Values: bs("/home/checked")}, {Name: "description", Values: bs("kept")},
+		}})
+		multi := "cn=mv+sn=rdn," + fix3Root
+		mustApply(t, sess, directory.ChangeRecord{DN: mustDN(t, multi), Type: directory.ChangeAdd, Attrs: []directory.Attribute{
+			{Name: "objectClass", Values: bs("top", "person")},
+			{Name: "cn", Values: bs("mv")}, {Name: "sn", Values: bs("rdn")},
+		}})
+
+		for _, tc := range []struct {
+			name   string
+			change string
+			record directory.ChangeRecord
+			code   api.PlanProblemCode
+		}{
+			{"an integer that is not one",
+				fmt.Sprintf(`{"dn":%q,"type":"modify","mods":[{"op":"replace","name":"uidNumber","values":[{"text":"abc"}]}]}`, person),
+				directory.ChangeRecord{DN: mustDN(t, person), Type: directory.ChangeModify,
+					Mods: []directory.Mod{{Op: directory.ModReplace, Name: "uidNumber", Values: bs("abc")}}},
+				api.PlanProblemInvalidIntegerValue},
+			{"an objectClass replace leaving attributes nothing permits",
+				fmt.Sprintf(`{"dn":%q,"type":"modify","mods":[{"op":"replace","name":"objectClass","values":[{"text":"top"},{"text":"person"}]}]}`, person),
+				directory.ChangeRecord{DN: mustDN(t, person), Type: directory.ChangeModify,
+					Mods: []directory.Mod{{Op: directory.ModReplace, Name: "objectClass", Values: bs("top", "person")}}},
+				api.PlanProblemAttributeNotPermitted},
+			{"a rename whose deleteOldRdn removes a required value",
+				fmt.Sprintf(`{"dn":%q,"type":"modrdn","newRdn":"cn=renamed","deleteOldRdn":true}`, multi),
+				directory.ChangeRecord{DN: mustDN(t, multi), Type: directory.ChangeModRDN, NewRDN: "cn=renamed", DeleteOldRDN: true},
+				api.PlanProblemMissingRequiredAttribute},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				p := planOver(t, client, base, tc.change)
+				wantPlanActions(t, p, api.PlanActionInvalid)
+				if got := p.Items[0].Problem; got == nil || got.Code != tc.code {
+					t.Errorf("problem %+v, want %s", got, tc.code)
+				}
+				if err := sess.Apply(ctx(t), tc.record); err == nil {
+					t.Errorf("the directory accepted the change the plan called invalid")
+				}
+			})
+		}
+	})
+}

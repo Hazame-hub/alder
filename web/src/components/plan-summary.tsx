@@ -97,6 +97,7 @@ const PROBLEM: Record<PlanProblemCode, string> = {
   empty_value:
     "an attribute would hold an empty value its syntax does not allow",
   invalid_dn_value: "a value that has to be a DN is not one",
+  invalid_integer_value: "a value that has to be a whole number is not one",
 };
 
 function plural(n: number, one: string, many = `${one}s`) {
