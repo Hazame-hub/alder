@@ -30,6 +30,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/misc";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -169,7 +170,7 @@ export function BulkEditDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-sm">
+          <DialogBody className="space-y-4 text-sm">
             {refusal ? (
               <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2">{refusal}</p>
             ) : tooVaried ? (
@@ -322,7 +323,7 @@ export function BulkEditDialog({
                 ) : null}
               </>
             )}
-          </div>
+          </DialogBody>
 
           <DialogFooter>
             <span className="mr-auto text-xs text-muted-foreground">

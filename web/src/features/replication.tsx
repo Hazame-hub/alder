@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -501,6 +502,7 @@ export function EntryReplicationDialog({
             <span className="font-dn">{safeText(dn)}</span>
           </DialogDescription>
         </DialogHeader>
+        <DialogBody className="space-y-3">
 
         {state.isPending ? (
           <p className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
@@ -577,6 +579,7 @@ export function EntryReplicationDialog({
             </p>
           </div>
         ) : null}
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

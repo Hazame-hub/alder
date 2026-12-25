@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -120,6 +121,7 @@ export function AccessDialog({
               <span className="font-dn">{safeText(dn)}</span>
             </DialogDescription>
           </DialogHeader>
+          <DialogBody className="space-y-3">
 
           {report.isPending ? (
             <p className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
@@ -187,6 +189,7 @@ export function AccessDialog({
               </ol>
             </div>
           ) : null}
+          </DialogBody>
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>

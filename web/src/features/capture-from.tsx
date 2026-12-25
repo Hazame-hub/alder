@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -130,6 +131,7 @@ function CaptureFromDialog({
             Its configuration is read once and returned. Nothing is written to it.
           </DialogDescription>
         </DialogHeader>
+        <DialogBody className="space-y-3">
 
         <div className="space-y-4">
           <div className="flex flex-wrap gap-3">
@@ -227,6 +229,7 @@ function CaptureFromDialog({
             <ErrorNote title="That server could not be captured" error={capture.error} />
           ) : null}
         </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

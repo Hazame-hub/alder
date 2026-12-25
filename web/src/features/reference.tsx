@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -161,6 +162,7 @@ function AttachReferenceDialog({
             entry comparisons, replication and schema. Nothing can be written to it.
           </DialogDescription>
         </DialogHeader>
+        <DialogBody className="space-y-3">
 
         <div className="space-y-4">
           <div className="flex flex-wrap gap-3">
@@ -270,6 +272,7 @@ function AttachReferenceDialog({
             <ErrorNote title="The reference could not be attached" error={attach.error} />
           ) : null}
         </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

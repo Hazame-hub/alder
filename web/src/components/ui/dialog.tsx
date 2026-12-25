@@ -32,7 +32,7 @@ const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[95vw] -translate-x-1/2 -translate-y-1/2 flex-col",
+        "fixed left-1/2 top-1/2 z-50 flex max-h-[90dvh] w-[95vw] -translate-x-1/2 -translate-y-1/2 flex-col",
         "rounded-lg border border-border bg-card shadow-2xl",
         wide ? "max-w-4xl" : "max-w-lg",
         className,
@@ -55,6 +55,24 @@ function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivEleme
   return (
     <div
       className={cn("flex flex-col gap-1 border-b border-border px-5 py-4", className)}
+      {...props}
+    />
+  );
+}
+
+/**
+ * The part of a dialog that scrolls.
+ *
+ * DialogContent caps its height at the viewport and lays out as a column, so
+ * the header and footer stay put and this is the one piece that gives. It
+ * carries the padding as well. Five dialogs once put their content straight
+ * under the header with neither, and on an 800 pixel screen the index
+ * advisor's form sat below the dialog's edge where no wheel could reach it.
+ */
+function DialogBody({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div
+      className={cn("min-h-0 flex-1 overflow-y-auto px-5 py-4", className)}
       {...props}
     />
   );
@@ -98,6 +116,7 @@ DialogDescription.displayName = DialogPrimitive.Description.displayName;
 
 export {
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogDescription,

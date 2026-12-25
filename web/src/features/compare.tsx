@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -94,7 +95,7 @@ function CompareDialog({ left, onClose }: { left: string; onClose: () => void })
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+        <DialogBody className="space-y-3">
           <div className="space-y-1.5">
             <Label htmlFor="compare-right">Compare against</Label>
             <div className="flex gap-2">
@@ -250,7 +251,7 @@ function CompareDialog({ left, onClose }: { left: string; onClose: () => void })
               </ul>
             </>
           ) : null}
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>

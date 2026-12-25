@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -139,7 +140,7 @@ export function DeleteSubtreeButton({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3 px-5 py-4 text-sm">
+          <DialogBody className="space-y-3 text-sm">
             {stage.kind === "counting" ? (
               <p className="flex items-center gap-2 text-muted-foreground">
                 <Loader2 className="size-4 animate-spin" />
@@ -197,7 +198,7 @@ export function DeleteSubtreeButton({
                 error={(count.error ?? walk.error) as ApiFailure}
               />
             ) : null}
-          </div>
+          </DialogBody>
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>

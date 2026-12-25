@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -135,6 +136,7 @@ function IndexesDialog({
               <span className="font-dn">{safeText(backend.name)}</span>
             </DialogDescription>
           </DialogHeader>
+          <DialogBody className="space-y-3">
 
           <div className="space-y-3">
             <div className="rounded-md border">
@@ -189,6 +191,7 @@ function IndexesDialog({
               removing one makes every search that relied on it read more entries.
             </p>
           </div>
+          </DialogBody>
 
           <DialogFooter>
             <Button variant="outline" onClick={() => onOpenChange(false)}>

@@ -36,6 +36,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -505,7 +506,7 @@ function ExportButton({ dn }: { dn: string }) {
             <DialogTitle>Export</DialogTitle>
             <DialogDescription className="font-dn">{safeText(dn)}</DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 px-5 py-4">
+          <DialogBody className="space-y-4">
             <div className="space-y-1.5">
               <Label>Format</Label>
               <Select value={format} onValueChange={(v) => setFormat(v as typeof format)}>
@@ -616,7 +617,7 @@ function ExportButton({ dn }: { dn: string }) {
             </label>
               </>
             )}
-          </div>
+          </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>
               Cancel
@@ -1279,7 +1280,7 @@ function RenameDialog({
             <DialogTitle>Rename or move</DialogTitle>
             <DialogDescription className="font-dn">{entry.dn}</DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 px-5 py-4">
+          <DialogBody className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="newrdn">New RDN</Label>
               <Input
@@ -1320,7 +1321,7 @@ function RenameDialog({
                 </span>
               </span>
             </label>
-          </div>
+          </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={() => onOpenChange(false)}>
               Cancel

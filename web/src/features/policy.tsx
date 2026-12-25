@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -81,6 +82,7 @@ export function PolicyDialog({
               <span className="font-dn">{safeText(dn)}</span>
             </DialogDescription>
           </DialogHeader>
+          <DialogBody className="space-y-3">
 
           {report.isPending ? (
             <p className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
@@ -170,6 +172,7 @@ export function PolicyDialog({
               </p>
             </div>
           ) : null}
+          </DialogBody>
 
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>

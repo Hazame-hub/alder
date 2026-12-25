@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -281,7 +282,7 @@ function AddMemberDialog({
             to <span className="font-dn">{safeText(entry.dn)}</span>
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-4 px-5 py-4">
+        <DialogBody className="space-y-4">
           <AttributeChoice
             attributes={attributes}
             attribute={attribute}
@@ -302,7 +303,7 @@ function AddMemberDialog({
               </p>
             </div>
           )}
-        </div>
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel
@@ -348,7 +349,7 @@ function RemoveMemberDialog({
             from <span className="font-dn">{safeText(entry.dn)}</span>
           </DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+        <DialogBody className="space-y-3">
           <AttributeChoice
             attributes={attributes}
             attribute={attribute}
@@ -401,7 +402,7 @@ function RemoveMemberDialog({
             Removing names only the member you chose, so it cannot disturb anyone
             added since this page was loaded.
           </p>
-        </div>
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel

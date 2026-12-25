@@ -20,6 +20,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/misc";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -202,7 +203,7 @@ export function GroupMembersDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-sm">
+          <DialogBody className="space-y-4 text-sm">
             <div className="space-y-1.5">
               <Label>Group</Label>
               <div className="flex flex-wrap items-center gap-2">
@@ -367,7 +368,7 @@ export function GroupMembersDialog({
             {composition && !composition.ok ? (
               <p className="text-xs text-warning-tint-foreground">{composition.message}</p>
             ) : null}
-          </div>
+          </DialogBody>
 
           <DialogFooter>
             <Button variant="outline" onClick={() => close(false)}>
