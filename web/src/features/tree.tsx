@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import {
   ChevronRight,
   Folder,
@@ -15,6 +15,14 @@ import type { TreeNode } from "@/lib/api";
 import { ancestorsOf } from "@/lib/values";
 import { cn } from "@/lib/utils";
 import { safeText } from "@/lib/display";
+import { jumpShortcut } from "@/lib/shortcut";
+
+/**
+ * How many children one request lists. A container holding more is read a
+ * page at a time, on request, so opening ou=people with 100,000 users costs
+ * one page and not the directory's afternoon.
+ */
+export const CHILD_PAGE = 500;
 
 /**
  * Tree is the lazy-loading DIT browser.
@@ -69,11 +77,42 @@ export function Tree({
   // item that should hold it can be missing for a moment -- the selection's
   // parent still loading, or the selection outside every naming context --
   // and then the first item takes it until a render decides otherwise.
+  //
+  // That stand-in is set on the DOM behind React's back, so it is marked and
+  // handed back as soon as a rendered item holds the stop again. Left there,
+  // the tree had two tab stops: the first root kept the one it was lent while
+  // the selection's parent loaded. A nested item renders without the tree
+  // rendering, so this watches the DOM rather than running after a render.
+  const ready = roots.isSuccess;
   useEffect(() => {
     const tree = treeRef.current;
-    if (!tree || tree.querySelector('[role="treeitem"][tabindex="0"]')) return;
-    tree.querySelector<HTMLElement>('[role="treeitem"]')?.setAttribute("tabindex", "0");
-  });
+    if (!ready || !tree) return;
+    const settle = () => {
+      let standIn = tree.querySelector<HTMLElement>("[data-stand-in-stop]");
+      if (standIn && standIn.getAttribute("tabindex") !== "0") {
+        // React took the stop away from it since, so it is no longer lent.
+        standIn.removeAttribute("data-stand-in-stop");
+        standIn = null;
+      }
+      if (tree.querySelector('[role="treeitem"][tabindex="0"]:not([data-stand-in-stop])')) {
+        if (standIn) {
+          standIn.setAttribute("tabindex", "-1");
+          standIn.removeAttribute("data-stand-in-stop");
+        }
+        return;
+      }
+      if (standIn) return;
+      const first = tree.querySelector<HTMLElement>('[role="treeitem"]');
+      first?.setAttribute("tabindex", "0");
+      first?.setAttribute("data-stand-in-stop", "");
+    };
+    settle();
+    // settle is idempotent, so its own attribute changes end in a pass that
+    // changes nothing.
+    const watcher = new MutationObserver(settle);
+    watcher.observe(tree, { subtree: true, childList: true, attributeFilter: ["tabindex"] });
+    return () => watcher.disconnect();
+  }, [ready]);
 
   if (roots.isPending) {
     return (
@@ -114,10 +153,20 @@ export function Tree({
     e.preventDefault();
     e.stopPropagation();
     const item = items[move.index];
-    const dn = item?.dataset.dn;
-    if (!item || !dn) return;
-    if (move.kind === "focus") item.focus();
-    else if (move.kind === "toggle") toggle(dn);
+    if (!item) return;
+    if (move.kind === "focus") {
+      item.focus();
+      return;
+    }
+    // The "show more" row is an item too, so the keys reach it, but what it
+    // opens is the next page rather than an entry.
+    if (item.dataset.more !== undefined) {
+      item.click();
+      return;
+    }
+    const dn = item.dataset.dn;
+    if (!dn) return;
+    if (move.kind === "toggle") toggle(dn);
     else onSelect(dn);
   };
 
@@ -153,7 +202,8 @@ function describeItem(el: HTMLElement): TreeKeyItem {
   return {
     level: Number(el.getAttribute("aria-level")) || 1,
     expanded: expanded === null ? undefined : expanded === "true",
-    label: el.dataset.label ?? "",
+    // Type-ahead finds entries by name; the "show more" row has none.
+    label: el.dataset.more !== undefined ? "" : (el.dataset.label ?? ""),
   };
 }
 
@@ -250,15 +300,47 @@ function TreeItem({
   const labelId = useId();
   const depth = level - 1;
 
-  const children = useQuery({
+  // One page per request, the next only when asked for. A refetch (after an
+  // apply) re-reads the pages already shown and no more.
+  const children = useInfiniteQuery({
     queryKey: ["tree", node.dn],
     enabled: isOpen && node.hasChildren,
-    queryFn: async () =>
-      unwrap(await api.GET("/tree", { params: { query: { dn: node.dn, limit: 500 } } })),
+    initialPageParam: "",
+    queryFn: async ({ pageParam }) =>
+      unwrap(
+        await api.GET("/tree", {
+          params: {
+            query: { dn: node.dn, limit: CHILD_PAGE, ...(pageParam ? { cookie: pageParam } : {}) },
+          },
+        }),
+      ),
+    getNextPageParam: (last) => last.cookie || undefined,
   });
 
   const Icon = useMemo(() => iconFor(node), [node]);
-  const childNodes = children.data?.nodes ?? [];
+  const pages = children.data?.pages;
+  const childNodes = useMemo(() => pages?.flatMap((p) => p.nodes) ?? [], [pages]);
+  const lastPage = pages?.[pages.length - 1];
+  const moreKey = moreItemKey(node.dn);
+
+  // After "show more", focus goes to the first child it brought, which is
+  // where the row was: the row itself moves down, or is gone when that was
+  // the last page, and focus left on a removed element falls to the page.
+  const groupRef = useRef<HTMLDivElement>(null);
+  const focusAfterLoad = useRef<number | null>(null);
+  useEffect(() => {
+    const at = focusAfterLoad.current;
+    if (at === null || children.isFetchingNextPage) return;
+    focusAfterLoad.current = null;
+    const items = groupRef.current?.querySelectorAll<HTMLElement>(':scope > [role="treeitem"]');
+    items?.[Math.min(at, items.length - 1)]?.focus();
+  }, [childNodes.length, children.isFetchingNextPage]);
+
+  const showMore = () => {
+    if (children.isFetchingNextPage) return;
+    focusAfterLoad.current = childNodes.length;
+    void children.fetchNextPage();
+  };
 
   return (
     // The item wraps its own group, as the pattern asks, so it is named by
@@ -275,7 +357,7 @@ function TreeItem({
       tabIndex={tabStop === node.dn ? 0 : -1}
       data-dn={node.dn}
       data-label={node.rdn.replace(/^[^=]*=/, "")}
-      className="group/item outline-none"
+      className={treeItemClass}
       onFocus={(e) => {
         if (e.target === e.currentTarget) onFocusItem(node.dn);
       }}
@@ -288,9 +370,7 @@ function TreeItem({
       <div
         className={cn(
           "flex cursor-pointer items-center gap-1 rounded-md py-1 pr-2 text-sm transition-colors",
-          // The focus ring is drawn on the row rather than the item, which
-          // also wraps every child below it.
-          "group-focus-visible/item:outline-2 group-focus-visible/item:outline-offset-[-2px] group-focus-visible/item:outline-ring",
+          "tree-row",
           isSelected
             ? "bg-primary/12 text-foreground"
             : "hover:bg-accent/70 text-foreground/90",
@@ -334,14 +414,16 @@ function TreeItem({
       </div>
 
       {isOpen ? (
-        <div role="group">
+        <div role="group" ref={groupRef}>
           {childNodes.map((child, i) => (
             <TreeItem
               key={child.dn}
               node={child}
               level={level + 1}
               position={i + 1}
-              setSize={childNodes.length}
+              // -1 is ARIA for "not known yet", which is the truth while
+              // there are pages still to read.
+              setSize={children.hasNextPage ? -1 : childNodes.length}
               expanded={expanded}
               onToggle={onToggle}
               selectedDN={selectedDN}
@@ -350,12 +432,24 @@ function TreeItem({
               onFocusItem={onFocusItem}
             />
           ))}
-          {children.data?.truncated ? (
+          {children.hasNextPage ? (
+            <MoreChildrenRow
+              level={level + 1}
+              shown={childNodes.length}
+              loading={children.isFetchingNextPage}
+              tabStop={tabStop === moreKey}
+              onFocus={() => onFocusItem(moreKey)}
+              onShowMore={showMore}
+            />
+          ) : lastPage?.truncated ? (
+            // Truncated with no cookie: the server cannot page, so the rest
+            // are reachable only by searching for them.
             <p
               className="py-1 text-xs italic text-muted-foreground"
               style={{ paddingLeft: `${(depth + 1) * 12 + 26}px` }}
             >
-              more children than were listed
+              More children than this server can list here. Press {jumpShortcut()} to find one
+              by name.
             </p>
           ) : null}
           {/* The one place in Alder where a hidden entry can be counted rather
@@ -363,13 +457,13 @@ function TreeItem({
               computes the number itself and the access rules do not filter it,
               so this gap is exactly what the bind may not see. Everywhere else,
               a directory you cannot fully read just looks like a smaller one. */}
-          {children.data?.hiddenChildren ? (
+          {lastPage?.hiddenChildren ? (
             <p
               className="py-1 text-xs italic text-warning-tint-foreground"
               style={{ paddingLeft: `${(depth + 1) * 12 + 26}px` }}
             >
-              {children.data.hiddenChildren}{" "}
-              {children.data.hiddenChildren === 1 ? "child is" : "children are"}{" "}
+              {lastPage.hiddenChildren}{" "}
+              {lastPage.hiddenChildren === 1 ? "child is" : "children are"}{" "}
               here that this session may not see
             </p>
           ) : null}
@@ -384,6 +478,102 @@ function TreeItem({
           ) : null}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * A tree item's own classes. The focus ring is drawn on the item's row, its
+ * first child, and only that: the item also wraps every child below it, and
+ * a ring keyed to "inside a focused item" drew one round every descendant.
+ */
+const treeItemClass =
+  "outline-none [&:focus-visible>.tree-row]:outline-2 [&:focus-visible>.tree-row]:outline-offset-[-2px] [&:focus-visible>.tree-row]:outline-ring";
+
+/** The roving-tabindex key of a node's "show more" row. No DN starts with a space. */
+function moreItemKey(parentDN: string): string {
+  return ` more:${parentDN}`;
+}
+
+/** What the "show more" row says, given how many children are on screen. */
+export function moreChildrenText(shown: number): { label: string; detail: string } {
+  return {
+    // No count: the server says there is more, not how much more.
+    label: "Show more children…",
+    detail: `${shown.toLocaleString("en")} shown`,
+  };
+}
+
+/**
+ * The row after the last child listed, while the server has more.
+ *
+ * A tree item, so the arrow keys reach it and Enter or Space reads the next
+ * page, which takes the place of the old "more children than were listed"
+ * that told you there was more and offered no way to it. Paging is the
+ * fallback, not the answer, for a container of thousands: the row says how to
+ * find one by name, which is usually what somebody scrolling that far wants.
+ */
+export function MoreChildrenRow({
+  level,
+  shown,
+  loading,
+  tabStop,
+  onFocus,
+  onShowMore,
+}: {
+  level: number;
+  shown: number;
+  loading: boolean;
+  tabStop: boolean;
+  onFocus: () => void;
+  onShowMore: () => void;
+}) {
+  const labelId = useId();
+  const detailId = useId();
+  const hintId = useId();
+  const text = moreChildrenText(shown);
+  return (
+    <div
+      role="treeitem"
+      aria-labelledby={`${labelId} ${detailId}`}
+      aria-describedby={hintId}
+      aria-level={level}
+      aria-setsize={-1}
+      aria-busy={loading || undefined}
+      aria-selected={false}
+      tabIndex={tabStop ? 0 : -1}
+      data-more=""
+      className={treeItemClass}
+      onFocus={(e) => {
+        if (e.target === e.currentTarget) onFocus();
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        onShowMore();
+      }}
+    >
+      <div
+        className={cn(
+          "flex cursor-pointer flex-col rounded-md py-1 pr-2 text-xs transition-colors hover:bg-accent/70",
+          "tree-row",
+        )}
+        style={{ paddingLeft: `${(level - 1) * 12 + 26}px` }}
+      >
+        <span>
+          {loading ? (
+            <Loader2 aria-hidden="true" className="mr-1 inline size-3 animate-spin align-[-2px] text-muted-foreground" />
+          ) : null}
+          <span id={labelId} className="font-medium text-primary">
+            {loading ? "Loading more…" : text.label}
+          </span>{" "}
+          <span id={detailId} className="text-muted-foreground">
+            · {text.detail}
+          </span>
+        </span>
+        <span id={hintId} className="text-muted-foreground">
+          Looking for one? Press {jumpShortcut()} to find it by name.
+        </span>
+      </div>
     </div>
   );
 }
