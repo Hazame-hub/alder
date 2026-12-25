@@ -904,7 +904,9 @@ func changesFromPlan(p apiclient.Plan, staged []apiclient.ChangeRequest) []apicl
 // read that the exiting process abandons.
 func confirm(ctx context.Context, env *Env, question string) (bool, error) {
 	writef(env.Stderr, "%s [y/N] ", question)
-	if err := env.claimStdin("the confirmation"); err != nil {
+	if claimed := env.claimStdin("the confirmation") == nil; !claimed {
+		// Standard input carries something else, so there is no answer to
+		// read: that is a no, as end of input is.
 		writeln(env.Stderr)
 		return false, nil
 	}

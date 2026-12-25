@@ -95,7 +95,7 @@ func usage(c *cobra.Command) error {
 		list := func(title, group string) {
 			first := true
 			for _, sub := range cmds {
-				if sub.GroupID != group || !(sub.IsAvailableCommand() || sub.Name() == "help") {
+				if sub.GroupID != group || (!sub.IsAvailableCommand() && sub.Name() != "help") {
 					continue
 				}
 				if first {
