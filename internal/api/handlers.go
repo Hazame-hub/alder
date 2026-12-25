@@ -209,7 +209,13 @@ func (s *Server) ListChildren(c *fiber.Ctx, params ListChildrenParams) error {
 	if !ok {
 		return s.fail(c, errors.New("the directory driver does not support tree browsing"))
 	}
-	res, err := browser.Children(ctx, parent, childListingAttrs, limit, []byte(deref(params.Cookie)))
+	cont, err := decodeTreeContinuation(deref(params.Cookie))
+	if err != nil {
+		return badRequest(c, "The paging cookie is not one Alder issued.",
+			"Send back the cookie from the previous tree page exactly as it was received, or leave "+
+				"it out to start from the first child.")
+	}
+	res, err := listChildrenFrom(ctx, browser, parent, childListingAttrs, limit, cont)
 	if err != nil {
 		return s.fail(c, err)
 	}
@@ -230,13 +236,17 @@ func (s *Server) ListChildren(c *fiber.Ctx, params ListChildrenParams) error {
 		page.Nodes = append(page.Nodes, treeNode(e, sch, hasKids, false))
 	}
 	sortNodes(page.Nodes)
+	shown := cont.offset + len(page.Nodes)
 	if len(res.Cookie) > 0 {
-		page.Cookie = ptr(string(res.Cookie))
+		page.Cookie = ptr(encodeContinuation(treeContinuation{
+			offset: shown, first: firstMark(cont, res), cookie: res.Cookie,
+		}))
 	}
 	page.Truncated = ptr(res.Truncated)
 	// Where the server counts children for us, say how many of them this
-	// session did not get to see.
-	if hidden, ok := hiddenChildCount(ctx, sess.Conn, parent, len(page.Nodes), res.Truncated); ok {
+	// session did not get to see. On a later page that is counted against
+	// every child listed so far, not only this page's.
+	if hidden, ok := hiddenChildCount(ctx, sess.Conn, parent, shown, res.Truncated); ok {
 		page.HiddenChildren = ptr(hidden)
 	}
 	return c.JSON(page)
@@ -448,6 +458,36 @@ func countSubtree(ctx context.Context, conn directory.Session, base dn.DN, limit
 	}
 }
 
+// --- paging cookies ---------------------------------------------------------
+
+// A paged-results cookie is the server's bytes, and they are not text.
+// OpenLDAP's is a little-endian counter, so from its 128th paged search on a
+// connection the cookie holds a byte JSON cannot carry in a string: it came
+// back as U+FFFD, and the continuation failed with a protocol error. So it
+// crosses the API as unpadded base64url, which a client treats as opaque and
+// sends back as it received it.
+//
+// Since NEW-4 of the 2026-12-25 review, /search's cookie is the same
+// continuation the tree's is (treepaging.go): the driver's cookie, how many
+// entries earlier pages held, and a mark of the first. A cookie the server no
+// longer honours -- issued on another session, outlived by another paged
+// search on this one, or held across a reconnect -- is then answered by
+// starting over and stepping past what was already returned, never by an
+// opaque protocol error or a listing that silently starts again.
+
+// pagingCookieParam decodes a cookie a client sent back, answering 400 when
+// it is not one Alder issued. Absent or empty is no cookie: the first page.
+func pagingCookieParam(c *fiber.Ctx, sent *string) (treeContinuation, bool) {
+	cont, err := decodeTreeContinuation(deref(sent))
+	if err != nil {
+		_ = badRequest(c, "The paging cookie is not one Alder issued.",
+			"Send back the cookie from the previous page exactly as it was received, or leave it "+
+				"out to start from the first page.")
+		return treeContinuation{}, false
+	}
+	return cont, true
+}
+
 // --- search -----------------------------------------------------------------
 
 // searchTail is everything in a search response except the entries: the fields
@@ -504,13 +544,16 @@ func (s *Server) Search(c *fiber.Ctx) error {
 		return badRequest(c, "The search filter is not a valid RFC 4515 filter.", err.Error())
 	}
 
+	cont, ok := pagingCookieParam(c, body.Cookie)
+	if !ok {
+		return nil
+	}
 	req := directory.SearchRequest{
 		BaseDN:   base,
 		Scope:    scope,
 		Filter:   parsed,
 		Limit:    clamp(deref(body.Limit), 100, 1, directory.MaxResults),
 		PageSize: clamp(deref(body.PageSize), 100, 1, directory.MaxPageSize),
-		Cookie:   []byte(deref(body.Cookie)),
 	}
 	if body.Attributes != nil && len(*body.Attributes) > 0 {
 		req.Attributes = *body.Attributes
@@ -530,11 +573,14 @@ func (s *Server) Search(c *fiber.Ctx) error {
 	// want is what is still owed, not the page size: a search for seven entries
 	// must ask the directory for seven, or a server without the paging control
 	// gets a size limit of a hundred and sends back ninety-three nobody wanted.
-	page := func(cookie []byte, want int) (*directory.SearchResult, error) {
+	fetch := func(ctx context.Context, n int, cookie []byte) (*directory.SearchResult, error) {
 		one := req
-		one.Limit = min(want, req.PageSize)
+		one.Limit = n
 		one.Cookie = cookie
 		return sess.Conn.Search(ctx, one)
+	}
+	page := func(cookie []byte, want int) (*directory.SearchResult, error) {
+		return fetch(ctx, min(want, req.PageSize), cookie)
 	}
 
 	started := time.Now()
@@ -542,7 +588,7 @@ func (s *Server) Search(c *fiber.Ctx) error {
 	// Both of these happen before a byte is sent, because once the first byte
 	// is out the status code is settled. A directory that refuses the search,
 	// or a schema that cannot be read, is still a proper HTTP answer.
-	first, err := page(req.Cookie, req.Limit)
+	first, err := pageFrom(ctx, fetch, min(req.Limit, req.PageSize), cont)
 	if err != nil {
 		cancel()
 		return s.fail(c, err)
@@ -656,7 +702,9 @@ func (s *Server) Search(c *fiber.Ctx) error {
 			Command:   command,
 		}
 		if len(cookie) > 0 {
-			tail.Cookie = ptr(string(cookie))
+			tail.Cookie = ptr(encodeContinuation(treeContinuation{
+				offset: cont.offset + written, first: firstMark(cont, first), cookie: cookie,
+			}))
 		}
 		if len(referrals) > 0 {
 			tail.Referrals = ptr(referrals)
@@ -1224,7 +1272,15 @@ func (s *Server) ApplyChange(c *fiber.Ctx, params ApplyChangeParams) error {
 
 	caps := sess.Conn.Capabilities()
 	pre := recorder.before(ctx, record, reads[0])
-	if err := sess.Conn.Apply(ctx, record); err != nil {
+	if err := applyVerified(ctx, sess.Conn, record, reads[0]); err != nil {
+		if s.staleAtWrite(ctx, sess, body, record, reads[0], err) {
+			// Refused by the directory in the same operation as the write, so
+			// nothing was written: the same answer the check before it gives.
+			s.logger.InfoContext(c.UserContext(), "change refused at the write: the entry moved after its check",
+				"dn", record.DN.String())
+			return c.Status(fiber.StatusConflict).JSON(
+				staleRefusal([]ErrorAffected{{Index: 0, Dn: record.DN.String()}}))
+		}
 		return s.failChange(c, err, record, caps)
 	}
 	recorder.after(ctx, 0, record, pre)
@@ -1476,7 +1532,11 @@ func (s *Server) ExportLdif(c *fiber.Ctx, params ExportLdifParams) error {
 		if !blank() {
 			return
 		}
-		w.WriteComment(fmt.Sprintf("%d entries", written))
+		if written == 1 {
+			w.WriteComment("1 entry")
+		} else {
+			w.WriteComment(fmt.Sprintf("%d entries", written))
+		}
 		if len(heldOrder) > 0 {
 			// Named, not counted. "3 values withheld" tells an operator
 			// restoring from this file nothing about what will be missing
@@ -1607,7 +1667,7 @@ func (s *Server) ParseLdif(c *fiber.Ctx) error {
 		}
 		if len(desired) > 0 {
 			computed, planErr := s.planner.ForSession(sessionScope(sess)).ComputeProposals(ctx, planReader{sess.Conn}, sch,
-				desired, plan.Options{})
+				desired, plan.Options{NamingContexts: namingContextDNs(sess.Conn.Capabilities())})
 			if planErr != nil {
 				return s.fail(c, planErr)
 			}

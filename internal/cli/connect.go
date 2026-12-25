@@ -202,6 +202,9 @@ type remote struct {
 	doer      *sessionDoer
 	api       *apiclient.ClientWithResponses
 	connected bool
+	// readOnly is the session's word that the server was started with
+	// --read-only, so an apply is refused before anyone is asked.
+	readOnly bool
 }
 
 // sessionDoer carries Alder's session cookie from the response that set it to
@@ -326,6 +329,9 @@ func (c *connection) open(ctx context.Context, env *Env) (*remote, error) {
 		return nil, failf("no_session", "Alder at %s accepted the connection but issued no session cookie", r.base)
 	}
 	r.connected = true
+	if info := res.JSON201; info != nil && info.ReadOnly != nil {
+		r.readOnly = *info.ReadOnly
+	}
 	return r, nil
 }
 

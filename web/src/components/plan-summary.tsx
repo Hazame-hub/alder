@@ -75,9 +75,13 @@ const LOOK: Record<
 const PROBLEM: Record<PlanProblemCode, string> = {
   entry_missing: "the entry it needs does not exist",
   entry_exists: "the entry already exists",
-  has_children: "the entry has children",
+  has_children:
+    "the entry has children that nothing earlier in the set deletes",
   rename_target_exists: "the new name is already taken",
-  parent_missing: "the entry it would move under does not exist",
+  parent_missing:
+    "the entry it would go under does not exist, and nothing earlier in the set creates it",
+  depends_on_earlier:
+    "an earlier change moves an entry above it; apply up to that change, then plan this one again",
   expected_state_differs:
     "the entry is no longer as the change expects: the directory has changed since the change was made",
   dependency_required:
@@ -90,6 +94,10 @@ const PROBLEM: Record<PlanProblemCode, string> = {
   single_value_violation:
     "a single-valued attribute would hold more than one value",
   missing_required_attribute: "a required attribute is missing",
+  empty_value:
+    "an attribute would hold an empty value its syntax does not allow",
+  invalid_dn_value: "a value that has to be a DN is not one",
+  invalid_integer_value: "a value that has to be a whole number is not one",
 };
 
 function plural(n: number, one: string, many = `${one}s`) {

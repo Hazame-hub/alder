@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -242,23 +244,50 @@ func (s *Server) fail(c *fiber.Ctx, err error) error {
 			err.Error())
 	}
 
+	// Before the LDAP error, which a lost connection may also carry: the
+	// directory stopped answering, and that is neither Alder failing (500)
+	// nor the directory refusing something (an LDAP code). 502, which the
+	// header's health indicator reads as the directory being away.
+	if errors.Is(err, directory.ErrUnreachable) {
+		s.logger.WarnContext(c.UserContext(), "the directory is not answering", "path", c.Path(), "error", err)
+		return writeError(c, fiber.StatusBadGateway, ErrorErrorDirectoryUnreachable,
+			"The directory is not answering. Alder is running and the session is kept: try again "+
+				"once the directory is back, or reconnect.",
+			"The connection to the directory was lost and could not be opened again. The reason is in "+
+				"this Alder's log.")
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return writeError(c, fiber.StatusGatewayTimeout, ErrorErrorDirectoryUnreachable,
+			"The directory did not answer in time. Alder is running: try again, or narrow what was asked.",
+			"")
+	}
+
+	// Before the LDAP error it may wrap: the tree and /search carry on past
+	// it, so this reaches a caller only where nothing could, and "Protocol
+	// Error" says nothing anybody can act on.
+	if errors.Is(err, directory.ErrPagingCookieOutlived) {
+		return writeError(c, fiber.StatusConflict, ErrorErrorConflict,
+			"The paging cookie no longer continues its search: it was issued on another connection, "+
+				"or another paged search replaced it. Start again from the first page.",
+			"")
+	}
+
 	var ldapErr *ldapdriver.Error
 	if errors.As(err, &ldapErr) {
-		code := ldapErr.Code
 		switch {
 		case ldapErr.IsNoSuchObject():
 			return writeErrorWithLDAP(c, fiber.StatusNotFound, ErrorErrorNotFound,
-				"No such entry.", ldapErr.Error(), code)
+				"No such entry.", ldapErr.Error(), ldapErr)
 		case ldapErr.IsInsufficientAccess():
 			return writeErrorWithLDAP(c, fiber.StatusForbidden, ErrorErrorForbidden,
 				"The directory refused this operation for the account you are bound as.",
-				ldapErr.Error(), code)
+				ldapErr.Error(), ldapErr)
 		case ldapErr.IsAuth():
 			return writeErrorWithLDAP(c, fiber.StatusUnauthorized, ErrorErrorUnauthorized,
-				"The directory rejected the bind.", ldapErr.Error(), code)
+				"The directory rejected the bind.", ldapErr.Error(), ldapErr)
 		case ldapErr.IsConstraintViolation():
 			return writeErrorWithLDAP(c, fiber.StatusUnprocessableEntity, ErrorErrorConstraintViolation,
-				"The directory rejected the change.", ldapErr.Error(), code)
+				"The directory rejected the change.", ldapErr.Error(), ldapErr)
 		default:
 			// "Returned an error" is wrong when nothing was returned. The
 			// header badge shows this sentence and nothing else, and a
@@ -269,7 +298,7 @@ func (s *Server) fail(c *fiber.Ctx, err error) error {
 				message = "The directory did not answer."
 			}
 			return writeErrorWithLDAP(c, fiber.StatusBadGateway, ErrorErrorUpstream,
-				message, ldapErr.Error(), code)
+				message, ldapErr.Error(), ldapErr)
 		}
 	}
 
@@ -296,7 +325,7 @@ func (s *Server) fail(c *fiber.Ctx, err error) error {
 	// server's internal detail is not the browser's business.
 	s.logger.ErrorContext(c.UserContext(), "request failed", "path", c.Path(), "error", err)
 	return writeError(c, fiber.StatusInternalServerError, ErrorErrorInternal,
-		"Something went wrong.", "")
+		"Something went wrong in Alder. The reason is in its log.", "")
 }
 
 // failChange is fail() for a change that the directory refused.
@@ -328,15 +357,20 @@ const hintLocal = "alder.ldap.hint"
 // remedyLocal carries where to look, the same way.
 const remedyLocal = "alder.ldap.remedy"
 
-func writeErrorWithLDAP(c *fiber.Ctx, status int, code ErrorError, message, detail string, ldapCode uint16) error {
+func writeErrorWithLDAP(c *fiber.Ctx, status int, code ErrorError, message, detail string, ldapErr *ldapdriver.Error) error {
 	body := Error{Error: code, Message: message, Detail: &detail}
 	// A result code only when the directory produced one. go-ldap numbers its
 	// own client-side conditions from 200 in the same field, and sending one
 	// of those put "LDAP result code 200" on the screen for a connection that
 	// had died -- a number the server never said, that reads as success.
-	if e := (&ldapdriver.Error{Code: ldapCode}); !e.IsClientSide() {
-		n := int(ldapCode)
+	if !ldapErr.IsClientSide() {
+		n := int(ldapErr.Code)
 		body.LdapCode = &n
+	}
+	// The server's own words, which the driver keeps only for a refused
+	// write about the change's content.
+	if ldapErr.Diagnostic != "" {
+		body.ServerMessage = ptr(ldapErr.Diagnostic)
 	}
 	if hint, ok := c.Locals(hintLocal).(string); ok && hint != "" {
 		body.Hint = &hint
@@ -345,6 +379,44 @@ func writeErrorWithLDAP(c *fiber.Ctx, status int, code ErrorError, message, deta
 		body.Remedy = remedy
 	}
 	return c.Status(status).JSON(body)
+}
+
+// ErrorHandler answers the errors no handler wrote itself: a request that
+// matched no route or method, a body over the limit, a parameter the
+// generated wrapper could not parse, a panic. Every one of them used to answer
+// "internal" with a status text, which named neither the problem nor the
+// parameter, and claimed a fault in Alder for a request that was wrong.
+func ErrorHandler(logger *slog.Logger) fiber.ErrorHandler {
+	return func(c *fiber.Ctx, err error) error {
+		status := fiber.StatusInternalServerError
+		var fe *fiber.Error
+		if errors.As(err, &fe) {
+			status = fe.Code
+		}
+		code, message := ErrorErrorInternal, "Something went wrong in Alder. The reason is in its log."
+		switch status {
+		case fiber.StatusBadRequest:
+			code, message = ErrorErrorBadRequest, "The request could not be read."
+		case fiber.StatusNotFound:
+			code, message = ErrorErrorNotFound, "There is no such API path."
+		case fiber.StatusMethodNotAllowed:
+			code, message = ErrorErrorMethodNotAllowed, "That method is not allowed on this path."
+		case fiber.StatusRequestEntityTooLarge:
+			code, message = ErrorErrorTooLarge, "The request body is larger than this Alder accepts."
+		}
+		if status >= fiber.StatusInternalServerError {
+			logger.Error("unhandled request error", "path", c.Path(), "status", status, "error", err)
+			return writeError(c, status, code, message, "")
+		}
+		logger.Debug("request refused before a handler", "path", c.Path(), "status", status, "error", err)
+		// The wrapper's message names the parameter ("Invalid format for
+		// parameter limit: ..."); a bare status text adds nothing.
+		detail := ""
+		if fe != nil && fe.Message != http.StatusText(status) {
+			detail = fe.Message
+		}
+		return writeError(c, status, code, message, detail)
+	}
 }
 
 // badRequest is the common "the client sent something unusable" reply.

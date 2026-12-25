@@ -4,6 +4,8 @@ import {
   composeMembers,
   dnMembershipAttributes,
   isManyMembersRecord,
+  loginOf,
+  membershipToolAttributes,
   looksLikeGroup,
   maxMembersPerRecord,
   memberKey,
@@ -64,8 +66,7 @@ describe("composeMembers", () => {
     expect(out.message).toMatch(/already in member/);
   });
 
-  it("never writes a membership attribute that does not hold DNs", () => {
-    expect(composeMembers(group, "memberUid", [], ["ana"], "add").ok).toBe(false);
+  it("never writes a membership attribute that holds neither DNs nor logins", () => {
     expect(composeMembers(group, "memberURL", [], ["ldap:///dc=x??sub?(uid=*)"], "add").ok).toBe(false);
   });
 
@@ -146,5 +147,29 @@ describe("nestingFindings", () => {
 
   it("says nothing about a plain new member", () => {
     expect(nestingFindings(group, [{ dn: person("bo"), isGroup: false }], new Map(), list([]))).toEqual([]);
+  });
+});
+
+describe("posixGroup logins", () => {
+  it("writes memberUid only to a group with no DN-valued membership", () => {
+    expect(membershipToolAttributes(["memberUid"])).toEqual(["memberUid"]);
+    expect(membershipToolAttributes(["member", "memberUid"])).toEqual(["member"]);
+    expect(membershipToolAttributes(["memberURL"])).toEqual([]);
+  });
+
+  it("reads a login off a uid RDN, and nothing off any other name", () => {
+    expect(loginOf("uid=alice,ou=people,dc=x")).toBe("alice");
+    expect(loginOf("UID=a\\2cb,ou=people,dc=x")).toBe("a,b");
+    expect(loginOf("cn=Alice,ou=people,dc=x")).toBeNull();
+    expect(loginOf("uid=a+cn=b,dc=x")).toBeNull();
+  });
+
+  it("composes memberUid values exactly, leaving out a login already held", () => {
+    const got = composeMembers("cn=devs,dc=x", "memberUid", ["alice"], ["alice", "Alice", "bob"], "add");
+    expect(got.ok).toBe(true);
+    if (got.ok) {
+      expect(got.values).toEqual(["Alice", "bob"]);
+      expect(got.leftOut).toEqual(["alice"]);
+    }
   });
 });

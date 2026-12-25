@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/hazame-hub/alder/internal/directory"
+	"github.com/hazame-hub/alder/internal/directory/ldapdriver"
 )
 
 // The server's log must say what the response says. A run stopped by a change
@@ -70,5 +71,26 @@ func TestTheLogNamesAnUnknownOutcomeAsUnknown(t *testing.T) {
 				t.Errorf("log line %q should not contain %q", line, tc.notWant)
 			}
 		})
+	}
+}
+
+// The directory's own words about a refused write reach the response beside
+// the code, and not the log, where the driver error's text is what is written.
+func TestARefusedChangeCarriesTheServerMessage(t *testing.T) {
+	alice := personAt(t, planAlice, []string{"cn", "Alice"}, []string{"sn", "L"})
+	rig := planRig(t, alice)
+	rig.fake.applyErr = &ldapdriver.Error{Code: 65, Message: "Object Class Violation",
+		Diagnostic: "attribute 'mail' not allowed"}
+	var buf bytes.Buffer
+	rig.server.logger = slog.New(slog.NewTextHandler(&buf, nil))
+
+	res := rig.do(t, http.MethodPost, "/api/v1/changeset/apply", strings.NewReader(fmt.Sprintf(
+		`{"changes":[{"dn":%q,"type":"modify","mods":[{"op":"replace","name":"mail","values":[{"text":"a@b"}]}]}]}`,
+		planAlice)))
+	if !strings.Contains(res.Body, `"serverMessage":"attribute 'mail' not allowed"`) {
+		t.Errorf("the response does not carry the server's message: %d\n%s", res.Status, res.Body)
+	}
+	if strings.Contains(buf.String(), "not allowed") {
+		t.Errorf("the server's message reached the log:\n%s", buf.String())
 	}
 }

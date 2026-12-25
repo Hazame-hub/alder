@@ -303,9 +303,10 @@ func stageConfigSelected(env *Env, d apiclient.Diff, body []byte, o diffOptions)
 	}, nil); err != nil {
 		return err
 	}
-	writef(env.Stderr, "Wrote %d change request(s) for %d setting(s) and %d object(s) to %s.\n"+
+	writef(env.Stderr, "Wrote %s for %s and %s to %s.\n"+
 		"Review them with: alder plan --changes %s\n",
-		len(changes), len(settings), len(objects), o.changesOut, o.changesOut)
+		plural(len(changes), "change request", "change requests"), plural(len(settings), "setting", "settings"),
+		plural(len(objects), "object", "objects"), o.changesOut, o.changesOut)
 	return nil
 }
 

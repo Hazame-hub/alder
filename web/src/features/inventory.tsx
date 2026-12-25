@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -98,7 +99,6 @@ function InventoryDialog({ base, initial, onClose }: {
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent wide className="inventory-dialog">
         <DialogHeader>
-          <p className="screen-kicker">Directory intelligence</p>
           <DialogTitle className="text-xl tracking-tight">Values</DialogTitle>
           <DialogDescription>
             What one attribute holds under <span className="font-dn">{safeText(base)}</span>,
@@ -106,7 +106,7 @@ function InventoryDialog({ base, initial, onClose }: {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+        <DialogBody className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-[1fr_8rem_auto] sm:items-end">
             <div className="space-y-1.5">
               <Label htmlFor="inventory-attribute">Attribute</Label>
@@ -231,7 +231,7 @@ function InventoryDialog({ base, initial, onClose }: {
               ) : null}
             </>
           ) : null}
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>

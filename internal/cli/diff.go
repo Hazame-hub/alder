@@ -384,8 +384,9 @@ func stageSelected(env *Env, d apiclient.Diff, body []byte, o diffOptions) error
 	}, nil); err != nil {
 		return err
 	}
-	writef(env.Stderr, "Wrote %d change request(s) for %d selected difference(s) to %s.\n"+
-		"Review them with: alder plan --changes %s\n", len(changes), len(indexes), o.changesOut, o.changesOut)
+	writef(env.Stderr, "Wrote %s for %s to %s.\n"+
+		"Review them with: alder plan --changes %s\n", plural(len(changes), "change request", "change requests"),
+		plural(len(indexes), "selected difference", "selected differences"), o.changesOut, o.changesOut)
 	return nil
 }
 

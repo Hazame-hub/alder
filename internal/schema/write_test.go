@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -219,4 +220,23 @@ func FuzzDefinitionRoundTrip(f *testing.F) {
 				def, written, parsed, again)
 		}
 	})
+}
+
+// A definition with a keyword the parser skipped cannot be written back to
+// say what it said, and is refused rather than written shorter.
+func TestADefinitionWithAnUnrecognizedKeywordIsNotWritten(t *testing.T) {
+	at, err := ParseAttributeType("( 1.2.3 NAME 'a' X-ORIGIN 'z' FUTURE ( p $ q ) )")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := at.Definition(); !errors.Is(err, ErrInvalidDefinition) || !strings.Contains(err.Error(), "FUTURE") {
+		t.Errorf("Definition() error = %v, want one naming FUTURE", err)
+	}
+	oc, err := ParseObjectClass("( 1.2.4 NAME 'b' FUTURE x )")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := oc.Definition(); !errors.Is(err, ErrInvalidDefinition) {
+		t.Errorf("Definition() error = %v", err)
+	}
 }

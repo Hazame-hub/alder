@@ -108,9 +108,32 @@ func (s *Server) ApplyChangeset(c *fiber.Ctx) error {
 			"affected", len(*refusal.Affected))
 		return c.Status(status).JSON(refusal)
 	}
+	// A planned delete binds its entry, not its children: a child added
+	// since the plan would stop the set at its container, after the leaves
+	// below it were gone. Checked here, before anything runs, like a baseline.
+	moved, movedErr := containersMoved(ctx, sess.Conn, records, reads)
+	if movedErr != nil {
+		return s.fail(c, movedErr)
+	}
+	if len(moved) > 0 {
+		refusal := staleRefusal(moved)
+		refusal.Detail = ptr(fmt.Sprintf("%d entry(ies) this set deletes now have children it does not delete, "+
+			"added after the plan, starting with change %d (%s). Deleting the rest would leave the "+
+			"subtree half gone. Plan again to see what these changes would do now.",
+			len(moved), moved[0].Index+1, moved[0].Dn))
+		s.logger.InfoContext(c.UserContext(), "changeset refused before anything ran",
+			"reason", "children_added", "changes", len(records), "affected", len(moved))
+		return c.Status(fiber.StatusConflict).JSON(refusal)
+	}
 
 	result := ChangesetResult{Outcomes: make([]ChangesetOutcome, 0, len(records))}
 	failed := -1
+	// The entries changes in this run have already written. A later change to
+	// one of them was checked against the entry before the run, so its guard
+	// names a state the run itself has since moved on from; it is sent
+	// unguarded, covered by the check alone, rather than refused by its own
+	// set.
+	written := map[string]bool{}
 
 	for i, record := range records {
 		// Everything after a failure is reported as not applied rather than
@@ -135,7 +158,21 @@ func (s *Server) ApplyChangeset(c *fiber.Ctx) error {
 		// never after: an entry read once the change has been applied describes
 		// the change, not what it replaced.
 		pre := recorder.before(ctx, record, reads[i])
-		if applyErr := sess.Conn.Apply(ctx, record); applyErr != nil {
+		verified := reads[i]
+		if writtenAbove(written, record.DN) {
+			verified = nil
+		}
+		if applyErr := applyVerified(ctx, sess.Conn, record, verified); applyErr != nil {
+			stale := !errors.Is(applyErr, directory.ErrWriteOutcomeUnknown) &&
+				s.staleAtWrite(ctx, sess, body.Changes[i], record, verified, applyErr)
+			if stale && i == 0 {
+				// Nothing has run, so this is the answer the check before the
+				// first change gives, and a client handles it the same way.
+				s.logger.InfoContext(c.UserContext(), "changeset refused at its first write: the entry moved after its check",
+					"changes", len(records))
+				return c.Status(fiber.StatusConflict).JSON(
+					staleRefusal([]ErrorAffected{{Index: 0, Dn: record.DN.String()}}))
+			}
 			failed = i
 			// "failed" is a claim, and there is one case where Alder cannot
 			// support it: the connection died with the change in flight, so
@@ -145,15 +182,34 @@ func (s *Server) ApplyChangeset(c *fiber.Ctx) error {
 			if errors.Is(applyErr, directory.ErrWriteOutcomeUnknown) {
 				state = ChangesetOutcomeStateUnknown
 			}
+			outcomeErr := errorBody(applyErr, record, sess.Conn.Capabilities())
+			if stale {
+				// Not staleRefusal: its "nothing was applied" is false here,
+				// because the changes before this one were.
+				outcomeErr = Error{
+					Error: ErrorErrorConflict,
+					Cause: ptr(ErrorCausePlanStale),
+					Message: "This entry was changed by somebody else after Alder checked it, " +
+						"so this change was not applied.",
+					Detail: ptr(fmt.Sprintf("The directory refused change %d (%s) in the same operation "+
+						"as the write. The changes before it were applied. Plan again to see what this "+
+						"one and the rest would do now.", i+1, record.DN)),
+					Affected: &[]ErrorAffected{{Index: i, Dn: record.DN.String()}},
+				}
+			}
 			result.Outcomes = append(result.Outcomes, ChangesetOutcome{
 				Index:   i,
 				Dn:      record.DN.String(),
 				Applied: false,
 				State:   ptr(state),
 				Summary: ptr(record.Summary()),
-				Error:   ptr(errorBody(applyErr, record, sess.Conn.Capabilities())),
+				Error:   ptr(outcomeErr),
 			})
 			continue
+		}
+		written[foldDN(record.DN)] = true
+		if target, err := record.Target(); err == nil {
+			written[foldDN(target)] = true
 		}
 		recorder.after(ctx, i, record, pre)
 		result.Outcomes = append(result.Outcomes, ChangesetOutcome{
@@ -382,6 +438,20 @@ func changesetWarnings(records []directory.ChangeRecord) []string {
 
 func foldDN(d dn.DN) string { return strings.ToLower(d.String()) }
 
+// writtenAbove reports whether a change earlier in the run wrote target or an
+// entry above it.
+func writtenAbove(written map[string]bool, target dn.DN) bool {
+	if len(written) == 0 {
+		return false
+	}
+	for d := target; !d.IsEmpty(); d = d.Parent() {
+		if written[foldDN(d)] {
+			return true
+		}
+	}
+	return false
+}
+
 func joinInts(ns []int) string {
 	parts := make([]string, len(ns))
 	for i, n := range ns {
@@ -423,6 +493,9 @@ func errorBody(err error, record directory.ChangeRecord, caps directory.Capabili
 		if !ldapErr.IsClientSide() {
 			code := int(ldapErr.Code)
 			body.LdapCode = &code
+		}
+		if ldapErr.Diagnostic != "" {
+			body.ServerMessage = ptr(ldapErr.Diagnostic)
 		}
 		if hint := ldapHint(ldapErr.Code, record, caps); hint != "" {
 			body.Hint = &hint

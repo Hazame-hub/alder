@@ -139,5 +139,20 @@ func connConfigFrom(c *fiber.Ctx, body ConnectRequest) (directory.ConnConfig, bo
 		_ = badRequest(c, "The connection settings are not usable.", err.Error())
 		return directory.ConnConfig{}, false
 	}
+	// A bind DN with no password is an unauthenticated bind (RFC 4513 5.1.2),
+	// which the client library refuses before anything is sent. Left to it,
+	// that refusal read as "Could not reach the directory".
+	if cfg.BindDN != "" && cfg.BindPassword == "" {
+		_ = badRequest(c, "A password is required for this bind DN.",
+			"An empty password would make this an unauthenticated bind, which Alder does not "+
+				"support. Enter the password, or clear the bind DN to connect anonymously.")
+		return directory.ConnConfig{}, false
+	}
+	if cfg.ConfigBindDN != "" && cfg.ConfigBindPassword == "" {
+		_ = badRequest(c, "A password is required for the configuration bind DN.",
+			"An empty password would make the configuration bind unauthenticated, which Alder "+
+				"does not support. Enter its password, or clear the configuration bind DN.")
+		return directory.ConnConfig{}, false
+	}
 	return cfg, true
 }

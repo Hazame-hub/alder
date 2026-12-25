@@ -28,6 +28,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -80,6 +81,16 @@ type ExitError struct {
 	Server json.RawMessage
 	// Local is a stable code for a refusal the client made itself.
 	Local string
+	// Problems are an invalid project's, each in its own words, for the
+	// --json document; a person reads them on standard error.
+	Problems []problemDoc
+}
+
+// problemDoc is one problem with a project as --json reports it.
+type problemDoc struct {
+	File    string `json:"file,omitempty"`
+	Line    int    `json:"line,omitempty"`
+	Message string `json:"message"`
 }
 
 func (e *ExitError) Error() string {
@@ -98,10 +109,11 @@ func (e *ExitError) document() json.RawMessage {
 		return e.Server
 	}
 	doc, _ := json.Marshal(struct {
-		Error   string `json:"error"`
-		Message string `json:"message"`
-		Origin  string `json:"origin"`
-	}{Error: e.Local, Message: e.Message, Origin: "cli"})
+		Error    string       `json:"error"`
+		Message  string       `json:"message"`
+		Origin   string       `json:"origin"`
+		Problems []problemDoc `json:"problems,omitempty"`
+	}{Error: e.Local, Message: e.Message, Origin: "cli", Problems: e.Problems})
 	return doc
 }
 
@@ -124,6 +136,10 @@ type Env struct {
 	// Interactive reports whether standard input is a terminal a person can
 	// answer a question at.
 	Interactive func() bool
+	// StdoutIsTerminal reports whether standard output is a terminal, where a
+	// document written without --output would scroll past a person. Nil is
+	// not a terminal.
+	StdoutIsTerminal func() bool
 	// ReadPassword asks for a password at the terminal, showing prompt and
 	// not echoing the answer. It is called only when Interactive is true and
 	// standard input is not claimed for anything else. Nil never asks.
@@ -138,16 +154,32 @@ type Env struct {
 // OSEnv is the process's own environment.
 func OSEnv(version string) *Env {
 	return &Env{
-		Stdin:       os.Stdin,
-		Stdout:      os.Stdout,
-		Stderr:      os.Stderr,
-		Getenv:      os.LookupEnv,
-		Interactive: stdinIsTerminal,
+		Stdin:            os.Stdin,
+		Stdout:           os.Stdout,
+		Stderr:           os.Stderr,
+		Getenv:           os.LookupEnv,
+		Interactive:      stdinIsTerminal,
+		StdoutIsTerminal: stdoutIsTerminal,
 		ReadPassword: func(ctx context.Context, prompt string) (string, error) {
 			return askTerminal(ctx, os.Stdin, os.Stderr, prompt)
 		},
 		Version: version,
 	}
+}
+
+// documentOutput is where a command that writes one document writes it when
+// --output was not given: standard output when that is a pipe or a file, as
+// any Unix filter does. At a terminal --output is still required, since a
+// snapshot scrolling past is nobody's intent.
+func (e *Env) documentOutput(output string) (string, error) {
+	if output != "" {
+		return output, nil
+	}
+	if e.StdoutIsTerminal != nil && e.StdoutIsTerminal() {
+		return "", usagef("--output is required at a terminal: a file to write, or - for standard output. " +
+			"Without --output, the document goes to standard output when that is a pipe or a file")
+	}
+	return "-", nil
 }
 
 // claimStdin gives standard input to one purpose, and refuses a second.
@@ -164,6 +196,8 @@ func (e *Env) claimStdin(purpose string) error {
 func Commands(env *Env) []*cobra.Command {
 	return []*cobra.Command{
 		snapshotCmd(env),
+		getCmd(env),
+		searchCmd(env),
 		diffCmd(env),
 		packageCmd(env),
 		projectCmd(env),
@@ -236,18 +270,23 @@ func command(env *Env, cmd *cobra.Command, run func(ctx context.Context, args []
 		return nil
 	}
 	cmd.RunE = func(c *cobra.Command, args []string) error {
-		ctx, stop := signal.NotifyContext(c.Context(), os.Interrupt)
+		ctx, stop := signal.NotifyContext(c.Context(), interruptSignals...)
 		defer stop()
 		return run(ctx, args)
 	}
 	return cmd
 }
 
+// interruptSignals end a command the way Ctrl+C does: SIGTERM is what a CI
+// runner or a container stop sends, and it gets the same orderly end, with
+// the session closed and no half-written file.
+var interruptSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
+
 // argsBetween is a positional-argument check that reports a usage error.
 func argsBetween(minimum, maximum int, what string) cobra.PositionalArgs {
 	return func(_ *cobra.Command, args []string) error {
 		if len(args) < minimum || len(args) > maximum {
-			return usagef("expected %s, got %d argument(s)", what, len(args))
+			return usagef("expected %s, got %s", what, plural(len(args), "argument", "arguments"))
 		}
 		return nil
 	}

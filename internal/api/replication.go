@@ -1,10 +1,13 @@
 package api
 
 import (
+	"errors"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 
+	"github.com/hazame-hub/alder/internal/directory"
+	"github.com/hazame-hub/alder/internal/directory/ldapdriver"
 	"github.com/hazame-hub/alder/internal/replication"
 )
 
@@ -34,9 +37,30 @@ func (s *Server) GetReplication(c *fiber.Ctx, params GetReplicationParams) error
 
 	report, err := replication.For(ctx, r, replication.Options{})
 	if err != nil {
-		return s.fail(c, err)
+		return s.replicationRefusal(c, err, "This session")
 	}
 	return c.JSON(replicationReportView(report))
+}
+
+// replicationRefusal answers a replication report that could not be read.
+//
+// A session that may not read the configuration tree used to get the LDAP
+// error underneath, which on OpenLDAP is "No such entry" for a tree that is
+// plainly there: the same state /config/indexes calls
+// config_model_unavailable, with what to do about it. A directory that
+// stopped answering is still that.
+func (s *Server) replicationRefusal(c *fiber.Ctx, err error, who string) error {
+	if errors.Is(err, replication.ErrUnreadable) && !errors.Is(err, directory.ErrUnreachable) {
+		var ldapErr *ldapdriver.Error
+		if !errors.As(err, &ldapErr) || ldapErr.IsNoSuchObject() || ldapErr.IsInsufficientAccess() {
+			return writeError(c, fiber.StatusBadRequest, ErrorErrorConfigModelUnavailable,
+				who+" cannot read the server's replication configuration.",
+				"Replication is recorded in the configuration tree. Connect with an account that may "+
+					"read it; on a server that keeps it behind its own identity, that is the "+
+					"configuration bind.")
+		}
+	}
+	return s.fail(c, err)
 }
 
 // replicationReportView is a report as the API carries it.
@@ -104,11 +128,11 @@ func (s *Server) CompareReplication(c *fiber.Ctx) error {
 
 	a, err := replication.For(ctx, sess.Conn, replication.Options{})
 	if err != nil {
-		return s.fail(c, err)
+		return s.replicationRefusal(c, err, "This session")
 	}
 	b, err := replication.For(ctx, ref.Conn, replication.Options{})
 	if err != nil {
-		return s.fail(c, err)
+		return s.replicationRefusal(c, err, "The reference server's session")
 	}
 	return c.JSON(replicationComparisonView(replication.Compare(*a, *b, replication.CompareOptions{}),
 		sess.Config.Address(), ref.Address()))

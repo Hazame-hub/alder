@@ -12,6 +12,7 @@ import {
   Minus,
   ShieldAlert,
   Trash2,
+  Undo2,
   X,
 } from "lucide-react";
 import { api, ApiFailure, unwrap } from "@/lib/api";
@@ -42,6 +43,7 @@ import { ProjectHeading } from "@/features/project";
 import { BulkEditHeading } from "@/features/bulk-edit";
 import { ManyMembersStaleNote } from "@/components/many-members-note";
 import { safeText } from "@/lib/display";
+import { recoveryByDefault, undo } from "@/lib/undo";
 
 /**
  * The changeset view: several staged changes, read as one document and applied
@@ -80,10 +82,18 @@ export function ChangesetView({
     // redraws the panel in the empty layout, and the answer must survive it.
     outcome?: ChangeOutcome;
   } | null>(null);
-  const [prepareRecovery, setPrepareRecovery] = useState(false);
+  // null until the operator touches the box. The default is the single-change
+  // dialog's rule over the whole set: a changeset holding a modification, a
+  // delete or a rename prepares a bundle unless told not to. It used to start
+  // unticked, so the path a delete review recommends -- stage the group
+  // cleanup with the delete and apply them together -- was the one path that
+  // lost the recovery bundle, and the Undo with it.
+  const [recoveryChoice, setPrepareRecovery] = useState<boolean | null>(null);
+  const prepareRecovery = recoveryChoice ?? staged.some((s) => recoveryByDefault(s.change.type));
   // Set when a recovery bundle or a saved plan has just been staged, so the
   // plan is made as soon as the staged changes have rendered.
-  const [pendingCheck, setPendingCheck] = useState(false);
+  // An undo of several changes stages them and comes here asking for the plan.
+  const [pendingCheck, setPendingCheck] = useState(() => changeset.takeCheckRequest());
 
   const body = { changes: staged.map((s) => s.change) };
 
@@ -178,6 +188,7 @@ export function ChangesetView({
       void queryClient.invalidateQueries({ queryKey: ["entry"] });
       void queryClient.invalidateQueries({ queryKey: ["tree"] });
       void queryClient.invalidateQueries({ queryKey: ["search"] });
+      void queryClient.invalidateQueries({ queryKey: ["references"] });
       // Keep what did not apply, in order. The basket ends up holding exactly
       // the work still to do.
       changeset.removeApplied(appliedIds(res, run));
@@ -193,7 +204,9 @@ export function ChangesetView({
   // pulling it out by name is the form exhaustive-deps can see that in.
   const { mutate: runCheck } = check;
   useEffect(() => {
-    if (pendingCheck && staged.length > 0) {
+    // The request can also arrive while this view is open: an Undo from the
+    // result panel below stages its changes into the list on screen.
+    if (staged.length > 0 && (pendingCheck || changeset.takeCheckRequest())) {
       setPendingCheck(false);
       runCheck();
     }
@@ -266,9 +279,6 @@ export function ChangesetView({
 
   return (
       <div className="screen-shell mx-auto max-w-6xl px-6 py-8">
-        <div className="mb-6 flex items-end justify-between gap-4 border-b border-border pb-5">
-          <div className="screen-kicker">Review workspace</div>
-        </div>
         <div className="mb-4 flex items-baseline justify-between gap-4">
         <div>
           <h2 className="text-lg font-medium">
@@ -566,7 +576,7 @@ export function ChangesetView({
 function headline(result: ChangesetResult, hasUnknown: boolean): string {
   const stoppedAt = (result.failedIndex ?? 0) + 1;
   if (result.failedIndex === undefined) {
-    return `All ${result.appliedCount} changes applied.`;
+    return result.appliedCount === 1 ? "The change applied." : `All ${result.appliedCount} changes applied.`;
   }
   if (hasUnknown) {
     return result.appliedCount === 0
@@ -648,6 +658,18 @@ function ResultPanel({
             label="Download recovery bundle"
             mime="application/json"
           />
+          {/* The same Undo as the single-change toast: the compensating
+              changes are opened for review, never applied from here. */}
+          {result.recovery.recoverability !== "unavailable" ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => result.recovery && undo.request(result.recovery)}
+            >
+              <Undo2 />
+              Undo
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
@@ -680,7 +702,17 @@ function ResultPanel({
                   may already have been applied
                 </span>
               ) : o.error ? (
-                <span className="ml-2 text-destructive">{safeText(o.error.message)}</span>
+                <>
+                  <span className="ml-2 text-destructive">
+                    {safeText(o.error.message)}
+                    {o.error.serverMessage ? ` — ${safeText(o.error.serverMessage)}` : null}
+                  </span>
+                  {/* What to do about it, which the server works out from the
+                      code and the change; the code alone rarely says. */}
+                  {o.error.hint ? (
+                    <span className="mt-0.5 block text-xs text-foreground/80">{safeText(o.error.hint)}</span>
+                  ) : null}
+                </>
               ) : !o.applied ? (
                 <span className="ml-2 text-muted-foreground">
                   not attempted

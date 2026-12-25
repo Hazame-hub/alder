@@ -49,6 +49,17 @@ func planNoLongerHolds(e apiclient.Error) bool {
 	return e.Error == apiclient.ErrorErrorConflict && e.Cause != nil && *e.Cause == apiclient.ErrorCausePlanStale
 }
 
+// cliHint says a server's next step in the client's words. The server's hints
+// are written for the connection screen; where one names a control there,
+// the flag that does the same is named instead.
+func cliHint(hint string) string {
+	if strings.Contains(hint, "under Certificate options") {
+		return "Give the CA certificate that issued it with --ca-file, or with --server-name " +
+			"a server name the certificate covers."
+	}
+	return hint
+}
+
 func describeAPIError(what string, e apiclient.Error) string {
 	var b strings.Builder
 	switch {
@@ -65,7 +76,7 @@ func describeAPIError(what string, e apiclient.Error) string {
 		writef(&b, "\n  %s", safe(*e.Detail))
 	}
 	if e.Hint != nil && *e.Hint != "" {
-		writef(&b, "\n  %s", safe(*e.Hint))
+		writef(&b, "\n  %s", safe(cliHint(*e.Hint)))
 	}
 	if e.Affected != nil {
 		for i, a := range *e.Affected {

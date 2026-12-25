@@ -10,6 +10,8 @@ import {
 import { ApiFailure } from "@/lib/api";
 import { noteInFlight, recordFailure, recordSuccess, shouldRetry } from "@/lib/directory-health";
 import { validateAppSearch } from "@/lib/route";
+import { applyTheme } from "@/lib/theme";
+import { guardChangesetOnUnload } from "@/lib/unsaved";
 import { App } from "@/app";
 import "@/styles.css";
 
@@ -130,6 +132,12 @@ declare module "@tanstack/react-router" {
     router: typeof router;
   }
 }
+
+// Before the first render, so a reload in dark mode does not flash light.
+applyTheme();
+
+// A reload with changes staged asks first. See lib/unsaved.
+guardChangesetOnUnload();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("the #root element is missing from index.html");

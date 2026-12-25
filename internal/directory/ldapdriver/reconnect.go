@@ -40,6 +40,11 @@ import (
 // link is one bound connection, and what it takes to build another like it.
 type link struct {
 	conn *ldap.Conn
+	// gen names this connection among every connection this process has
+	// opened. A paging cookie is the server's handle on a search running on
+	// one connection, so Search stamps it with gen and refuses one stamped
+	// with another (see pagingcookie.go).
+	gen uint64
 	// name appears in failure messages: "the directory connection" reads very
 	// differently from "the configuration connection" to somebody deciding
 	// whether their change went in.
@@ -145,7 +150,8 @@ func (s *session) revive(ctx context.Context, l *link) error {
 	}
 	conn, err := s.dial(ctx, s.cfg, s.timeout)
 	if err != nil {
-		return fmt.Errorf("directory: %s was lost and could not be reopened: %w", l.name, err)
+		return fmt.Errorf("directory: %s was lost and could not be reopened: %w", l.name,
+			unreachable{err})
 	}
 	if err := l.bind(conn); err != nil {
 		_ = conn.Close()
@@ -160,11 +166,20 @@ func (s *session) revive(ctx context.Context, l *link) error {
 		_ = l.conn.Close()
 	}
 	l.conn = conn
+	l.gen = nextConnGen()
 	l.broken = false
 	s.logger.InfoContext(ctx, "reopened a directory connection",
 		"connection", l.name, "address", s.cfg.Address(), "bind_dn", l.bindDN)
 	return nil
 }
+
+// unreachable marks a failure to reopen a connection as directory.ErrUnreachable
+// while keeping the dial error, and its text, underneath.
+type unreachable struct{ err error }
+
+func (u unreachable) Error() string        { return u.err.Error() }
+func (u unreachable) Unwrap() error        { return u.err }
+func (u unreachable) Is(target error) bool { return target == directory.ErrUnreachable }
 
 // ready returns the link's connection, rebuilding it first if it is known to
 // be broken.

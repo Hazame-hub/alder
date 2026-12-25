@@ -327,8 +327,11 @@ type TargetInfo struct {
 	NamingContexts []string `json:"namingContexts"`
 	SchemaEntry    string   `json:"schemaEntry,omitempty"`
 	SchemaWritable bool     `json:"schemaWritable"`
-	// CrossVendor reports that source and target name different products, or
-	// that one names none. It is metadata: no finding follows from it.
+	// CrossVendor reports that source and target name different products. A
+	// side that names none is unknown, not different: a change package records
+	// its source only when asked to, and "different products" against the
+	// server it was made on was a false statement (N4 of the 2026-12-25
+	// review). It is metadata: no finding follows from it.
 	CrossVendor bool `json:"crossVendor"`
 }
 
@@ -369,7 +372,7 @@ type Report struct {
 
 // Areas never assessed, always listed.
 var alwaysNotEvaluated = []NotEvaluated{
-	{Area: "access_control", Reason: "Access control is read and shown against an entry (1.19) and never compared: " +
+	{Area: "access_control", Reason: "Access control is read and shown against an entry and never compared: " +
 		"aci values and olcAccess rules are different mechanisms, and Alder neither translates nor evaluates them."},
 	{Area: "server_configuration", Reason: "This artifact carries no server configuration, so settings the source relies on -- overlays, plugins, password policy, limits, indexes -- are not evaluated. A configuration snapshot of the same server software can be preflighted on its own."},
 	{Area: "secret_values", Reason: "Passwords and other sensitive values are never read into an artifact, so whether they would carry across cannot be assessed; they must be set on the target separately."},

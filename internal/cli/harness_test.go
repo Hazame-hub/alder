@@ -107,10 +107,14 @@ func (s *stub) called(route string) []recorded {
 }
 
 type runOpts struct {
-	stdin       string
-	interactive bool
-	env         map[string]string
-	ctx         context.Context
+	stdin string
+	// stdinReader, when set, is standard input instead of stdin.
+	stdinReader io.Reader
+	// stdoutTerminal makes standard output a terminal.
+	stdoutTerminal bool
+	interactive    bool
+	env            map[string]string
+	ctx            context.Context
 	// noConnection leaves out the connection flags run otherwise adds.
 	noConnection bool
 	// ask stands in for the terminal's password prompt; nil never asks.
@@ -131,17 +135,22 @@ func (s *stub) run(t testing.TB, o runOpts, args ...string) result {
 	for k, v := range o.env {
 		env[k] = v
 	}
+	var in io.Reader = strings.NewReader(o.stdin)
+	if o.stdinReader != nil {
+		in = o.stdinReader
+	}
 	e := &Env{
-		Stdin:  strings.NewReader(o.stdin),
+		Stdin:  in,
 		Stdout: &stdout,
 		Stderr: &stderr,
 		Getenv: func(k string) (string, bool) {
 			v, ok := env[k]
 			return v, ok
 		},
-		Interactive:  func() bool { return o.interactive },
-		ReadPassword: o.ask,
-		Version:      "1.8.0-test",
+		Interactive:      func() bool { return o.interactive },
+		StdoutIsTerminal: func() bool { return o.stdoutTerminal },
+		ReadPassword:     o.ask,
+		Version:          "1.8.0-test",
 	}
 	root := &cobra.Command{Use: "alder"}
 	root.AddCommand(Commands(e)...)

@@ -87,6 +87,17 @@ func stateAttributeNames() []string {
 // For reports the password policy in force on an entry, and what the server
 // records about that account.
 func For(ctx context.Context, r Reader, target dn.DN) (*Report, error) {
+	report, err := forEntry(ctx, r, target)
+	if err != nil {
+		return nil, err
+	}
+	// After the policy, because on the ppolicy overlay whether a lock would be
+	// enforced depends on the policy in force.
+	report.Lock, report.LockUnavailable = lockFor(ctx, r, target, report)
+	return report, nil
+}
+
+func forEntry(ctx context.Context, r Reader, target dn.DN) (*Report, error) {
 	attrs := append(stateAttributeNames(), "objectClass")
 	entry, err := r.Read(ctx, target, attrs)
 	if err != nil {

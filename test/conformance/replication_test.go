@@ -154,6 +154,9 @@ func TestASupplierReportsWhatItLastSaidAboutEachLink(t *testing.T) {
 		if !sess.Capabilities().Config.Readable {
 			t.Skip("the configuration tree is not readable")
 		}
+		if s.replicaPort != 0 {
+			waitInStep(t, sess, connect(t, replicaOf(s), false))
+		}
 		report := replicationOf(t, s, true)
 		suffix := suffixOf(t, report, suffix)
 

@@ -445,3 +445,20 @@ var ErrWriteOutcomeUnknown = errors.New(
 	"directory: the connection was lost while the change was being sent, so whether " +
 		"the directory applied it is unknown — Alder will not send it again by itself; " +
 		"read the entry and, if the change is not there, apply it once more")
+
+// ErrUnreachable reports that a session's directory stopped answering: its
+// connection was lost and could not be opened again. Like
+// ErrWriteOutcomeUnknown it belongs to the Driver contract, so the API can
+// tell "the directory is down" from a fault in Alder without knowing which
+// driver it is talking to.
+var ErrUnreachable = errors.New("directory: the directory is not answering")
+
+// ErrPagingCookieOutlived reports that a paging cookie can no longer continue
+// its search: it was issued on another connection (another session, or this
+// one before a reconnect), or the server refused it because another paged
+// search on the connection replaced it. Nothing was read. A caller that knows
+// how many entries came before can start again and step past them; anyone
+// else has to start again from the first page.
+var ErrPagingCookieOutlived = errors.New(
+	"directory: the paging cookie no longer continues its search; it was issued on another " +
+		"connection or outlived by another paged search on this one")

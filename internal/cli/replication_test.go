@@ -91,3 +91,40 @@ func TestAReplicationDocumentIsReadStrictly(t *testing.T) {
 	r := newStub(t).run(t, runOpts{noConnection: true}, "replication", "compare", "-", "-")
 	expectCode(t, r, ExitUsage)
 }
+
+// OpenLDAP hides cn=config from a database's rootdn; the refusal says what
+// login is needed instead of a bare "No such entry".
+func TestReplicationWithoutAConfigBindSaysWhatIsNeeded(t *testing.T) {
+	s := newStub(t)
+	s.reply("GET /api/v1/replication", http.StatusNotFound,
+		`{"error":"not_found","message":"No such entry.","detail":"No Such Object (code 32)"}`)
+	r := s.run(t, runOpts{}, "replication", "-o", "-")
+	expectCode(t, r, ExitFailed)
+	if !strings.Contains(r.stderr, "--config-bind-dn") {
+		t.Errorf("the refusal does not name --config-bind-dn:\n%s", r.stderr)
+	}
+}
+
+// The API answers a hidden configuration tree as config_model_unavailable
+// (83f16cd); the flag that fixes it is still named.
+func TestReplicationConfigModelUnavailableNamesTheConfigBind(t *testing.T) {
+	s := newStub(t)
+	s.reply("GET /api/v1/replication", http.StatusBadRequest,
+		`{"error":"config_model_unavailable","message":"This session cannot read the server's replication configuration.","hint":"Replication is recorded in the configuration tree."}`)
+	r := s.run(t, runOpts{}, "replication", "-o", "-")
+	expectCode(t, r, ExitFailed)
+	if !strings.Contains(r.stderr, "--config-bind-dn") {
+		t.Errorf("the refusal does not name --config-bind-dn:\n%s", r.stderr)
+	}
+}
+
+func TestConfigSnapshotWithoutAConfigBindNamesIt(t *testing.T) {
+	s := newStub(t)
+	s.reply("POST /api/v1/snapshots/capture", http.StatusBadRequest,
+		`{"error":"config_model_unavailable","message":"This session cannot read the configuration."}`)
+	r := s.run(t, runOpts{}, "snapshot", "--kind", "config", "-o", "-")
+	expectCode(t, r, ExitFailed)
+	if !strings.Contains(r.stderr, "--config-bind-dn") {
+		t.Errorf("the refusal does not name --config-bind-dn:\n%s", r.stderr)
+	}
+}

@@ -49,7 +49,13 @@
      every warning panel in the app actually is. It has to flip with the theme;
      using --warning-foreground there gave dark-on-dark in dark mode. */
   --warning-tint-foreground: oklch(0.44 0.11 72);
+  /* Text on a --destructive tint, the same argument: --destructive itself
+     measured 4.38:1 on its own tint at badge size, under the 4.5 AA asks. */
+  --destructive-tint-foreground: oklch(0.49 0.19 27);
   --success: oklch(0.58 0.12 155);
+  /* Text on a --success tint: --success itself measured 3.33:1 on its own
+     tint at badge size (a "TRUE" value badge), under the 4.5 AA asks. */
+  --success-tint-foreground: oklch(0.42 0.1 155);
   --radius: 0.5rem;
 }
 
@@ -73,7 +79,9 @@
   --warning: oklch(0.78 0.13 80);
   --warning-foreground: oklch(0.2 0.04 80);
   --warning-tint-foreground: oklch(0.86 0.1 82);
+  --destructive-tint-foreground: oklch(0.76 0.14 27);
   --success: oklch(0.7 0.13 155);
+  --success-tint-foreground: oklch(0.84 0.11 155);
 }
 
 @theme inline {
@@ -96,7 +104,9 @@
   --color-warning: var(--warning);
   --color-warning-foreground: var(--warning-foreground);
   --color-warning-tint-foreground: var(--warning-tint-foreground);
+  --color-destructive-tint-foreground: var(--destructive-tint-foreground);
   --color-success: var(--success);
+  --color-success-tint-foreground: var(--success-tint-foreground);
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
@@ -164,6 +174,18 @@
     animation: alder-fade-in 240ms ease-out both;
   }
 
+  /* A group of rows in an action menu (components/action-menu.tsx) with no
+     row in it, because none of its actions applies to this entry, would be a
+     heading over nothing. A second group is set off from the first by a rule. */
+  .action-menu-group:not(:has([role="menuitem"])) {
+    display: none;
+  }
+  .action-menu-group + .action-menu-group {
+    border-top: 1px solid var(--border);
+    margin-top: 0.25rem;
+    padding-top: 0.25rem;
+  }
+
   .screen-kicker {
     color: var(--primary);
     font-size: 0.7rem;
@@ -203,7 +225,9 @@
     font-weight: 500;
   }
   .ldif-directive {
-    color: var(--warning);
+    /* The warning hue alone is 2.4:1 on the preview's background; mixed
+       toward the text colour it keeps the hue and reaches 4.5:1. */
+    color: color-mix(in oklch, var(--warning) 55%, var(--foreground));
     font-weight: 600;
   }
   .ldif-comment {

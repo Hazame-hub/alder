@@ -377,7 +377,11 @@ export interface paths {
          *     (`member`, `uniqueMember`), then reads whether each named entry exists
          *     -- one base read per name when there are at most 200, otherwise a
          *     paged, names-only search under at most 50 of their common ancestors.
-         *     Nothing is written.
+         *     A `memberUid` login is checked the way `/references` matches one: it
+         *     is found when an entry in the group's naming context holds it as its
+         *     `uid`, compared exactly (one search per login up to 200 logins,
+         *     otherwise one read of every `uid` in that naming context); a login
+         *     nobody holds is in `notFound` like a DN. Nothing is written.
          *
          *     **"Not found" is never "deleted".** A server answers *no such object*
          *     both for an entry that was deleted and for one this bind may not see,
@@ -1821,9 +1825,20 @@ export interface components {
         Error: {
             /**
              * @description A stable machine-readable code.
+             *
+             *     Which side failed is in the code. `directory_unreachable` (1.44,
+             *     HTTP 502 or 504): the session's directory stopped answering or
+             *     timed out; Alder itself is running and the session survives.
+             *     `upstream` (502): the directory answered with an error.
+             *     `forbidden` (403): the directory, or this Alder's configuration,
+             *     refused the bound account. `internal` (500) is reserved for a
+             *     fault in Alder. `not_found` (404), `method_not_allowed` (405) and
+             *     `too_large` (413) also answer requests that matched no operation,
+             *     and `bad_request` one whose parameters did not parse, with the
+             *     parameter named in `detail`.
              * @enum {string}
              */
-            error: "bad_request" | "unauthorized" | "forbidden" | "target_not_allowed" | "plan_mismatch" | "ldif_mode_mismatch" | "project_invalid" | "snapshot_invalid" | "snapshot_unsupported_version" | "snapshot_checksum_mismatch" | "snapshot_too_large" | "snapshot_scope_unsupported" | "audit_incomplete" | "recovery_invalid" | "recovery_unsupported_version" | "recovery_checksum_mismatch" | "recovery_too_large" | "package_invalid" | "package_unsupported_version" | "package_checksum_mismatch" | "package_too_large" | "preflight_artifact_unsupported" | "config_model_unavailable" | "signature_invalid" | "signature_required" | "not_found" | "conflict" | "constraint_violation" | "write_outcome_unknown" | "upstream" | "internal";
+            error: "bad_request" | "unauthorized" | "forbidden" | "target_not_allowed" | "plan_mismatch" | "ldif_mode_mismatch" | "project_invalid" | "snapshot_invalid" | "snapshot_unsupported_version" | "snapshot_checksum_mismatch" | "snapshot_too_large" | "snapshot_scope_unsupported" | "audit_incomplete" | "recovery_invalid" | "recovery_unsupported_version" | "recovery_checksum_mismatch" | "recovery_too_large" | "package_invalid" | "package_unsupported_version" | "package_checksum_mismatch" | "package_too_large" | "preflight_artifact_unsupported" | "config_model_unavailable" | "signature_invalid" | "signature_required" | "not_found" | "conflict" | "constraint_violation" | "write_outcome_unknown" | "upstream" | "directory_unreachable" | "method_not_allowed" | "too_large" | "internal";
             /** @description A human-readable explanation. Never contains a credential. */
             message: string;
             /**
@@ -1863,9 +1878,20 @@ export interface components {
              *     withheld on purpose: some servers name entries the caller may not be
              *     allowed to know exist, and some echo part of the request back. A
              *     result code alone is rarely enough to act on, which is what this is
-             *     for.
+             *     for. The server's text, where Alder keeps it, is `serverMessage`.
              */
             hint?: string;
+            /**
+             * @description The directory's own diagnostic, for a write it refused with a
+             *     result code about the change's content: 16-21, 53, 64-67, 69.
+             *     For example "attribute 'mail' not allowed" beside code 65.
+             *     Printable, trimmed and at most about 300 characters.
+             *
+             *     Never sent for a bind, a read, an access refusal or a missing
+             *     entry, where a diagnostic can name entries the caller may not know
+             *     exist. Here it describes the bound user's own change, to them.
+             */
+            serverMessage?: string;
             remedy?: components["schemas"]["Remedy"];
             /**
              * @description With `project_invalid`, every problem the project has, not only
@@ -2538,7 +2564,12 @@ export interface components {
             namingContexts: string[];
             schemaEntry?: string;
             schemaWritable: boolean;
-            /** @description Source and target name different products. Metadata only; no finding follows from it. */
+            /**
+             * @description Source and target name different products. False when either
+             *     names none (a change package records its source only when asked
+             *     to): unknown is not different. Metadata only; no finding follows
+             *     from it.
+             */
             crossVendor: boolean;
         };
         /** @description A target capability this source needs. Capabilities it does not need are not listed. */
@@ -2724,6 +2755,14 @@ export interface components {
             /** @description Where the policy might be that could not be read. */
             unread?: components["schemas"]["AccessUnread"][];
             unlock?: components["schemas"]["AccountUnlock"];
+            lock?: components["schemas"]["AccountLock"];
+            /**
+             * @description Why no `lock` is offered on an account that is not locked, in a
+             *     person's words: the schema defines no attribute that locks, or
+             *     (on the password policy overlay) no policy with pwdLockout TRUE
+             *     applies, so a lock written now would not stop a bind.
+             */
+            lockUnavailable?: string;
             disclaimer: string;
         };
         /**
@@ -2941,6 +2980,22 @@ export interface components {
              */
             attributes: string[];
             /** @description What clearing them means, in a person's words. */
+            why: string;
+            change: components["schemas"]["ChangeRequest"];
+        };
+        /**
+         * @description The change that would lock (disable) this account, the counterpart of
+         *     `AccountUnlock`. Present only when the account is not locked and the
+         *     server would enforce the lock: `nsAccountLock: TRUE` where the schema
+         *     defines nsAccountLock, or `pwdAccountLockedTime: 000001010000Z` where
+         *     the password policy overlay is loaded and the policy in force sets
+         *     pwdLockout TRUE. Derived by the server; an ordinary `ChangeRequest`
+         *     that goes through the same plan, review and apply as any other write.
+         */
+        AccountLock: {
+            /** @description The attributes the change sets. */
+            attributes: string[];
+            /** @description What setting them means, in a person's words. */
             why: string;
             change: components["schemas"]["ChangeRequest"];
         };
@@ -4013,7 +4068,20 @@ export interface components {
         };
         TreePage: {
             nodes: components["schemas"]["TreeNode"][];
+            /**
+             * @description Present when the parent has more children than this page holds.
+             *     Send it back as the `cookie` parameter, with the same `dn`, for the
+             *     next page. Opaque (unpadded base64url). The nodes are sorted
+             *     within a page, not across pages. Following cookies until none is
+             *     returned reaches every child the session may see, one bounded page
+             *     at a time.
+             */
             cookie?: string;
+            /**
+             * @description True when there are children after this page. With no `cookie`
+             *     beside it, the server cannot page and the rest are reachable only
+             *     through a search.
+             */
             truncated?: boolean;
             /**
              * @description Children this parent has that the session could not see.
@@ -4048,6 +4116,19 @@ export interface components {
             limit: number;
             /** @default 100 */
             pageSize: number;
+            /**
+             * @description The `cookie` of the previous response, sent back exactly as
+             *     received, to continue the same search. Opaque (unpadded
+             *     base64url); it carries the server's paged-results cookie, which
+             *     is binary, and how many entries came before it, as the tree's
+             *     cookie does. When the server no longer honours its cookie --
+             *     another paged search on the same connection, a reconnect, or the
+             *     cookie sent through another session -- the search starts over and
+             *     steps past the entries already returned, so the continuation is
+             *     still the next page. The order is the server's: entries added or
+             *     removed between pages can shift across the boundary. A value
+             *     Alder did not issue is 400.
+             */
             cookie?: string;
         };
         SearchResultEntry: {
@@ -4062,6 +4143,10 @@ export interface components {
              *     worse than no search, so this is always surfaced.
              */
             truncated: boolean;
+            /**
+             * @description Present when there are more results. Send it back as the request's
+             *     `cookie`, with the same search, for the next page. Opaque.
+             */
             cookie?: string;
             referrals?: string[];
             /** @description How long the search took, as a duration string. */
@@ -4427,8 +4512,12 @@ export interface components {
              */
             errors?: components["schemas"]["MemberReadError"][];
             /**
-             * @description Membership values that are not DNs, and so cannot be followed to an
-             *     entry: `memberUid` holds a login name, `memberURL` a search.
+             * @description Membership values that cannot be followed to one entry: a
+             *     `memberURL` (a search), a value that is not a DN, and a
+             *     `memberUid` login that no entry in the group's naming context
+             *     holds as its `uid` (compared exactly, as `memberUid` is), or that
+             *     two entries hold. A login exactly one entry holds is listed among
+             *     the members, `through: memberUid`.
              */
             unresolvable?: string[];
         };
@@ -4573,6 +4662,16 @@ export interface components {
              *     reference would survive a change that reported success.
              */
             value: string;
+            /**
+             * @description True when this entry names the subject by every value of an
+             *     attribute its object classes require -- the subject is a
+             *     `groupOfNames`' only `member`, say. Removing the reference would
+             *     leave the entry without that attribute, which the directory
+             *     refuses, so it cannot be cleaned up by deleting the value: the
+             *     referring entry has to gain another value, or be deleted, first.
+             *     Absent otherwise.
+             */
+            lastRequiredValue?: boolean;
         };
         SchemaCounts: {
             objectClasses?: number;
@@ -4857,7 +4956,12 @@ export interface components {
          *     directory changes: `entry_missing`, `entry_exists`, `has_children`,
          *     `rename_target_exists`, `parent_missing` (1.42: a rename moves the
          *     entry under a new superior that does not exist and is not added or
-         *     moved there earlier in the set), and `expected_state_differs` (1.9): the entry
+         *     moved there earlier in the set; since 1.44 also an add under a parent
+         *     that does not exist and is not added earlier in the set),
+         *     `depends_on_earlier` (1.44: the change acts on an entry below one an
+         *     earlier change in the set moves or renames, which the plan cannot see
+         *     into -- apply up to the move, then plan it again), and
+         *     `expected_state_differs` (1.9): the entry
          *     no longer holds the state a change's `expect` requires -- for a change
          *     from a recovery bundle, the directory has drifted since the original
          *     apply. `dependency_required` and `referenced_by_schema` (1.10): a schema
@@ -4867,12 +4971,22 @@ export interface components {
          *     Schema violations (`action: invalid`), which will not resolve by
          *     waiting: `object_class_undefined`, `attribute_undefined`,
          *     `attribute_not_permitted`, `single_value_violation`,
-         *     `missing_required_attribute`. Only rules the schema states outright are
+         *     `missing_required_attribute`, `empty_value` (1.44: an empty value for a
+         *     syntax that needs one character or more, such as Directory String) and
+         *     `invalid_dn_value` (1.44: a value that is not a DN for a DN-syntax
+         *     attribute such as `member`) and `invalid_integer_value` (a value that
+         *     is not an RFC 4517 Integer, such as `uidNumber: abc` or `007`, which
+         *     both target servers refuse). A modify of `objectClass` is judged
+         *     against the whole entry (an attribute no remaining class permits is
+         *     `attribute_not_permitted`, one a new class requires and the entry
+         *     lacks is `missing_required_attribute`), and a rename that deletes its
+         *     old RDN value is `missing_required_attribute` when that was the last
+         *     value of a required attribute. Only rules the schema states outright are
          *     checked; anything that depends on server behaviour is left for the
          *     directory to refuse.
          * @enum {string}
          */
-        PlanProblemCode: "entry_missing" | "entry_exists" | "has_children" | "rename_target_exists" | "parent_missing" | "expected_state_differs" | "dependency_required" | "referenced_by_schema" | "object_class_undefined" | "attribute_undefined" | "attribute_not_permitted" | "single_value_violation" | "missing_required_attribute";
+        PlanProblemCode: "entry_missing" | "entry_exists" | "has_children" | "rename_target_exists" | "parent_missing" | "depends_on_earlier" | "expected_state_differs" | "dependency_required" | "referenced_by_schema" | "object_class_undefined" | "attribute_undefined" | "attribute_not_permitted" | "single_value_violation" | "missing_required_attribute" | "empty_value" | "invalid_dn_value" | "invalid_integer_value";
         PlanProblem: {
             code: components["schemas"]["PlanProblemCode"];
             /** @description The attribute or object class concerned, where there is one. */
@@ -5844,7 +5958,18 @@ export interface operations {
                 /** @description The parent. Omit for the roots. */
                 dn?: string;
                 limit?: number;
-                /** @description Continuation cookie from a previous page. */
+                /**
+                 * @description The `cookie` of the previous page, sent back exactly as received,
+                 *     to list the children after it. Opaque (unpadded base64url); it
+                 *     carries the server's paged-results cookie and how many children
+                 *     came before it, so the next page is still found when the server
+                 *     no longer honours its cookie -- another paged search on the same
+                 *     connection, a reconnect, or the cookie sent through another
+                 *     session. Alder recognises a cookie issued on another connection
+                 *     without asking the server, and a server that answers a cookie by
+                 *     starting the listing over, and steps past the children already
+                 *     listed instead. A value Alder did not issue is 400.
+                 */
                 cookie?: string;
             };
             header?: never;

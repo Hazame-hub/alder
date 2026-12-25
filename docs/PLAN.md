@@ -293,6 +293,89 @@ With `recovery: true` on `POST /changeset/apply`, or `?recovery=true` on
 `POST /changes/apply`, the result carries a recovery bundle for the changes that
 were applied. See [RECOVERY.md](RECOVERY.md).
 
+### The check and the write
+
+Checking a baseline and writing the change are two operations, and another
+administrator's write can land between them — typically someone applying a
+plan made from the same state. So the write carries its condition to the
+directory, which evaluates it in the same operation:
+
+- **Where the server advertises the LDAP Assertion control** (RFC 4528,
+  `1.3.6.1.1.12`; OpenLDAP does), the check reads the entry's `entryCSN` in
+  the same read, and the modify, delete or rename is sent exactly as reviewed
+  with a critical assertion `(entryCSN=<that value>)`. Any change to the entry
+  since moves it, and the server refuses the write with `assertionFailed`
+  (122).
+- **Where it does not, or returns no `entryCSN`** (389 Directory Server 3.1.2
+  offers neither), a modify is sent self-checking: each replacement
+  of an attribute whose values the check saw — and each removal of a whole
+  attribute — is preceded, in the same modify, by a deletion of exactly those
+  values. If somebody else has removed or changed any of them, the deletion
+  fails with `noSuchAttribute` and nothing is written. If they are all there,
+  the entry ends exactly as the reviewed change alone would leave it. A delete
+  or a rename is refused by the directory once the entry is gone or moved
+  (`noSuchObject`), and an add is refused when the entry exists. A delete's
+  baseline binds every user attribute of the entry, so an edit landed after
+  the plan makes it stale at the check; what that cannot see is an edit
+  landing in the moment between the check and the delete.
+
+A write the directory refuses that way is answered as the check before it
+would have been: `409 conflict` with `cause: plan_stale`, nothing applied. An
+assertion failure is stale by definition; for the other refusals the baseline
+is checked once more, and only a baseline that no longer verifies makes the
+refusal stale — the same refusal with the entry unmoved is the directory's own
+error, reported as one. In a changeset, a write refused this way after earlier
+changes have run is reported in its outcome (`failed`, error `conflict`,
+`cause: plan_stale`), with the changes before it applied and the rest not
+attempted; refused at the first change, it is the same `409` as the check.
+
+The LDIF shown is the change the directory makes. The assertion is a
+precondition, not part of the change, and its value is read at apply time. The
+self-checking deletion names the values the baseline already binds, and it is
+only ever added where the result, when it succeeds, is exactly the reviewed
+change's. Neither is in the LDIF or the playbook, which stay the portable,
+reviewable change that can be run elsewhere.
+
+What is still not seen, on a server without the Assertion control:
+
+- a value **added** to a multi-valued attribute whose existing values were
+  left alone, or a value set on an attribute that was empty, between the check
+  and a replacement of that attribute — there is nothing to delete that would
+  fail, so the replacement replaces it, as the reviewed LDIF says;
+- a replacement of an attribute that is part of the entry's name, has
+  options, is a secret, has an equality rule outside the set both servers
+  implement for every value (`caseIgnoreMatch`, `distinguishedNameMatch`,
+  `integerMatch`, `octetStringMatch` and the like; not certificates), or
+  holds more than 256 values — those go out as planned;
+- an edit to an entry landing between the check and a **delete** or a
+  **rename** of it. Since 2026-12-25 a delete's baseline binds the whole entry,
+  so an edit made any time before the check refuses it; one made in the
+  milliseconds after can still be deleted with the entry. Measured on the
+  harness 389 DS before that change, two applies racing a modify against a
+  delete of the same entry both succeeded in 8 of 10 trials. A rename's
+  baseline binds only the entry's existence, as before;
+- an entry of the schema or the configuration, which is never guarded on
+  either kind of server.
+
+Each of these is the window there was before, narrowed to the few
+milliseconds between the check and the write. On a server with the control,
+any change to the entry in that window refuses the write — including one to
+an attribute the change does not depend on, which the check alone would have
+let through. Planning again shows the same change and applies.
+
+A planned delete binds its entry, not the entries below it. Before the first
+change of a set runs, each container the set deletes is searched one level
+down, and every child found there must be one an earlier change in the same
+set deletes or moves away. A child added since the plan refuses the whole set
+as `409 conflict`, `cause: plan_stale`, with nothing written; before this, the
+set deleted the leaves and stopped at the container with
+`notAllowedOnNonLeaf`, half a subtree gone. The window that remains is the
+moment between that search and the container's delete.
+
+A second change to an entry an earlier change in the same set has already
+written is sent without a guard: it was checked against the entry before the
+set ran, and the set's own write would refuse it.
+
 ---
 
 ## Changes from a change package

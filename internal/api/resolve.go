@@ -125,12 +125,18 @@ func rdnFilter(d dn.DN) (string, bool) {
 //
 // Built with the filter package, never by pasting: the text comes from a box a
 // user typed in, and "*)(objectClass=*" is a filter that returns the directory.
+//
+// displayName is in the sweep because it is the name people say: the palette
+// runs this search as the operator types, and "Bob Adler" is a displayName
+// long before it is anybody's cn. A server without the attribute evaluates
+// that branch as undefined, which an OR simply skips.
 func nameFilter(text string) (string, bool) {
 	f := filter.Or(
 		filter.Contains("cn", text),
 		filter.Contains("uid", text),
 		filter.Contains("mail", text),
 		filter.Contains("ou", text),
+		filter.Contains("displayName", text),
 	)
 	rendered, err := f.Render()
 	if err != nil {

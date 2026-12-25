@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -18,6 +19,7 @@ import {
 import { ErrorNote } from "@/components/change-dialog";
 import { rdnOf } from "@/lib/values";
 import { safeText } from "@/lib/display";
+import { ActionTrigger } from "@/components/action-menu";
 
 /**
  * Who is actually in this group.
@@ -40,15 +42,13 @@ export function ExpandMembersButton({ dn, onNavigate }: {
 
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => setOpen(true)}
+      <ActionTrigger
+        icon={<Users />}
+        onSelect={() => setOpen(true)}
         title="Resolve this group's membership, following nested groups"
       >
-        <Users />
         Members
-      </Button>
+      </ActionTrigger>
       {open ? (
         <MembersDialog
           dn={dn}
@@ -95,7 +95,6 @@ function MembersDialog({ dn, onClose, onNavigate }: {
     <Dialog open onOpenChange={(o) => !o && onClose()}>
 <DialogContent wide className="screen-shell">
   <DialogHeader className="border-b border-border pb-4">
-  <p className="screen-kicker">Directory access</p>
   <DialogTitle className="text-xl tracking-tight">Members</DialogTitle>
           <DialogDescription>
             Everyone in <span className="font-dn">{safeText(dn)}</span>, including through
@@ -103,7 +102,7 @@ function MembersDialog({ dn, onClose, onNavigate }: {
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+        <DialogBody className="space-y-3">
           {query.isPending ? (
             <p className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin" />
@@ -246,7 +245,7 @@ function MembersDialog({ dn, onClose, onNavigate }: {
               </ul>
             </>
           ) : null}
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>

@@ -74,7 +74,12 @@ func ptr[T any](v T) *T { return &v }
 // buildPackage asks a server to turn changes into a package.
 func buildPackage(t *testing.T, client *http.Client, base string, changes []api.ChangeRequest, title string) []byte {
 	t.Helper()
-	body, err := json.Marshal(api.PackageBuildRequest{Title: &title, Changes: changes})
+	return buildPackageWith(t, client, base, api.PackageBuildRequest{Title: &title, Changes: changes})
+}
+
+func buildPackageWith(t *testing.T, client *http.Client, base string, req api.PackageBuildRequest) []byte {
+	t.Helper()
+	body, err := json.Marshal(req)
 	if err != nil {
 		t.Fatal(err)
 	}

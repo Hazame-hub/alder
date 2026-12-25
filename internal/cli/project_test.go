@@ -334,17 +334,18 @@ func TestProjectApplyAppliesThePlanThatWasShown(t *testing.T) {
 	}
 }
 
-// Without a terminal and without --yes, nothing is even sent: a run that
-// will not be allowed to apply has no business opening a session.
-func TestProjectApplyWithoutATerminalNeedsYesAndConnectsToNothing(t *testing.T) {
+// Without a terminal and without --yes, no apply is sent: the plan is made,
+// so a directory that already matches is reported as such, and a plan with
+// something to apply is refused.
+func TestProjectApplyWithoutATerminalNeedsYesAndAppliesNothing(t *testing.T) {
 	s := projectApplyStub(t, planJSON(t, counts{modify: 1}, desiredModify("b0")))
 	dir := writeProject(t, s, nil)
 	opts := projectRun
 	opts.env = map[string]string{"ALDER_DEV_BIND_PASSWORD": testSecret, "ALDER_YES": "true", "ALDER_ENV": "dev"}
 	r := s.run(t, opts, "project", "apply", "--project", dir, "--env", "dev")
 	expectCode(t, r, ExitNotConfirmed)
-	if len(s.calls) != 0 {
-		t.Errorf("%d request(s) sent; ALDER_YES must not confirm, and nothing should be sent unconfirmable", len(s.calls))
+	if n := len(s.called("POST /api/v1/changeset/apply")); n != 0 {
+		t.Errorf("%d apply request(s) sent; ALDER_YES must not confirm, and nothing should be sent unconfirmable", n)
 	}
 	r = s.run(t, opts, "project", "apply", "--project", dir)
 	expectCode(t, r, ExitUsage) // ALDER_ENV is not read either
@@ -660,5 +661,51 @@ func TestProjectFmtReadsAProjectTooLargeToPlan(t *testing.T) {
 	r = s.run(t, projectRun, "project", "validate", "--project", dir)
 	if !strings.Contains(r.stderr, "one plan covers at most") {
 		t.Errorf("validate did not refuse the size:\n%s", r.stderr)
+	}
+}
+
+func TestProjectValidateJSON(t *testing.T) {
+	s := newStub(t)
+	dir := writeProject(t, s, nil)
+	r := s.run(t, projectRun, "project", "validate", "--project", dir, "--json")
+	expectCode(t, r, ExitOK)
+	doc := oneJSONDocument(t, r.stdout)
+	if doc["valid"] != true || doc["entries"] != float64(2) {
+		t.Errorf("stdout: %s", r.stdout)
+	}
+
+	dir = writeProject(t, s, map[string]string{"people/bob.ldif": projectBob + "userPassword: {SSHA}x\n"})
+	r = s.run(t, projectRun, "project", "validate", "--project", dir, "--json")
+	expectCode(t, r, ExitNotApplicable)
+	doc = oneJSONDocument(t, r.stdout)
+	e, _ := doc["error"].(map[string]any)
+	problems, _ := e["problems"].([]any)
+	if e["error"] != "project_invalid" || len(problems) != 1 {
+		t.Fatalf("stdout: %s", r.stdout)
+	}
+	p := problems[0].(map[string]any)
+	if p["file"] != "people/bob.ldif" || p["line"] != float64(1) || !strings.Contains(p["message"].(string), "userPassword") {
+		t.Errorf("problem: %v", p)
+	}
+}
+
+func TestProjectFmtJSONAndItsCount(t *testing.T) {
+	s := newStub(t)
+	messy := "dn: uid=alice, ou=people, dc=alder, dc=test\nobjectClass:inetOrgPerson\nuid: alice\ncn: Alice\nsn: A\n"
+	dir := writeProject(t, s, map[string]string{"people/alice.ldif": messy})
+	alice := filepath.Join(dir, "people", "alice.ldif")
+	r := s.run(t, projectRun, "project", "fmt", "--project", dir, "--check", "--json")
+	expectCode(t, r, ExitDifferences)
+	doc := oneJSONDocument(t, r.stdout)
+	changed, _ := doc["changed"].([]any)
+	if doc["written"] != false || len(changed) != 1 || changed[0] != alice {
+		t.Errorf("stdout: %s", r.stdout)
+	}
+	r = s.run(t, projectRun, "project", "fmt", "--project", dir)
+	expectCode(t, r, ExitOK)
+	r = s.run(t, projectRun, "project", "fmt", "--project", dir, "--check")
+	expectCode(t, r, ExitOK)
+	if r.stdout != "" || !strings.Contains(r.stderr, "already in canonical form") {
+		t.Errorf("stdout %q stderr %q", r.stdout, r.stderr)
 	}
 }

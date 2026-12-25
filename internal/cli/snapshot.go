@@ -30,7 +30,7 @@ func snapshotCmd(env *Env) *cobra.Command {
 	var o snapshotOptions
 	var cmd *cobra.Command
 	cmd = command(env, &cobra.Command{
-		Use:   "snapshot (--base DN | --kind schema | --kind config) --output FILE",
+		Use:   "snapshot (--base DN | --kind schema | --kind config) [-o FILE]",
 		Short: "Capture a subtree, the schema or the configuration as an Alder snapshot",
 		Long: "Captures a subtree through a running Alder server and writes the snapshot\n" +
 			"exactly as Alder produced it: an alder-snapshot version 1 document, the same\n" +
@@ -45,9 +45,11 @@ func snapshotCmd(env *Env) *cobra.Command {
 			"databases, overlays, backends and plugins they belong to. Secrets are counted,\n" +
 			"never recorded; runtime state and schema definitions are left out. It takes no\n" +
 			"--base, --scope, --filter or --operational.\n\n" +
-			"--output - writes the snapshot to standard output and nothing else. A file is\n" +
-			"written to a temporary name and renamed when complete, and an existing file is\n" +
-			"never replaced without --force.",
+			"-o FILE writes the snapshot to a file: to a temporary name, renamed when\n" +
+			"complete, and an existing file is never replaced without --force. -o - (or no\n" +
+			"-o, when standard output is a pipe or a file) writes it to standard output and\n" +
+			"nothing else. At a terminal, -o is required.\n\n" +
+			"Exit status: 0 captured, 7 usage error, 8 failure (nothing is written).",
 		Args: argsBetween(0, 0, "no arguments"),
 	}, func(ctx context.Context, _ []string) error {
 		return runSnapshot(ctx, env, &conn, o, cmd.Flags())
@@ -61,8 +63,10 @@ func snapshotCmd(env *Env) *cobra.Command {
 	f.StringVar(&o.filter, "filter", "", "an RFC 4515 filter; the default captures every entry in scope")
 	f.BoolVar(&o.operational, "operational", false, "also capture operational attributes")
 	f.StringVarP(&o.output, "output", "o", "", "the file to write, or - for standard output")
+	f.StringVar(&o.output, "out", "", "the spelling of --output that plan once used")
+	_ = f.MarkHidden("out")
 	f.BoolVar(&o.force, "force", false, "replace --output if it already exists")
-	envflags.Exclude(f, "kind", "base", "scope", "filter", "operational", "output", "force")
+	envflags.Exclude(f, "kind", "base", "scope", "filter", "operational", "output", "out", "force")
 	return cmd
 }
 
@@ -88,9 +92,11 @@ func runSnapshot(ctx context.Context, env *Env, conn *connection, o snapshotOpti
 	default:
 		return usagef("--kind must be data, schema or config, not %q", o.kind)
 	}
-	if o.output == "" {
-		return usagef("--output is required: a file to write, or - for standard output")
+	output, err := env.documentOutput(o.output)
+	if err != nil {
+		return err
 	}
+	o.output = output
 	if err := conn.check(false); err != nil {
 		return err
 	}
@@ -131,7 +137,11 @@ func runSnapshot(ctx context.Context, env *Env, conn *connection, o snapshotOpti
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-		return r.refusal(ctx, "capturing the snapshot", res, body)
+		refused := r.refusal(ctx, "capturing the snapshot", res, body)
+		if o.kind == "config" && conn.configBindDN == "" && configTreeHidden(body) {
+			refused.Message += "\n  " + configBindAdvice("its configuration")
+		}
+		return refused
 	}
 
 	if o.output == "-" {
@@ -173,8 +183,8 @@ func runSnapshot(ctx context.Context, env *Env, conn *connection, o snapshotOpti
 			safe(head.Completeness), o.output, safe(head.Checksum))
 		return nil
 	}
-	writef(env.Stderr, "Captured %d entries (%s of %s) to %s, %s\n",
-		head.EntryCount, safe(head.Source.Scope), safe(head.Source.Base), o.output, safe(head.Checksum))
+	writef(env.Stderr, "Captured %s (%s of %s) to %s, %s\n",
+		plural(head.EntryCount, "entry", "entries"), safe(head.Source.Scope), safe(head.Source.Base), o.output, safe(head.Checksum))
 	return nil
 }
 

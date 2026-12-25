@@ -1,11 +1,15 @@
 import { useEffect, useState } from "react";
-import type { ChangeRequest, EntryView } from "@/lib/api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Wand2 } from "lucide-react";
+import { api, unwrap, type ChangeRequest, type EntryView, type SessionInfo } from "@/lib/api";
+import type { components } from "@/lib/api.gen";
 import { parentOf, rdnOf } from "@/lib/values";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -15,6 +19,15 @@ import {
 import { ChangeDialog } from "@/components/change-dialog";
 import { safeText } from "@/lib/display";
 import { copiedAttributes } from "@/lib/copy";
+import { CopyButton } from "@/components/ldif-block";
+import {
+  DEFAULT_LENGTH,
+  MAX_LENGTH,
+  MIN_LENGTH,
+  clampLength,
+  generatePassword,
+  policyMinimumLength,
+} from "@/lib/password";
 
 /**
  * SetPasswordDialog changes an entry's password.
@@ -37,20 +50,46 @@ export function SetPasswordDialog({
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [change, setChange] = useState<ChangeRequest | null>(null);
+  // The generated password, shown once so it can be copied. Held in this
+  // component's state and nowhere else: not logged, not in a URL, not in
+  // sessionStorage, and gone when the dialog closes.
+  const [generated, setGenerated] = useState("");
+  const [length, setLength] = useState(DEFAULT_LENGTH);
+
+  // The policy in force, for its minimum length. The same query the Policy
+  // dialog and the Unlock button use, so it is usually already in hand.
+  const policy = useQuery<components["schemas"]["PolicyReport"]>({
+    queryKey: ["policy", dn],
+    enabled: open,
+    retry: false,
+    queryFn: async () => unwrap(await api.GET("/policy", { params: { query: { dn } } })),
+  });
+  const minimum = policyMinimumLength(policy.data?.policy?.settings);
+  const plaintext = useQueryClient().getQueryData<SessionInfo>(["session"])?.tls === "plaintext";
 
   useEffect(() => {
     if (open) {
       setPassword("");
       setConfirm("");
+      setGenerated("");
     }
   }, [open]);
 
   const mismatch = confirm !== "" && password !== confirm;
+  const tooShort = minimum > 0 && password !== "" && password.length < minimum;
   const ready = password !== "" && password === confirm;
 
   const clear = () => {
     setPassword("");
     setConfirm("");
+    setGenerated("");
+  };
+
+  const generate = () => {
+    const value = generatePassword(clampLength(length, minimum));
+    setPassword(value);
+    setConfirm(value);
+    setGenerated(value);
   };
 
   return (
@@ -68,7 +107,47 @@ export function SetPasswordDialog({
             <DialogDescription className="font-dn">{safeText(dn)}</DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 px-5 py-4">
+          <DialogBody className="space-y-4">
+            <div className="flex flex-wrap items-end gap-2 rounded-md border border-border p-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="generate-length">Length</Label>
+                <Input
+                  id="generate-length"
+                  // Text, not type=number, like every other number here: a
+                  // wheel over a number input changes it while the page scrolls.
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  className="w-20"
+                  aria-describedby="generate-length-range"
+                  value={length}
+                  onChange={(e) => setLength(Number(e.target.value.replace(/\D/g, "")))}
+                  onBlur={() => setLength(clampLength(length, minimum))}
+                />
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={generate}>
+                <Wand2 />
+                Generate
+              </Button>
+              <p className="min-w-0 flex-1 basis-48 text-xs text-muted-foreground">
+                {minimum > 0
+                  ? `Letters, digits and symbols. The policy in force asks for at least ${minimum} characters.`
+                  : "Letters, digits and symbols, from the browser's cryptographic random source."}
+              </p>
+            </div>
+            {generated !== "" && generated === password ? (
+              <div
+                className="space-y-1.5 rounded-md border border-warning/40 bg-warning/10 p-3"
+                data-testid="generated-password"
+              >
+                <div className="flex items-center gap-2">
+                  <code className="min-w-0 flex-1 select-all break-all font-mono text-sm">{generated}</code>
+                  <CopyButton text={generated} ariaLabel="Copy the generated password" />
+                </div>
+                <p className="text-xs text-warning-tint-foreground">
+                  Shown once. Copy it now: Alder does not keep it, and it is gone when this dialog closes.
+                </p>
+              </div>
+            ) : null}
             <div className="space-y-1.5">
               <Label htmlFor="new-password">New password</Label>
               <Input
@@ -78,6 +157,11 @@ export function SetPasswordDialog({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
+              {tooShort ? (
+                <p className="text-xs text-warning-tint-foreground">
+                  Shorter than the {minimum} characters the policy in force asks for; the server may refuse it.
+                </p>
+              ) : null}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="confirm-password">Confirm</Label>
@@ -92,13 +176,23 @@ export function SetPasswordDialog({
                 <p className="text-xs text-destructive">These do not match.</p>
               ) : null}
             </div>
+            <span id="generate-length-range" className="sr-only">
+              {Math.max(MIN_LENGTH, minimum)} to {MAX_LENGTH} characters
+            </span>
+            {plaintext ? (
+              <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-tint-foreground">
+                This session is not encrypted. Many servers, 389 DS among them, refuse a password
+                change over plaintext (Confidentiality Required, code 13); connect with LDAPS or
+                StartTLS to set one.
+              </p>
+            ) : null}
             <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
               Alder asks the directory to set the password rather than writing a
               hash itself, so the server chooses the scheme and applies its own
               password policy. That also means this change has no LDIF: the next
               screen shows the equivalent ldappasswd command instead.
             </p>
-          </div>
+          </DialogBody>
 
           <DialogFooter>
             <Button
@@ -205,7 +299,7 @@ export function CopyEntryDialog({
             <DialogDescription className="font-dn">{safeText(entry.dn)}</DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 px-5 py-4">
+          <DialogBody className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="copy-rdn">New RDN</Label>
               <Input
@@ -240,7 +334,7 @@ export function CopyEntryDialog({
                 . Set a password on the copy afterwards.
               </p>
             ) : null}
-          </div>
+          </DialogBody>
 
           <DialogFooter>
             <Button variant="outline" onClick={() => onOpenChange(false)}>

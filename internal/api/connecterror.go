@@ -74,7 +74,8 @@ func certificateRejected(err error) bool {
 		hostname     x509.HostnameError
 		invalid      x509.CertificateInvalidError
 	)
-	return errors.As(err, &verification) || errors.As(err, &unknown) ||
+	return errors.Is(err, ldapdriver.ErrCertificateRejected) ||
+		errors.As(err, &verification) || errors.As(err, &unknown) ||
 		errors.As(err, &hostname) || errors.As(err, &invalid)
 }
 

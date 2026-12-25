@@ -27,6 +27,8 @@ type fakeDirectory struct {
 	children map[string]bool
 	readErr  error
 	reads    []string
+	// bare leaves out the standing entries.
+	bare bool
 }
 
 func (f *fakeDirectory) Read(_ context.Context, target dn.DN, _ []string) (*directory.Entry, error) {
@@ -36,10 +38,19 @@ func (f *fakeDirectory) Read(_ context.Context, target dn.DN, _ []string) (*dire
 	}
 	e, ok := f.entries[strings.ToLower(target.String())]
 	if !ok {
+		// The suffix and ou=people are always there, as in the harness, so
+		// an add under them is not refused for a missing parent in the many
+		// cases that are about something else.
+		if standing[strings.ToLower(target.String())] && !f.bare {
+			return directory.NewEntry(target), nil
+		}
 		return nil, notFoundError{}
 	}
 	return e, nil
 }
+
+// standing are the entries every fakeDirectory holds unless it is bare.
+var standing = map[string]bool{"dc=alder,dc=test": true, "ou=people,dc=alder,dc=test": true}
 
 func (f *fakeDirectory) HasChildren(_ context.Context, target dn.DN) (bool, error) {
 	return f.children[strings.ToLower(target.String())], nil

@@ -624,9 +624,11 @@ const (
 	ErrorErrorConfigModelUnavailable       ErrorError = "config_model_unavailable"
 	ErrorErrorConflict                     ErrorError = "conflict"
 	ErrorErrorConstraintViolation          ErrorError = "constraint_violation"
+	ErrorErrorDirectoryUnreachable         ErrorError = "directory_unreachable"
 	ErrorErrorForbidden                    ErrorError = "forbidden"
 	ErrorErrorInternal                     ErrorError = "internal"
 	ErrorErrorLdifModeMismatch             ErrorError = "ldif_mode_mismatch"
+	ErrorErrorMethodNotAllowed             ErrorError = "method_not_allowed"
 	ErrorErrorNotFound                     ErrorError = "not_found"
 	ErrorErrorPackageChecksumMismatch      ErrorError = "package_checksum_mismatch"
 	ErrorErrorPackageInvalid               ErrorError = "package_invalid"
@@ -647,6 +649,7 @@ const (
 	ErrorErrorSnapshotTooLarge             ErrorError = "snapshot_too_large"
 	ErrorErrorSnapshotUnsupportedVersion   ErrorError = "snapshot_unsupported_version"
 	ErrorErrorTargetNotAllowed             ErrorError = "target_not_allowed"
+	ErrorErrorTooLarge                     ErrorError = "too_large"
 	ErrorErrorUnauthorized                 ErrorError = "unauthorized"
 	ErrorErrorUpstream                     ErrorError = "upstream"
 	ErrorErrorWriteOutcomeUnknown          ErrorError = "write_outcome_unknown"
@@ -665,11 +668,15 @@ func (e ErrorError) Valid() bool {
 		return true
 	case ErrorErrorConstraintViolation:
 		return true
+	case ErrorErrorDirectoryUnreachable:
+		return true
 	case ErrorErrorForbidden:
 		return true
 	case ErrorErrorInternal:
 		return true
 	case ErrorErrorLdifModeMismatch:
+		return true
+	case ErrorErrorMethodNotAllowed:
 		return true
 	case ErrorErrorNotFound:
 		return true
@@ -710,6 +717,8 @@ func (e ErrorError) Valid() bool {
 	case ErrorErrorSnapshotUnsupportedVersion:
 		return true
 	case ErrorErrorTargetNotAllowed:
+		return true
+	case ErrorErrorTooLarge:
 		return true
 	case ErrorErrorUnauthorized:
 		return true
@@ -1273,10 +1282,14 @@ const (
 	PlanProblemAttributeNotPermitted    PlanProblemCode = "attribute_not_permitted"
 	PlanProblemAttributeUndefined       PlanProblemCode = "attribute_undefined"
 	PlanProblemDependencyRequired       PlanProblemCode = "dependency_required"
+	PlanProblemDependsOnEarlier         PlanProblemCode = "depends_on_earlier"
+	PlanProblemEmptyValue               PlanProblemCode = "empty_value"
 	PlanProblemEntryExists              PlanProblemCode = "entry_exists"
 	PlanProblemEntryMissing             PlanProblemCode = "entry_missing"
 	PlanProblemExpectedStateDiffers     PlanProblemCode = "expected_state_differs"
 	PlanProblemHasChildren              PlanProblemCode = "has_children"
+	PlanProblemInvalidDnValue           PlanProblemCode = "invalid_dn_value"
+	PlanProblemInvalidIntegerValue      PlanProblemCode = "invalid_integer_value"
 	PlanProblemMissingRequiredAttribute PlanProblemCode = "missing_required_attribute"
 	PlanProblemObjectClassUndefined     PlanProblemCode = "object_class_undefined"
 	PlanProblemParentMissing            PlanProblemCode = "parent_missing"
@@ -1294,6 +1307,10 @@ func (e PlanProblemCode) Valid() bool {
 		return true
 	case PlanProblemDependencyRequired:
 		return true
+	case PlanProblemDependsOnEarlier:
+		return true
+	case PlanProblemEmptyValue:
+		return true
 	case PlanProblemEntryExists:
 		return true
 	case PlanProblemEntryMissing:
@@ -1301,6 +1318,10 @@ func (e PlanProblemCode) Valid() bool {
 	case PlanProblemExpectedStateDiffers:
 		return true
 	case PlanProblemHasChildren:
+		return true
+	case PlanProblemInvalidDnValue:
+		return true
+	case PlanProblemInvalidIntegerValue:
 		return true
 	case PlanProblemMissingRequiredAttribute:
 		return true
@@ -2442,6 +2463,22 @@ type AccessTarget struct {
 type AccessUnread struct {
 	Reason string `json:"reason"`
 	Where  string `json:"where"`
+}
+
+// AccountLock The change that would lock (disable) this account, the counterpart of
+// `AccountUnlock`. Present only when the account is not locked and the
+// server would enforce the lock: `nsAccountLock: TRUE` where the schema
+// defines nsAccountLock, or `pwdAccountLockedTime: 000001010000Z` where
+// the password policy overlay is loaded and the policy in force sets
+// pwdLockout TRUE. Derived by the server; an ordinary `ChangeRequest`
+// that goes through the same plan, review and apply as any other write.
+type AccountLock struct {
+	// Attributes The attributes the change sets.
+	Attributes []string      `json:"attributes"`
+	Change     ChangeRequest `json:"change"`
+
+	// Why What setting them means, in a person's words.
+	Why string `json:"why"`
 }
 
 // AccountState What the server currently records about the account, from its own
@@ -3954,6 +3991,17 @@ type Error struct {
 	Detail *string `json:"detail,omitempty"`
 
 	// Error A stable machine-readable code.
+	//
+	// Which side failed is in the code. `directory_unreachable` (1.44,
+	// HTTP 502 or 504): the session's directory stopped answering or
+	// timed out; Alder itself is running and the session survives.
+	// `upstream` (502): the directory answered with an error.
+	// `forbidden` (403): the directory, or this Alder's configuration,
+	// refused the bound account. `internal` (500) is reserved for a
+	// fault in Alder. `not_found` (404), `method_not_allowed` (405) and
+	// `too_large` (413) also answer requests that matched no operation,
+	// and `bad_request` one whose parameters did not parse, with the
+	// parameter named in `detail`.
 	Error ErrorError `json:"error"`
 
 	// Hint What that result code usually means for the operation that was
@@ -3964,7 +4012,7 @@ type Error struct {
 	// withheld on purpose: some servers name entries the caller may not be
 	// allowed to know exist, and some echo part of the request back. A
 	// result code alone is rarely enough to act on, which is what this is
-	// for.
+	// for. The server's text, where Alder keeps it, is `serverMessage`.
 	Hint *string `json:"hint,omitempty"`
 
 	// LdapCode The LDAP result code, where the failure came from the directory.
@@ -3992,6 +4040,16 @@ type Error struct {
 	// access rules are the reason, only that they are where somebody would
 	// look next.
 	Remedy *Remedy `json:"remedy,omitempty"`
+
+	// ServerMessage The directory's own diagnostic, for a write it refused with a
+	// result code about the change's content: 16-21, 53, 64-67, 69.
+	// For example "attribute 'mail' not allowed" beside code 65.
+	// Printable, trimmed and at most about 300 characters.
+	//
+	// Never sent for a bind, a read, an access refusal or a missing
+	// entry, where a diagnostic can name entries the caller may not know
+	// exist. Here it describes the bound user's own change, to them.
+	ServerMessage *string `json:"serverMessage,omitempty"`
 }
 
 // ErrorCause A more precise reason beside `error`, where the error code has to
@@ -4003,6 +4061,17 @@ type Error struct {
 type ErrorCause string
 
 // ErrorError A stable machine-readable code.
+//
+// Which side failed is in the code. `directory_unreachable` (1.44,
+// HTTP 502 or 504): the session's directory stopped answering or
+// timed out; Alder itself is running and the session survives.
+// `upstream` (502): the directory answered with an error.
+// `forbidden` (403): the directory, or this Alder's configuration,
+// refused the bound account. `internal` (500) is reserved for a
+// fault in Alder. `not_found` (404), `method_not_allowed` (405) and
+// `too_large` (413) also answer requests that matched no operation,
+// and `bad_request` one whose parameters did not parse, with the
+// parameter named in `detail`.
 type ErrorError string
 
 // ErrorAffected defines model for ErrorAffected.
@@ -4425,8 +4494,12 @@ type MemberList struct {
 	// asked is usually "who can get in".
 	Truncated bool `json:"truncated"`
 
-	// Unresolvable Membership values that are not DNs, and so cannot be followed to an
-	// entry: `memberUid` holds a login name, `memberURL` a search.
+	// Unresolvable Membership values that cannot be followed to one entry: a
+	// `memberURL` (a search), a value that is not a DN, and a
+	// `memberUid` login that no entry in the group's naming context
+	// holds as its `uid` (compared exactly, as `memberUid` is), or that
+	// two entries hold. A login exactly one entry holds is listed among
+	// the members, `through: memberUid`.
 	Unresolvable *[]string `json:"unresolvable,omitempty"`
 }
 
@@ -5068,7 +5141,12 @@ type PlanProblem struct {
 	// directory changes: `entry_missing`, `entry_exists`, `has_children`,
 	// `rename_target_exists`, `parent_missing` (1.42: a rename moves the
 	// entry under a new superior that does not exist and is not added or
-	// moved there earlier in the set), and `expected_state_differs` (1.9): the entry
+	// moved there earlier in the set; since 1.44 also an add under a parent
+	// that does not exist and is not added earlier in the set),
+	// `depends_on_earlier` (1.44: the change acts on an entry below one an
+	// earlier change in the set moves or renames, which the plan cannot see
+	// into -- apply up to the move, then plan it again), and
+	// `expected_state_differs` (1.9): the entry
 	// no longer holds the state a change's `expect` requires -- for a change
 	// from a recovery bundle, the directory has drifted since the original
 	// apply. `dependency_required` and `referenced_by_schema` (1.10): a schema
@@ -5078,7 +5156,17 @@ type PlanProblem struct {
 	// Schema violations (`action: invalid`), which will not resolve by
 	// waiting: `object_class_undefined`, `attribute_undefined`,
 	// `attribute_not_permitted`, `single_value_violation`,
-	// `missing_required_attribute`. Only rules the schema states outright are
+	// `missing_required_attribute`, `empty_value` (1.44: an empty value for a
+	// syntax that needs one character or more, such as Directory String) and
+	// `invalid_dn_value` (1.44: a value that is not a DN for a DN-syntax
+	// attribute such as `member`) and `invalid_integer_value` (a value that
+	// is not an RFC 4517 Integer, such as `uidNumber: abc` or `007`, which
+	// both target servers refuse). A modify of `objectClass` is judged
+	// against the whole entry (an attribute no remaining class permits is
+	// `attribute_not_permitted`, one a new class requires and the entry
+	// lacks is `missing_required_attribute`), and a rename that deletes its
+	// old RDN value is `missing_required_attribute` when that was the last
+	// value of a required attribute. Only rules the schema states outright are
 	// checked; anything that depends on server behaviour is left for the
 	// directory to refuse.
 	Code PlanProblemCode `json:"code"`
@@ -5090,7 +5178,12 @@ type PlanProblem struct {
 // directory changes: `entry_missing`, `entry_exists`, `has_children`,
 // `rename_target_exists`, `parent_missing` (1.42: a rename moves the
 // entry under a new superior that does not exist and is not added or
-// moved there earlier in the set), and `expected_state_differs` (1.9): the entry
+// moved there earlier in the set; since 1.44 also an add under a parent
+// that does not exist and is not added earlier in the set),
+// `depends_on_earlier` (1.44: the change acts on an entry below one an
+// earlier change in the set moves or renames, which the plan cannot see
+// into -- apply up to the move, then plan it again), and
+// `expected_state_differs` (1.9): the entry
 // no longer holds the state a change's `expect` requires -- for a change
 // from a recovery bundle, the directory has drifted since the original
 // apply. `dependency_required` and `referenced_by_schema` (1.10): a schema
@@ -5100,7 +5193,17 @@ type PlanProblem struct {
 // Schema violations (`action: invalid`), which will not resolve by
 // waiting: `object_class_undefined`, `attribute_undefined`,
 // `attribute_not_permitted`, `single_value_violation`,
-// `missing_required_attribute`. Only rules the schema states outright are
+// `missing_required_attribute`, `empty_value` (1.44: an empty value for a
+// syntax that needs one character or more, such as Directory String) and
+// `invalid_dn_value` (1.44: a value that is not a DN for a DN-syntax
+// attribute such as `member`) and `invalid_integer_value` (a value that
+// is not an RFC 4517 Integer, such as `uidNumber: abc` or `007`, which
+// both target servers refuse). A modify of `objectClass` is judged
+// against the whole entry (an attribute no remaining class permits is
+// `attribute_not_permitted`, one a new class requires and the entry
+// lacks is `missing_required_attribute`), and a rename that deletes its
+// old RDN value is `missing_required_attribute` when that was the last
+// value of a required attribute. Only rules the schema states outright are
 // checked; anything that depends on server behaviour is left for the
 // directory to refuse.
 type PlanProblemCode string
@@ -5175,9 +5278,24 @@ type PlanTargetKind string
 // PolicyReport The password policy in force on an entry and what the server records
 // about that account. Not a decision about whether a bind would succeed.
 type PolicyReport struct {
-	Disclaimer string          `json:"disclaimer"`
-	Dn         string          `json:"dn"`
-	Policy     *PasswordPolicy `json:"policy,omitempty"`
+	Disclaimer string `json:"disclaimer"`
+	Dn         string `json:"dn"`
+
+	// Lock The change that would lock (disable) this account, the counterpart of
+	// `AccountUnlock`. Present only when the account is not locked and the
+	// server would enforce the lock: `nsAccountLock: TRUE` where the schema
+	// defines nsAccountLock, or `pwdAccountLockedTime: 000001010000Z` where
+	// the password policy overlay is loaded and the policy in force sets
+	// pwdLockout TRUE. Derived by the server; an ordinary `ChangeRequest`
+	// that goes through the same plan, review and apply as any other write.
+	Lock *AccountLock `json:"lock,omitempty"`
+
+	// LockUnavailable Why no `lock` is offered on an account that is not locked, in a
+	// person's words: the schema defines no attribute that locks, or
+	// (on the password policy overlay) no policy with pwdLockout TRUE
+	// applies, so a lock written now would not stop a bind.
+	LockUnavailable *string         `json:"lockUnavailable,omitempty"`
+	Policy          *PasswordPolicy `json:"policy,omitempty"`
 
 	// State What the server currently records about the account, from its own
 	// operational attributes.
@@ -5406,7 +5524,10 @@ type PreflightSourceRef struct {
 
 // PreflightTarget defines model for PreflightTarget.
 type PreflightTarget struct {
-	// CrossVendor Source and target name different products. Metadata only; no finding follows from it.
+	// CrossVendor Source and target name different products. False when either
+	// names none (a change package records its source only when asked
+	// to): unknown is not different. Metadata only; no finding follows
+	// from it.
 	CrossVendor    bool     `json:"crossVendor"`
 	NamingContexts []string `json:"namingContexts"`
 	SchemaEntry    *string  `json:"schemaEntry,omitempty"`
@@ -5763,8 +5884,17 @@ type Reference struct {
 	Attribute string `json:"attribute"`
 
 	// Dn The entry doing the naming.
-	Dn  string  `json:"dn"`
-	Rdn *string `json:"rdn,omitempty"`
+	Dn string `json:"dn"`
+
+	// LastRequiredValue True when this entry names the subject by every value of an
+	// attribute its object classes require -- the subject is a
+	// `groupOfNames`' only `member`, say. Removing the reference would
+	// leave the entry without that attribute, which the directory
+	// refuses, so it cannot be cleaned up by deleting the value: the
+	// referring entry has to gain another value, or be deleted, first.
+	// Absent otherwise.
+	LastRequiredValue *bool   `json:"lastRequiredValue,omitempty"`
+	Rdn               *string `json:"rdn,omitempty"`
 
 	// Value The value as the directory stores it, which is not always the
 	// subject's own DN: `uniqueMember` may carry a `#uid` suffix, and a
@@ -6502,7 +6632,19 @@ type SchemaWriteStyle string
 type SearchRequest struct {
 	Attributes *[]string `json:"attributes,omitempty"`
 	BaseDn     string    `json:"baseDn"`
-	Cookie     *string   `json:"cookie,omitempty"`
+
+	// Cookie The `cookie` of the previous response, sent back exactly as
+	// received, to continue the same search. Opaque (unpadded
+	// base64url); it carries the server's paged-results cookie, which
+	// is binary, and how many entries came before it, as the tree's
+	// cookie does. When the server no longer honours its cookie --
+	// another paged search on the same connection, a reconnect, or the
+	// cookie sent through another session -- the search starts over and
+	// steps past the entries already returned, so the continuation is
+	// still the next page. The order is the server's: entries added or
+	// removed between pages can shift across the boundary. A value
+	// Alder did not issue is 400.
+	Cookie *string `json:"cookie,omitempty"`
 
 	// Filter A raw RFC 4515 filter. It is parsed, never interpolated.
 	Filter   string             `json:"filter"`
@@ -6526,7 +6668,10 @@ type SearchResponse struct {
 	// would describe a different search from the results beside it.
 	//
 	// Never contains the bind password. `-W` makes ldapsearch prompt.
-	Command   *string             `json:"command,omitempty"`
+	Command *string `json:"command,omitempty"`
+
+	// Cookie Present when there are more results. Send it back as the request's
+	// `cookie`, with the same search, for the next page. Opaque.
 	Cookie    *string             `json:"cookie,omitempty"`
 	Entries   []SearchResultEntry `json:"entries"`
 	Referrals *[]string           `json:"referrals,omitempty"`
@@ -6812,6 +6957,12 @@ type TreeNode struct {
 
 // TreePage defines model for TreePage.
 type TreePage struct {
+	// Cookie Present when the parent has more children than this page holds.
+	// Send it back as the `cookie` parameter, with the same `dn`, for the
+	// next page. Opaque (unpadded base64url). The nodes are sorted
+	// within a page, not across pages. Following cookies until none is
+	// returned reaches every child the session may see, one bounded page
+	// at a time.
 	Cookie *string `json:"cookie,omitempty"`
 
 	// HiddenChildren Children this parent has that the session could not see.
@@ -6825,7 +6976,11 @@ type TreePage struct {
 	// since then the gap is paging rather than access.
 	HiddenChildren *int       `json:"hiddenChildren,omitempty"`
 	Nodes          []TreeNode `json:"nodes"`
-	Truncated      *bool      `json:"truncated,omitempty"`
+
+	// Truncated True when there are children after this page. With no `cookie`
+	// beside it, the server cannot page and the rest are reachable only
+	// through a search.
+	Truncated *bool `json:"truncated,omitempty"`
 }
 
 // ValueComparison defines model for ValueComparison.
@@ -7076,7 +7231,16 @@ type ListChildrenParams struct {
 	Dn    *string `form:"dn,omitempty" json:"dn,omitempty"`
 	Limit *int    `form:"limit,omitempty" json:"limit,omitempty"`
 
-	// Cookie Continuation cookie from a previous page.
+	// Cookie The `cookie` of the previous page, sent back exactly as received,
+	// to list the children after it. Opaque (unpadded base64url); it
+	// carries the server's paged-results cookie and how many children
+	// came before it, so the next page is still found when the server
+	// no longer honours its cookie -- another paged search on the same
+	// connection, a reconnect, or the cookie sent through another
+	// session. Alder recognises a cookie issued on another connection
+	// without asking the server, and a server that answers a cookie by
+	// starting the listing over, and steps past the children already
+	// listed instead. A value Alder did not issue is 400.
 	Cookie *string `form:"cookie,omitempty" json:"cookie,omitempty"`
 }
 
@@ -8188,7 +8352,11 @@ type ClientInterface interface {
 	// (`member`, `uniqueMember`), then reads whether each named entry exists
 	// -- one base read per name when there are at most 200, otherwise a
 	// paged, names-only search under at most 50 of their common ancestors.
-	// Nothing is written.
+	// A `memberUid` login is checked the way `/references` matches one: it
+	// is found when an entry in the group's naming context holds it as its
+	// `uid`, compared exactly (one search per login up to 200 logins,
+	// otherwise one read of every `uid` in that naming context); a login
+	// nobody holds is in `notFound` like a DN. Nothing is written.
 	//
 	// **"Not found" is never "deleted".** A server answers *no such object*
 	// both for an entry that was deleted and for one this bind may not see,
@@ -8216,7 +8384,11 @@ type ClientInterface interface {
 	// (`member`, `uniqueMember`), then reads whether each named entry exists
 	// -- one base read per name when there are at most 200, otherwise a
 	// paged, names-only search under at most 50 of their common ancestors.
-	// Nothing is written.
+	// A `memberUid` login is checked the way `/references` matches one: it
+	// is found when an entry in the group's naming context holds it as its
+	// `uid`, compared exactly (one search per login up to 200 logins,
+	// otherwise one read of every `uid` in that naming context); a login
+	// nobody holds is in `notFound` like a DN. Nothing is written.
 	//
 	// **"Not found" is never "deleted".** A server answers *no such object*
 	// both for an entry that was deleted and for one this bind may not see,
@@ -10400,7 +10572,11 @@ func (c *Client) ExpandMembers(ctx context.Context, params *ExpandMembersParams,
 // (`member`, `uniqueMember`), then reads whether each named entry exists
 // -- one base read per name when there are at most 200, otherwise a
 // paged, names-only search under at most 50 of their common ancestors.
-// Nothing is written.
+// A `memberUid` login is checked the way `/references` matches one: it
+// is found when an entry in the group's naming context holds it as its
+// `uid`, compared exactly (one search per login up to 200 logins,
+// otherwise one read of every `uid` in that naming context); a login
+// nobody holds is in `notFound` like a DN. Nothing is written.
 //
 // **"Not found" is never "deleted".** A server answers *no such object*
 // both for an entry that was deleted and for one this bind may not see,
@@ -10438,7 +10614,11 @@ func (c *Client) AuditMembersWithBody(ctx context.Context, contentType string, b
 // (`member`, `uniqueMember`), then reads whether each named entry exists
 // -- one base read per name when there are at most 200, otherwise a
 // paged, names-only search under at most 50 of their common ancestors.
-// Nothing is written.
+// A `memberUid` login is checked the way `/references` matches one: it
+// is found when an entry in the group's naming context holds it as its
+// `uid`, compared exactly (one search per login up to 200 logins,
+// otherwise one read of every `uid` in that naming context); a login
+// nobody holds is in `notFound` like a DN. Nothing is written.
 //
 // **"Not found" is never "deleted".** A server answers *no such object*
 // both for an entry that was deleted and for one this bind may not see,
@@ -15555,7 +15735,11 @@ type ClientWithResponsesInterface interface {
 	// (`member`, `uniqueMember`), then reads whether each named entry exists
 	// -- one base read per name when there are at most 200, otherwise a
 	// paged, names-only search under at most 50 of their common ancestors.
-	// Nothing is written.
+	// A `memberUid` login is checked the way `/references` matches one: it
+	// is found when an entry in the group's naming context holds it as its
+	// `uid`, compared exactly (one search per login up to 200 logins,
+	// otherwise one read of every `uid` in that naming context); a login
+	// nobody holds is in `notFound` like a DN. Nothing is written.
 	//
 	// **"Not found" is never "deleted".** A server answers *no such object*
 	// both for an entry that was deleted and for one this bind may not see,
@@ -15583,7 +15767,11 @@ type ClientWithResponsesInterface interface {
 	// (`member`, `uniqueMember`), then reads whether each named entry exists
 	// -- one base read per name when there are at most 200, otherwise a
 	// paged, names-only search under at most 50 of their common ancestors.
-	// Nothing is written.
+	// A `memberUid` login is checked the way `/references` matches one: it
+	// is found when an entry in the group's naming context holds it as its
+	// `uid`, compared exactly (one search per login up to 200 logins,
+	// otherwise one read of every `uid` in that naming context); a login
+	// nobody holds is in `notFound` like a DN. Nothing is written.
 	//
 	// **"Not found" is never "deleted".** A server answers *no such object*
 	// both for an entry that was deleted and for one this bind may not see,
@@ -21015,7 +21203,11 @@ func (c *ClientWithResponses) ExpandMembersWithResponse(ctx context.Context, par
 // (`member`, `uniqueMember`), then reads whether each named entry exists
 // -- one base read per name when there are at most 200, otherwise a
 // paged, names-only search under at most 50 of their common ancestors.
-// Nothing is written.
+// A `memberUid` login is checked the way `/references` matches one: it
+// is found when an entry in the group's naming context holds it as its
+// `uid`, compared exactly (one search per login up to 200 logins,
+// otherwise one read of every `uid` in that naming context); a login
+// nobody holds is in `notFound` like a DN. Nothing is written.
 //
 // **"Not found" is never "deleted".** A server answers *no such object*
 // both for an entry that was deleted and for one this bind may not see,
@@ -21049,7 +21241,11 @@ func (c *ClientWithResponses) AuditMembersWithBodyWithResponse(ctx context.Conte
 // (`member`, `uniqueMember`), then reads whether each named entry exists
 // -- one base read per name when there are at most 200, otherwise a
 // paged, names-only search under at most 50 of their common ancestors.
-// Nothing is written.
+// A `memberUid` login is checked the way `/references` matches one: it
+// is found when an entry in the group's naming context holds it as its
+// `uid`, compared exactly (one search per login up to 200 logins,
+// otherwise one read of every `uid` in that naming context); a login
+// nobody holds is in `notFound` like a DN. Nothing is written.
 //
 // **"Not found" is never "deleted".** A server answers *no such object*
 // both for an entry that was deleted and for one this bind may not see,

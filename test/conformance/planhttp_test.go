@@ -108,7 +108,8 @@ func startAlderWith(t *testing.T, cfg api.Config) string {
 	srv := api.NewServer(slog.New(slog.DiscardHandler), cfg)
 	t.Cleanup(srv.Close)
 
-	app := fiber.New(fiber.Config{DisableStartupMessage: true})
+	app := fiber.New(fiber.Config{DisableStartupMessage: true,
+		ErrorHandler: api.ErrorHandler(slog.New(slog.DiscardHandler))})
 	srv.Register(app)
 
 	var lc net.ListenConfig

@@ -35,6 +35,7 @@ import (
 	"github.com/hazame-hub/alder/internal/directory/ldapdriver"
 	"github.com/hazame-hub/alder/internal/dn"
 	"github.com/hazame-hub/alder/internal/filter"
+	"github.com/hazame-hub/alder/internal/ldif"
 	"github.com/hazame-hub/alder/internal/schema"
 )
 
@@ -85,12 +86,6 @@ type server struct {
 	// the case below be identical -- it asserts that the schema's own
 	// declaration predicts what the server will accept, without knowing which
 	// server it is talking to.
-	// policyEntries is how many entries this server's own password policy
-	// adds below the suffix. The data is byte-identical on both; policy is
-	// not data, and the two servers keep it in different numbers of entries:
-	// OpenLDAP an ou and two policy entries the ppolicy overlay reads, 389 DS
-	// a container whose subentry an ordinary search does not return.
-	policyEntries int
 
 	// defaultPolicy says whether this server has a password policy that
 	// applies to accounts naming none. 389 DS keeps one in cn=config. The
@@ -101,6 +96,14 @@ type server struct {
 
 	lockAttr  string
 	lockValue string
+
+	// lockPolicy is the policy entry an account must name for a lock written
+	// by an administrator to be enforced, where the server needs one. The
+	// ppolicy overlay ignores pwdAccountLockedTime on an account no policy
+	// with pwdLockout TRUE applies to -- measured on the harness -- and this
+	// OpenLDAP has no default (see defaultPolicy). 389 DS enforces
+	// nsAccountLock on any entry, so it names none.
+	lockPolicy string
 
 	// configWriteDN, configWriteAttr and configWriteValue name a harmless,
 	// restorable setting in this server's configuration.
@@ -167,10 +170,9 @@ var servers = []server{
 		restrictedPW: "alder-service",
 		hiddenDN:     "ou=services,dc=alder,dc=test",
 
-		policyEntries: 3,
-
-		lockAttr:  "pwdAccountLockedTime",
-		lockValue: "20260101000000Z",
+		lockAttr:   "pwdAccountLockedTime",
+		lockValue:  "20260101000000Z",
+		lockPolicy: "cn=default,ou=policies,dc=alder,dc=test",
 
 		configWriteDN:    "cn=config",
 		configWriteAttr:  "olcIdleTimeout",
@@ -193,7 +195,6 @@ var servers = []server{
 		restrictedPW: "alder-service",
 		hiddenDN:     "ou=services,dc=alder,dc=test",
 
-		policyEntries: 1,
 		defaultPolicy: true,
 
 		lockAttr:  "nsAccountLock",
@@ -2926,32 +2927,28 @@ func TestInventoryAssumptionsHold(t *testing.T) {
 			t.Errorf("%s: userPassword is not sensitive, so an inventory of it would be a list of secrets", s.name)
 		}
 
-		// 3. The counts themselves agree across vendors.
-		base, parseErr := dn.Parse(suffix)
-		if parseErr != nil {
-			t.Fatal(parseErr)
-		}
-		res, searchErr := sess.Search(ctx(t), directory.SearchRequest{
-			BaseDN:     base,
-			Scope:      directory.ScopeSubtree,
-			Filter:     filter.Present("objectClass"),
-			Attributes: []string{attribute},
-			Limit:      1000,
-			PageSize:   100,
-		})
-		if searchErr != nil {
-			t.Fatalf("%s: searching the subtree: %v", s.name, searchErr)
-		}
-		if res.Truncated {
-			t.Fatalf("%s: the subtree search truncated, so these counts are not the whole answer", s.name)
-		}
+		// 3. The counts themselves agree across vendors, over a paged subtree
+		// search of each seeded branch: the fixtures, and not whatever else
+		// is below the suffix, which once pushed one whole-suffix search past
+		// its bound of a thousand.
+		res := &directory.SearchResult{Entries: searchSeeded(t, sess, []string{attribute})}
+
+		// Only the seeded fixtures are counted. The suffix is shared -- other
+		// tests, and people, add entries below it -- and a count of everything
+		// there failed whenever anyone had added an OU. Each server's own
+		// password policy entries are not seed data either.
+		seeded := seededDNs(t)
 
 		// The tally, as the feature computes it: an entry counts once per
 		// distinct value it holds, and holding one value twice is still one
 		// entry.
 		perValue := map[string]int{}
-		withValue := 0
+		withValue, examined := 0, 0
 		for _, e := range res.Entries {
+			if !seeded[e.DN.Key()] {
+				continue
+			}
+			examined++
 			values := e.Get(attribute)
 			if len(values) == 0 {
 				continue
@@ -2966,12 +2963,8 @@ func TestInventoryAssumptionsHold(t *testing.T) {
 			}
 		}
 
-		// The data is identical on both servers; the count is not, because
-		// each carries its own password policy objects. What has to match is
-		// the tally below, which is what the feature answers.
-		if want := wantExamined + s.policyEntries; len(res.Entries) != want {
-			t.Errorf("%s examined %d entries, want %d (%d seeded, %d this server's own policy)",
-				s.name, len(res.Entries), want, wantExamined, s.policyEntries)
+		if examined != wantExamined || len(seeded) != wantExamined {
+			t.Errorf("%s holds %d of the %d seeded entries, want all %d", s.name, examined, len(seeded), wantExamined)
 		}
 		if withValue != wantWithValue {
 			t.Errorf("%s: %d entries hold %s, want %d", s.name, withValue, attribute, wantWithValue)
@@ -2985,8 +2978,43 @@ func TestInventoryAssumptionsHold(t *testing.T) {
 				s.name, wantLargestValue, got, wantLargestCount)
 		}
 		t.Logf("%s: %d/%d entries hold %s across %d distinct values",
-			s.name, withValue, len(res.Entries), attribute, len(perValue))
+			s.name, withValue, examined, attribute, len(perValue))
 	})
+}
+
+// seededDNs is every entry the harness seeds, read from the seed LDIF itself,
+// keyed by DN.
+func seededDNs(t *testing.T) map[string]bool {
+	t.Helper()
+	out := map[string]bool{}
+	for _, d := range seedRecords(t) {
+		out[d.Key()] = true
+	}
+	return out
+}
+
+// seedRecords is the DN of every record in the seed LDIF.
+func seedRecords(t *testing.T) []dn.DN {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join("..", "compose", "seed", "*.ldif"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("finding the seed LDIF: %v (%d files)", err, len(files))
+	}
+	var out []dn.DN
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("reading %s: %v", f, err)
+		}
+		records, err := ldif.Unmarshal(raw)
+		if err != nil {
+			t.Fatalf("parsing %s: %v", f, err)
+		}
+		for _, r := range records {
+			out = append(out, r.DN)
+		}
+	}
+	return out
 }
 
 // --- the delegated bind -----------------------------------------------------
@@ -3016,30 +3044,72 @@ func hiddenEntries() []string {
 	}
 }
 
-// dnSetUnder returns every DN the session can see below the suffix.
+// dnSetUnder returns every seeded DN the session can see below the suffix.
+// Only the fixtures: what other tests and people add beside them would change
+// both counts, and used to push the search past its bound.
 func dnSetUnder(t *testing.T, sess directory.Session) map[string]bool {
 	t.Helper()
-	base, err := dn.Parse(suffix)
+	out := map[string]bool{}
+	for _, e := range searchSeeded(t, sess, []string{"1.1"}) {
+		out[strings.ToLower(e.DN.String())] = true
+	}
+	return out
+}
+
+// seededBranches is the seeded entries directly below the suffix. Searching
+// each of them, rather than the whole suffix, keeps what other tests and
+// people add beside the fixtures -- a scratch OU of twelve hundred children,
+// say -- out of a bounded search.
+func seededBranches(t *testing.T) []dn.DN {
+	t.Helper()
+	root, err := dn.Parse(suffix)
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := sess.Search(ctx(t), directory.SearchRequest{
-		BaseDN:     base,
-		Scope:      directory.ScopeSubtree,
-		Filter:     filter.Present("objectClass"),
-		Attributes: []string{"1.1"},
-		Limit:      1000,
-		PageSize:   100,
-	})
+	var out []dn.DN
+	for _, f := range seedRecords(t) {
+		if f.IsChildOf(root) && !slices.ContainsFunc(out, f.Equal) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// searchSeeded is a paged search of the suffix entry and of each seeded
+// branch, in that order, keeping only the seeded entries, in the order the
+// server returned them. A truncation fails the test: a partial answer is not
+// the fixtures.
+func searchSeeded(t *testing.T, sess directory.Session, attrs []string) []*directory.Entry {
+	t.Helper()
+	root, err := dn.Parse(suffix)
 	if err != nil {
-		t.Fatalf("searching the suffix: %v", err)
+		t.Fatal(err)
 	}
-	if res.Truncated {
-		t.Fatal("the search truncated, so this is not the whole picture")
+	seeded := seededDNs(t)
+	var out []*directory.Entry
+	search := func(base dn.DN, scope directory.Scope) {
+		res, err := sess.Search(ctx(t), directory.SearchRequest{
+			BaseDN: base, Scope: scope, Filter: filter.Present("objectClass"),
+			Attributes: attrs, Limit: directory.MaxResults, PageSize: 100,
+		})
+		if err != nil {
+			if notFound(err) {
+				return // hidden from this bind, which answers as though absent
+			}
+			t.Fatalf("searching %s: %v", base, err)
+		}
+		if res.Truncated {
+			t.Fatalf("the search of %s truncated, so this is not the whole picture", base)
+		}
+		for _, e := range res.Entries {
+			if seeded[e.DN.Key()] {
+				out = append(out, e)
+			}
+		}
 	}
-	out := map[string]bool{}
-	for _, e := range res.Entries {
-		out[strings.ToLower(e.DN.String())] = true
+	search(root, directory.ScopeBase)
+	for _, b := range seededBranches(t) {
+		search(b, directory.ScopeSubtree)
 	}
 	return out
 }
@@ -3484,26 +3554,11 @@ func TestNumSubordinatesCountsWhatABindCannotSee(t *testing.T) {
 // would mean holding the whole subtree again. This is where that would be found
 // out.
 func TestASubtreeSearchReturnsParentsFirst(t *testing.T) {
-	base, err := dn.Parse(suffix)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	eachServer(t, func(t *testing.T, s server, sess directory.Session) {
-		res, searchErr := sess.Search(ctx(t), directory.SearchRequest{
-			BaseDN:     base,
-			Scope:      directory.ScopeSubtree,
-			Filter:     filter.Present("objectClass"),
-			Attributes: []string{"1.1"},
-			Limit:      1000,
-			PageSize:   100,
-		})
-		if searchErr != nil {
-			t.Fatalf("searching the suffix: %v", searchErr)
-		}
-		if res.Truncated {
-			t.Fatal("the search truncated, so the order of the rest is unknown")
-		}
+		// The fixtures, branch by branch below the suffix entry: the order
+		// of a subtree search is the question, and scoping it to them keeps
+		// what other tests add beside them out of a bounded search.
+		res := &directory.SearchResult{Entries: searchSeeded(t, sess, []string{"1.1"})}
 
 		seen := map[string]bool{}
 		for _, e := range res.Entries {

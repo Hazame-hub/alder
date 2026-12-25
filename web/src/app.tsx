@@ -1,10 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type AnchorHTMLAttributes, type ReactNode, type Ref } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   Database,
   FileUp,
   Camera,
+  ChevronDown,
   ClipboardCheck,
   Package,
   FolderTree,
@@ -12,7 +13,9 @@ import {
   Layers,
   ListChecks,
   Loader2,
+  Lock,
   LogOut,
+  Menu,
   Moon,
   Search as SearchIcon,
   ShieldAlert,
@@ -26,7 +29,21 @@ import { cn } from "@/lib/utils";
 import { jumpShortcut } from "@/lib/shortcut";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { TooltipProvider } from "@/components/ui";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  TooltipProvider,
+} from "@/components/ui";
+import { EmptyState } from "@/components/empty-state";
+import { useMediaQuery, wideScreen } from "@/lib/media";
 import { AlderMark } from "@/components/mark";
 import { Toaster } from "@/components/toaster";
 import { ConnectScreen } from "@/features/connect";
@@ -40,11 +57,13 @@ import { SnapshotsPanel } from "@/features/snapshots";
 import { PackagesPanel } from "@/features/packages";
 import { PreflightPanel } from "@/features/preflight";
 import { JumpPalette } from "@/features/palette";
+import { NewFromTemplateHost } from "@/features/template-create";
 import { ChangesetView } from "@/features/changeset";
 import { ObjectListPanel } from "@/features/objects";
 import { ReferenceChip } from "@/features/reference";
 import { OverviewPanel } from "@/features/overview";
-import { isDirectoryView, type AppSearch, type AppView } from "@/lib/route";
+import { isDirectoryView, viewTitles, type AppSearch, type AppView } from "@/lib/route";
+import { toggleTheme, useTheme } from "@/lib/theme";
 import { useChangeset } from "@/lib/changeset";
 import { setNavigator } from "@/lib/navigate";
 import { SourceLink } from "@/components/source-link";
@@ -140,6 +159,19 @@ export function App() {
   return (
     <TooltipProvider delayDuration={300}>
       <Toaster />
+      {/* The first thing Tab reaches, and invisible until it does: the header
+          is fourteen stops long, and nobody should have to walk it on every
+          page. */}
+      <a
+        href="#content"
+        className="sr-only z-[200] rounded-md bg-background px-3 py-2 text-sm font-medium shadow-lg focus:not-sr-only focus:fixed focus:left-3 focus:top-3"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById("content")?.focus();
+        }}
+      >
+        Skip to content
+      </a>
       <div className="flex h-full flex-col">
         <TopBar
           info={info}
@@ -155,60 +187,68 @@ export function App() {
           open={jumpOpen}
           onOpenChange={setJumpOpen}
           onEntry={openEntry}
+          onView={(v) => go({ view: v })}
+          context={{ view, dn: selectedDN, readOnly: info.readOnly === true }}
           onSearch={(filter, base) =>
             go({ view: "search", filter, base, scope: "sub", attrs: undefined, cols: undefined })
           }
         />
 
-        <div className="flex min-h-0 flex-1">
+        {info.readOnly === true ? null : (
+          <NewFromTemplateHost
+            namingContexts={contexts}
+            onCreated={(dn) => openEntry(dn)}
+            onReviewChangeset={() => go({ view: "changeset" })}
+          />
+        )}
+
+        <div id="content" tabIndex={-1} className="flex min-h-0 flex-1 outline-none">
           {view === "overview" ? (
-            <main className="min-w-0 flex-1 overflow-y-auto">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1 overflow-y-auto">
               <OverviewPanel
                 info={info}
                 onBrowse={(dn) => openEntry(dn)}
                 onView={(v) => go({ view: v })}
                 onCompareConfig={() => go({ view: "snapshots", capture: "config" })}
               />
-            </main>
+            </Screen>
           ) : view === "browse" ? (
-            <>
-              <aside className="flex w-72 shrink-0 flex-col border-r border-border">
-                <div className="border-b border-border px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Directory
-                </div>
-                <div className="min-h-0 flex-1 overflow-auto px-1">
-                  <Tree
-                    selectedDN={selectedDN}
-                    onSelect={(dn) => go({ dn, edit: undefined })}
-                  />
-                </div>
-              </aside>
-              <main className="min-w-0 flex-1">
-                {selectedDN ? (
-                  <EntryPanel
-                    dn={selectedDN}
-                    readOnly={info.readOnly === true}
-                    onNavigate={openEntry}
-                    startEditing={openForEdit}
-                    onDeleted={(parent) => go({ dn: parent || undefined, edit: undefined })}
-                    schemaTargets={(info.capabilities?.schemaWrite?.targets ?? []).map(
-                      (t) => t.dn,
-                    )}
-                    onOpenSchema={() => go({ view: "schema" })}
-                    onSearch={(filter, base) =>
-                      go({ view: "search", filter, base, scope: "sub" })
-                    }
-                    onReviewChangeset={() => go({ view: "changeset" })}
-                  />
-                ) : (
-                  <p className="p-8 text-sm text-muted-foreground">
-                    Pick an entry from the tree.
-                  </p>
-                )}
-              </main>
-            </>
+            <BrowseLayout
+              selectedDN={selectedDN}
+              onSelect={(dn) => go({ dn, edit: undefined })}
+            >
+              {selectedDN ? (
+                <EntryPanel
+                  dn={selectedDN}
+                  readOnly={info.readOnly === true}
+                  onNavigate={openEntry}
+                  startEditing={openForEdit}
+                  onDeleted={(parent) => go({ dn: parent || undefined, edit: undefined })}
+                  schemaTargets={(info.capabilities?.schemaWrite?.targets ?? []).map(
+                    (t) => t.dn,
+                  )}
+                  onOpenSchema={() => go({ view: "schema" })}
+                  onSearch={(filter, base) =>
+                    go({ view: "search", filter, base, scope: "sub" })
+                  }
+                  onReviewChangeset={() => go({ view: "changeset" })}
+                />
+              ) : (
+                <EmptyState
+                  title="No entry open"
+                  action={
+                    <Button variant="outline" size="sm" onClick={() => setJumpOpen(true)}>
+                      <SearchIcon />
+                      Jump to an entry
+                    </Button>
+                  }
+                >
+                  Pick an entry from the tree, or jump straight to one by name or DN.
+                </EmptyState>
+              )}
+            </BrowseLayout>
           ) : isDirectoryView(view) ? (
-            <main className="min-w-0 flex-1">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1">
               <ObjectListPanel
                 viewId={view as ObjectViewId}
                 namingContexts={contexts}
@@ -220,13 +260,13 @@ export function App() {
                 onOpenEntry={openEntry}
                 onReviewChangeset={() => go({ view: "changeset" })}
               />
-            </main>
+            </Screen>
           ) : view === "schema" ? (
-            <main className="min-w-0 flex-1">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1">
               <SchemaBrowser initialQuery={search.find} />
-            </main>
+            </Screen>
           ) : view === "search" ? (
-            <main className="min-w-0 flex-1">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1">
               <SearchPanel
                 base={search.base ?? searchBaseFor(info, selectedDN)}
                 scope={search.scope ?? "sub"}
@@ -240,28 +280,28 @@ export function App() {
                 onOpenEntry={openEntry}
                 onReviewChangeset={() => go({ view: "changeset" })}
               />
-            </main>
+            </Screen>
           ) : view === "changeset" ? (
-            <main className="min-w-0 flex-1 overflow-y-auto">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1 overflow-y-auto">
               <ChangesetView onBrowse={openEntry} />
-            </main>
+            </Screen>
           ) : view === "snapshots" ? (
-            <main className="min-w-0 flex-1 overflow-y-auto">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1 overflow-y-auto">
               <SnapshotsPanel
                 onReviewChangeset={() => go({ view: "changeset" })}
                 openWith={search.capture}
               />
-            </main>
+            </Screen>
           ) : view === "packages" ? (
-            <main className="min-w-0 flex-1 overflow-y-auto">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1 overflow-y-auto">
               <PackagesPanel onReviewChangeset={() => go({ view: "changeset" })} />
-            </main>
+            </Screen>
           ) : view === "preflight" ? (
-            <main className="min-w-0 flex-1 overflow-y-auto">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1 overflow-y-auto">
               <PreflightPanel />
-            </main>
+            </Screen>
           ) : (
-            <main className="min-w-0 flex-1 overflow-y-auto">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1 overflow-y-auto">
               <ImportPanel
                 onReviewChangeset={() => go({ view: "changeset" })}
                 onBrowse={(dn) => openEntry(dn)}
@@ -270,11 +310,33 @@ export function App() {
                   go({ dn: undefined, ...searchLocation(saved) });
                 }}
               />
-            </main>
+            </Screen>
           )}
         </div>
       </div>
     </TooltipProvider>
+  );
+}
+
+/**
+ * The screen's landmark, with the one h1 a screen reader's heading outline
+ * starts from. Hidden, because every screen already shows its own title
+ * under it; what was missing was the level, not the words.
+ */
+function Screen({
+  title,
+  className,
+  children,
+}: {
+  title: string;
+  className: string;
+  children: ReactNode;
+}) {
+  return (
+    <main className={className}>
+      <h1 className="sr-only">{title}</h1>
+      {children}
+    </main>
   );
 }
 
@@ -308,19 +370,26 @@ function ViewLink({
   onView,
   className,
   children,
+  onClick,
+  ...rest
 }: {
   view: AppView;
   current: boolean;
   onView: (v: AppView) => void;
   className: string;
   children: ReactNode;
-}) {
+  // The rest is for a menu that renders this as its item (Radix asChild),
+  // which hands down a role, a tab index, key handlers and a ref.
+  ref?: Ref<HTMLAnchorElement>;
+} & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href" | "className" | "children">) {
   return (
     <a
+      {...rest}
       href={`?view=${view}`}
       aria-current={current ? "page" : undefined}
       className={className}
       onClick={(e) => {
+        onClick?.(e);
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
         onView(view);
@@ -345,7 +414,10 @@ function DirectoryNav({
     ["organizationalUnits", "Organizational units", Database],
   ];
   return (
-    <nav className="flex shrink-0 items-center gap-0.5 border-b border-border px-3 py-1">
+    <nav
+      aria-label="Directory pages"
+      className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border px-3 py-1"
+    >
       {pages.map(([id, label, Icon]) => (
         <ViewLink
           key={id}
@@ -353,7 +425,7 @@ function DirectoryNav({
           current={view === id}
           onView={onView}
           className={cn(
-            "flex items-center gap-1.5 rounded-md px-2.5 py-1 text-sm transition-colors",
+            "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-sm transition-colors",
             view === id
               ? "bg-accent font-medium text-accent-foreground"
               : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -386,13 +458,22 @@ export function JumpButton({ onClick }: { onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="ml-auto flex w-56 items-center gap-2 rounded-md border border-border bg-background/60 px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
+      aria-label="Jump to…"
+      // A size container: what it shows follows the room the header leaves
+      // it, not the viewport. With a reference attached the two pills take
+      // most of a 1280-pixel header, and a viewport breakpoint drew the key
+      // hint over the connection pill; measured against its own width the
+      // label and the hint step aside and the icon stays.
+      className="@container ml-auto flex min-w-9 flex-1 items-center overflow-hidden rounded-md border border-border bg-background/60 px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground sm:max-w-56"
     >
-      <SearchIcon className="size-4 shrink-0" />
-      <span className="truncate">Jump to…</span>
-      <kbd className="ml-auto rounded border border-border px-1.5 py-0.5 font-sans text-[11px] leading-none text-muted-foreground">
-        {jumpShortcut()}
-      </kbd>
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <SearchIcon className="size-4 shrink-0" />
+        {/* The label stays the accessible name when only the icon shows. */}
+        <span className="hidden truncate @[6.5rem]:inline">Jump to…</span>
+        <kbd className="ml-auto hidden shrink-0 whitespace-nowrap rounded border border-border px-1.5 py-0.5 font-sans text-[11px] leading-none text-muted-foreground @[10.5rem]:inline">
+          {jumpShortcut()}
+        </kbd>
+      </span>
     </button>
   );
 }
@@ -454,15 +535,7 @@ function TopBar({
   onJump: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [dark, setDark] = useState(
-    () =>
-      document.documentElement.classList.contains("dark") ||
-      window.matchMedia("(prefers-color-scheme: dark)").matches,
-  );
-
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", dark);
-  }, [dark]);
+  const dark = useTheme() === "dark";
 
   /**
    * Let go of the session.
@@ -502,97 +575,321 @@ function TopBar({
   });
 
   const staged = useChangeset();
+  const [drawer, setDrawer] = useState(false);
 
-  const tabs: [AppView, string, typeof Database][] = [
-    ["overview", "Overview", Gauge],
-    ["browse", "Directory", Database],
-    ["search", "Search", SearchIcon],
-    ["schema", "Schema", Layers],
-    ["changeset", "Changeset", ListChecks],
-    ["import", "Import", FileUp],
-    ["snapshots", "Snapshots & drift", Camera],
-    ["packages", "Packages", Package],
-    ["preflight", "Preflight", ClipboardCheck],
-  ];
+  const isCurrent = (id: AppView) => (id === "browse" ? isDirectoryView(view) : view === id);
+  const toolCurrent = toolTabs.find(([id]) => view === id);
+  const changesetBadge =
+    staged.length > 0 ? (
+      <Badge variant="success" className="ml-0.5 px-1.5 tabular-nums">
+        {staged.length}
+      </Badge>
+    ) : null;
 
   return (
-    <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-3 py-2">
-      <div className="flex items-center gap-2">
+    <header className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
+      {/* Below lg the destinations are in a drawer: nine of them need about
+          940 pixels, and on a phone they pushed every screen sideways. */}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="lg:hidden"
+        aria-label="Open the menu"
+        aria-haspopup="dialog"
+        aria-expanded={drawer}
+        onClick={() => setDrawer(true)}
+      >
+        <Menu />
+      </Button>
+      <div className="flex shrink-0 items-center gap-2">
         <AlderMark className="size-6" />
         <span className="font-semibold tracking-tight">Alder</span>
       </div>
 
-      <nav className="flex items-center gap-0.5">
-        {tabs.map(([id, label, Icon]) => (
+      {/*
+        Five destinations as links, and the four migration tools behind one
+        menu. Each tool is still a link inside it, marked aria-current when it
+        is the page you are on, and the menu button says which one that is.
+      */}
+      <nav aria-label="Main" className="hidden shrink-0 items-center gap-0.5 lg:flex">
+        {mainTabs.map(([id, label, Icon]) => (
           <ViewLink
             key={id}
             view={id}
-            current={id === "browse" ? isDirectoryView(view) : view === id}
+            current={isCurrent(id)}
             onView={onView}
-            className={cn(
-              "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm transition-colors",
-              (id === "browse" ? isDirectoryView(view) : view === id)
-                ? "bg-accent font-medium text-accent-foreground"
-                : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-            )}
+            className={tabClass(isCurrent(id))}
           >
-            <Icon className="size-4" />
+            <Icon className="hidden size-4 2xl:block" />
             {label}
-            {id === "changeset" && staged.length > 0 ? (
-              <Badge variant="success" className="ml-0.5 px-1.5 tabular-nums">
-                {staged.length}
-              </Badge>
-            ) : null}
+            {id === "changeset" ? changesetBadge : null}
           </ViewLink>
         ))}
+        <DropdownMenu>
+          <DropdownMenuTrigger className={cn(tabClass(toolCurrent !== undefined), "outline-none focus-visible:ring-2 focus-visible:ring-ring")}>
+            {toolCurrent ? toolCurrent[1] : "Tools"}
+            <ChevronDown className="size-3.5 opacity-60" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            {toolTabs.map(([id, label, Icon]) => (
+              <DropdownMenuItem key={id} asChild>
+                <ViewLink view={id} current={view === id} onView={onView} className={cn(view === id && "font-medium")}>
+                  <Icon />
+                  {label}
+                </ViewLink>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </nav>
 
       <JumpButton onClick={onJump} />
 
-      <div className="flex items-center gap-2">
-        {info.readOnly ? <Badge variant="outline">read-only</Badge> : null}
-        {/* Plaintext has no certificate to verify: "unverified TLS" read like a
-            self-signed certificate and understated the risk. */}
-        {info.tls === "plaintext" ? (
-          <Badge variant="destructive" className="gap-1">
-            <ShieldAlert className="size-3" />
-            unencrypted
-          </Badge>
-        ) : info.verified === false ? (
-          <Badge variant="destructive" className="gap-1">
-            <ShieldAlert className="size-3" />
-            unverified TLS
-          </Badge>
-        ) : null}
+      <div className="flex min-w-0 items-center gap-1.5">
         <DirectoryHealth onReconnect={() => disconnect.mutate()} />
-        <div className="hidden text-right text-xs leading-tight sm:block">
-          <div className="font-dn">
-            {safeText(info.host)}:{info.port}
-          </div>
-          <div className="text-muted-foreground">
-            {info.bindDn ? (
-              <span className="font-dn">{safeText(info.bindDn)}</span>
-            ) : (
-              "anonymous"
-            )}
-            {info.vendorName ? ` · ${info.vendorName}` : ""}
-          </div>
+        <ConnectionPill info={info} className="hidden md:flex" />
+        <ConnectionPill info={info} compact className="md:hidden" />
+        <div className="hidden xl:block">
+          <ReferenceChip session={info} />
         </div>
-        <ReferenceChip session={info} />
         <Button
           variant="ghost"
           size="icon-sm"
-          onClick={() => setDark((d) => !d)}
+          className="hidden sm:inline-flex"
+          onClick={toggleTheme}
           aria-label={dark ? "Switch to light" : "Switch to dark"}
         >
           {dark ? <Sun /> : <Moon />}
         </Button>
-        <SourceLink />
-        <Button variant="ghost" size="sm" onClick={() => disconnect.mutate()}>
+        <div className="hidden sm:block">
+          <SourceLink />
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="hidden md:inline-flex"
+          aria-label="Disconnect"
+          title="Disconnect"
+          onClick={() => disconnect.mutate()}
+        >
           <LogOut />
-          Disconnect
+          <span className="hidden 2xl:inline">Disconnect</span>
         </Button>
       </div>
+
+      <Dialog open={drawer} onOpenChange={setDrawer}>
+        <DialogContent className={drawerClass}>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <AlderMark className="size-5" />
+              Alder
+            </DialogTitle>
+            <DialogDescription className="sr-only">
+              Destinations, and the connection this tab is using.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-4">
+            <nav aria-label="Main" className="flex flex-col gap-0.5">
+              {[...mainTabs, ...toolTabs].map(([id, label, Icon]) => (
+                <ViewLink
+                  key={id}
+                  view={id}
+                  current={isCurrent(id)}
+                  onView={(v) => {
+                    setDrawer(false);
+                    onView(v);
+                  }}
+                  className={cn(tabClass(isCurrent(id)), "py-2")}
+                >
+                  <Icon className="size-4" />
+                  {label}
+                  {id === "changeset" ? changesetBadge : null}
+                </ViewLink>
+              ))}
+            </nav>
+            <div className="space-y-3 border-t border-border pt-4">
+              <ConnectionPill info={info} className="w-full max-w-none" />
+              <ReferenceChip session={info} />
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="outline" size="sm" onClick={toggleTheme}>
+                  {dark ? <Sun /> : <Moon />}
+                  {dark ? "Light theme" : "Dark theme"}
+                </Button>
+                <SourceLink />
+              </div>
+              <Button variant="outline" size="sm" onClick={() => disconnect.mutate()}>
+                <LogOut />
+                Disconnect
+              </Button>
+            </div>
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
     </header>
+  );
+}
+
+const mainTabs: [AppView, string, typeof Database][] = [
+  ["overview", "Overview", Gauge],
+  ["browse", "Directory", Database],
+  ["search", "Search", SearchIcon],
+  ["schema", "Schema", Layers],
+  ["changeset", "Changeset", ListChecks],
+];
+
+/** The migration tools, which share one menu in the header. */
+const toolTabs: [AppView, string, typeof Database][] = [
+  ["import", "Import", FileUp],
+  ["snapshots", "Snapshots & drift", Camera],
+  ["packages", "Packages", Package],
+  ["preflight", "Preflight", ClipboardCheck],
+];
+
+function tabClass(current: boolean): string {
+  return cn(
+    "flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm transition-colors",
+    current
+      ? "bg-accent font-medium text-accent-foreground"
+      : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+  );
+}
+
+/** A dialog drawn as a panel down the left edge, for the menu and the tree. */
+const drawerClass =
+  "left-0 top-0 h-dvh max-h-none w-80 max-w-[88vw] translate-x-0 translate-y-0 rounded-none border-y-0 border-l-0";
+
+/**
+ * Which server, as whom, and how safely, in one place.
+ *
+ * These were four things in the header: a badge for the transport, a badge
+ * for read-only, and two lines of small grey text for the host and the bind
+ * DN that wrapped under the tabs. Together they answer one question -- what
+ * is this tab connected to -- so they are one pill, coloured by the part that
+ * can hurt you. Plaintext has no certificate to verify, so it says
+ * "unencrypted" rather than "unverified TLS", which read like a self-signed
+ * certificate and understated the risk.
+ */
+export function ConnectionPill({
+  info,
+  className,
+  compact = false,
+}: {
+  info: SessionInfo;
+  className?: string;
+  /** Only the lock and the transport, for a phone's header. The drawer has the rest. */
+  compact?: boolean;
+}) {
+  const unsafe = info.tls === "plaintext" || info.verified === false;
+  const transport =
+    info.tls === "plaintext"
+      ? "unencrypted"
+      : info.verified === false
+        ? "unverified TLS"
+        : info.tls === "starttls"
+          ? "StartTLS"
+          : "TLS";
+  const who = info.bindDn ? safeText(info.bindDn) : "anonymous";
+  const server = `${safeText(info.host ?? "")}:${info.port ?? ""}`;
+  const Icon = unsafe ? ShieldAlert : Lock;
+  return (
+    <div
+      className={cn(
+        "flex min-w-0 max-w-[16rem] shrink items-center gap-1.5 rounded-full 2xl:max-w-[24rem] border px-2.5 py-1 text-xs",
+        unsafe ? "border-destructive/50 bg-destructive/10" : "border-border bg-muted/40",
+        className,
+      )}
+      title={`${server} · bound as ${who}${info.vendorName ? ` · ${info.vendorName}` : ""} · ${transport}${info.readOnly ? " · read-only" : ""}`}
+      data-testid="connection-pill"
+    >
+      <Icon className={cn("size-3.5 shrink-0", unsafe ? "text-destructive" : "text-success")} />
+      {compact ? null : (
+        <>
+          <span className="shrink-0 font-dn">{server}</span>
+          <span className="min-w-0 truncate font-dn text-muted-foreground">{who}</span>
+        </>
+      )}
+      <span
+        className={cn(
+          "shrink-0 rounded-full px-1.5 font-medium",
+          unsafe ? "bg-destructive text-destructive-foreground" : "bg-success/15 text-success",
+        )}
+      >
+        {transport}
+      </span>
+      {info.readOnly && !compact ? (
+        <span className="shrink-0 rounded-full border border-border px-1.5">read-only</span>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The tree and the open entry: side by side where there is room, and below
+ * lg the tree becomes a drawer opened from a bar over the entry. On a phone
+ * the fixed 288 pixel column left the attribute table so little room that
+ * "organizationalPerson" wrapped one letter to a line.
+ */
+function BrowseLayout({
+  selectedDN,
+  onSelect,
+  children,
+}: {
+  selectedDN: string | null;
+  onSelect: (dn: string) => void;
+  children: ReactNode;
+}) {
+  const wide = useMediaQuery(wideScreen);
+  const [open, setOpen] = useState(false);
+
+  if (wide) {
+    return (
+      <>
+        <aside className="flex w-64 shrink-0 flex-col border-r border-border xl:w-72">
+          <div className="border-b border-border px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Directory
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto px-1">
+            <Tree selectedDN={selectedDN} onSelect={onSelect} />
+          </div>
+        </aside>
+        <main className="min-w-0 flex-1">
+          <h1 className="sr-only">Directory</h1>
+          {children}
+        </main>
+      </>
+    );
+  }
+
+  return (
+    <main className="flex min-w-0 flex-1 flex-col">
+      <h1 className="sr-only">Directory</h1>
+      <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5">
+        <Button variant="outline" size="sm" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+          <FolderTree />
+          Tree
+        </Button>
+        {selectedDN ? (
+          <span className="min-w-0 truncate font-dn text-xs text-muted-foreground">{safeText(selectedDN)}</span>
+        ) : null}
+      </div>
+      <div className="min-h-0 flex-1">{children}</div>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className={drawerClass}>
+          <DialogHeader>
+            <DialogTitle>Directory</DialogTitle>
+            <DialogDescription>Pick an entry to open it.</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="px-1 py-2">
+            <Tree
+              selectedDN={selectedDN}
+              onSelect={(dn) => {
+                setOpen(false);
+                onSelect(dn);
+              }}
+            />
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
+    </main>
   );
 }

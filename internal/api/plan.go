@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -97,7 +98,8 @@ func (s *Server) planProposals(ctx context.Context, sess *session.Session, propo
 	sch, _ := sess.Conn.Schema(ctx)
 
 	computed, err := s.planner.ForSession(sessionScope(sess)).ComputeProposals(ctx, planReader{sess.Conn}, sch, proposals,
-		plan.Options{MembershipAttributes: membershipAttrs, SchemaLocator: schemaLocator(sess.Conn.Capabilities())})
+		plan.Options{MembershipAttributes: membershipAttrs, SchemaLocator: schemaLocator(sess.Conn.Capabilities()),
+			NamingContexts: namingContextDNs(sess.Conn.Capabilities())})
 	if err != nil {
 		return Plan{}, err
 	}
@@ -593,6 +595,91 @@ func (s *Server) referenceImpact(
 		}
 	}
 
+	// The posixGroups naming a subject by login, which a DN search never
+	// finds: the same lookup /references makes (memberUidTerms), for the
+	// subjects whose login stops naming anybody -- a delete, or a rename that
+	// changes the uid in the RDN and drops the old one.
+	items := make(map[int]plan.Item, len(computed.Items))
+	for _, item := range computed.Items {
+		items[item.Index] = item
+	}
+	for _, key := range order {
+		b := batches[key]
+		byLogin := map[string][]int{}
+		uidAttr := ""
+		// One cheap question first: a naming context with no memberUid at all
+		// costs one search here, not a read per deleted entry.
+		if at := sch.AttributeType("memberUid"); at == nil {
+			break
+		} else if probe, err := conn.Search(ctx, directory.SearchRequest{
+			BaseDN: b.base, Scope: directory.ScopeSubtree, Filter: filter.Present(at.Name()),
+			Attributes: []string{"1.1"}, Limit: 1,
+		}); err != nil {
+			return nil, PlanImpactReferences{}, err
+		} else if len(probe.Entries) == 0 {
+			continue
+		}
+		for _, i := range b.items {
+			if !loginBreaks(items[subjects[i].index]) {
+				continue
+			}
+			attr, uids, err := memberUidTerms(ctx, conn, sch, subjects[i].dn)
+			if err != nil {
+				return nil, PlanImpactReferences{}, err
+			}
+			// Only a subject that has a login names the attribute: a later
+			// entry without one must not blank it for the searches below.
+			if attr != "" {
+				uidAttr = attr
+			}
+			for _, uid := range uids {
+				byLogin[uid] = append(byLogin[uid], i)
+			}
+		}
+		if len(byLogin) == 0 || uidAttr == "" {
+			continue
+		}
+		logins := make([]string, 0, len(byLogin))
+		for uid := range byLogin {
+			logins = append(logins, uid)
+		}
+		sort.Strings(logins)
+		for start := 0; start < len(logins); start += referenceChunk {
+			end := min(start+referenceChunk, len(logins))
+			subs := make([]filter.Filter, 0, end-start)
+			for _, uid := range logins[start:end] {
+				subs = append(subs, filter.Equal(uidAttr, uid))
+			}
+			res, err := searchReferences(ctx, conn, b.base, filter.Or(subs...), []string{uidAttr}, referenceSearchLimit)
+			if err != nil {
+				return nil, PlanImpactReferences{}, err
+			}
+			if res.Truncated {
+				summary.Truncated = true
+			}
+			for _, entry := range res.Entries {
+				for name, values := range entry.Attributes {
+					if foldName(name) != foldName(uidAttr) {
+						continue
+					}
+					for _, raw := range values {
+						for _, i := range byLogin[string(raw)] {
+							if strings.EqualFold(entry.DN.String(), subjects[i].dn.String()) {
+								continue
+							}
+							id := strings.ToLower(entry.DN.String()) + "|" + strings.ToLower(name) + "|login:" + string(raw)
+							if seen[id] {
+								continue
+							}
+							seen[id] = true
+							refs = append(refs, found{referrer: entry.DN, attr: name, value: string(raw), subject: i})
+						}
+					}
+				}
+			}
+		}
+	}
+
 	resolved := resolvedReferences(computed)
 	perItem := map[int]*PlanReferenceImpact{}
 	byAttr := map[int]map[string]int{}
@@ -657,9 +744,15 @@ func resolvedReferences(computed plan.Plan) func(referrer dn.DN, attr, value str
 		if deleted[key] {
 			return true
 		}
-		want, ok := referenceKey(value)
-		if !ok {
-			return false
+		// A DN compares as a DN; a login (memberUid) byte for byte, as
+		// caseExactIA5Match compares it.
+		want, isDN := referenceKey(value)
+		same := func(v []byte) bool {
+			if !isDN {
+				return string(v) == value
+			}
+			got, ok := referenceKey(string(v))
+			return ok && got == want
 		}
 		for _, m := range mods[key] {
 			if !strings.EqualFold(schema.BaseName(m.Name), schema.BaseName(attr)) {
@@ -671,14 +764,14 @@ func resolvedReferences(computed plan.Plan) func(referrer dn.DN, attr, value str
 					return true
 				}
 				for _, v := range m.Values {
-					if got, ok := referenceKey(string(v)); ok && got == want {
+					if same(v) {
 						return true
 					}
 				}
 			case directory.ModReplace:
 				kept := false
 				for _, v := range m.Values {
-					if got, ok := referenceKey(string(v)); ok && got == want {
+					if same(v) {
 						kept = true
 					}
 				}
@@ -715,6 +808,19 @@ func referenceKey(value string) (string, bool) {
 // driver has it, which is how a delete that the directory would refuse is
 // reported as a conflict instead of being attempted.
 type planReader struct{ conn directory.Session }
+
+// namingContextDNs is the server's suffixes as DNs, for the plan's missing
+// parent check. One that does not parse is left out: it can only make that
+// check stricter about an add nobody would make.
+func namingContextDNs(caps directory.Capabilities) []dn.DN {
+	out := make([]dn.DN, 0, len(caps.NamingContexts))
+	for _, nc := range caps.NamingContexts {
+		if d, err := dn.Parse(nc); err == nil {
+			out = append(out, d)
+		}
+	}
+	return out
+}
 
 func (p planReader) Read(ctx context.Context, target dn.DN, attrs []string) (*directory.Entry, error) {
 	return p.conn.Read(ctx, target, attrs)
@@ -771,6 +877,25 @@ func sessionScope(sess *session.Session) []byte {
 type verifiedRead struct {
 	entry *directory.Entry
 	attrs []string
+	// guard is how the change goes on the wire so that the directory itself
+	// refuses it if the entry moves after this check. See plan.GuardFor.
+	guard plan.Guard
+}
+
+// withoutAttribute is a shallow copy of an entry without one attribute.
+func withoutAttribute(e *directory.Entry, name string) *directory.Entry {
+	out := directory.NewEntry(e.DN)
+	for _, k := range e.Order {
+		if !strings.EqualFold(k, name) {
+			out.Set(k, e.Attributes[k])
+		}
+	}
+	for k, v := range e.Attributes {
+		if _, ok := out.Attributes[k]; !ok && !strings.EqualFold(k, name) {
+			out.Set(k, v)
+		}
+	}
+	return out
 }
 
 // checkPlannedChanges also re-checks every expectation, refuses one that
@@ -820,6 +945,9 @@ func (s *Server) checkPlannedChanges(
 
 	var stale, mismatched []ErrorAffected
 	planner := s.planner.ForSession(sessionScope(sess))
+	caps := sess.Conn.Capabilities()
+	_, asserting := sess.Conn.(directory.AssertingApplier)
+	asserting = asserting && caps.Assertion
 	reads = make([]*verifiedRead, len(requests))
 	for i, req := range requests {
 		if req.Baseline == nil || *req.Baseline == "" {
@@ -829,11 +957,42 @@ func (s *Server) checkPlannedChanges(
 		if extra != nil {
 			more = extra(records[i])
 		}
+		// Only an entry of the data gets a guard. The schema and the
+		// configuration are written through their own targets, whose values
+		// a deletion by value would have to match the way the server stores
+		// them, and they are not what two administrators race on.
+		guarded := targetKind(caps, records[i].DN) == PlanTargetData
+		// The change sequence number is read in the same read the baseline
+		// is checked against, never separately: read afterwards, it could
+		// describe a change made after the check, and asserting it would
+		// then let exactly that change be overwritten.
+		version := guarded && asserting && !slices.ContainsFunc(more, func(a string) bool {
+			return strings.EqualFold(a, plan.ChangeVersionAttribute)
+		})
+		if version {
+			more = append(slices.Clone(more), plan.ChangeVersionAttribute)
+		}
 		live, read, verifyErr := planner.VerifyRead(ctx, planReader{sess.Conn}, sch, records[i],
 			plan.Baseline(*req.Baseline), expects[i], more)
 		switch {
 		case verifyErr == nil:
-			reads[i] = &verifiedRead{entry: live, attrs: read}
+			v := &verifiedRead{entry: live, attrs: read, guard: plan.Guard{Record: records[i]}}
+			if guarded {
+				guardSchema := sch
+				if guardSchema == nil && records[i].Type == directory.ChangeModify {
+					// Cached by the driver; only an expectation needed it
+					// before, and a self-checking modify needs it to know
+					// which values can be deleted by value.
+					guardSchema, _ = sess.Conn.Schema(ctx)
+				}
+				v.guard = plan.GuardFor(records[i], live, guardSchema, asserting)
+			}
+			if version && live != nil {
+				// Read for the guard alone: nothing downstream -- a recovery
+				// bundle derived from this read, say -- should carry it.
+				v.entry = withoutAttribute(live, plan.ChangeVersionAttribute)
+			}
+			reads[i] = v
 		case plan.IsMismatch(verifyErr):
 			mismatched = append(mismatched, ErrorAffected{Index: i, Dn: records[i].DN.String()})
 		case plan.IsStale(verifyErr):
@@ -855,17 +1014,58 @@ func (s *Server) checkPlannedChanges(
 			Affected: &mismatched,
 		}, fiber.StatusBadRequest, nil, nil
 	case len(stale) > 0:
-		return &Error{
-			// conflict, as in 1.4, so a client switching on it keeps working;
-			// the precision rides in cause.
-			Error:   ErrorErrorConflict,
-			Cause:   ptr(ErrorCausePlanStale),
-			Message: "The directory has changed since this was planned, so nothing was applied.",
-			Detail: ptr(fmt.Sprintf("%d change(s) depended on something that has since been changed "+
-				"by somebody else, starting with change %d (%s). Plan again to see what these "+
-				"changes would do now.", len(stale), stale[0].Index+1, stale[0].Dn)),
-			Affected: &stale,
-		}, fiber.StatusConflict, nil, nil
+		return staleRefusal(stale), fiber.StatusConflict, nil, nil
 	}
 	return nil, 0, reads, nil
+}
+
+// staleRefusal is the answer to a plan whose baseline no longer holds, whether
+// the check before the first write found it or the directory refused a write
+// for it.
+func staleRefusal(stale []ErrorAffected) *Error {
+	return &Error{
+		// conflict, as in 1.4, so a client switching on it keeps working;
+		// the precision rides in cause.
+		Error:   ErrorErrorConflict,
+		Cause:   ptr(ErrorCausePlanStale),
+		Message: "The directory has changed since this was planned, so nothing was applied.",
+		Detail: ptr(fmt.Sprintf("%d change(s) depended on something that has since been changed "+
+			"by somebody else, starting with change %d (%s). Plan again to see what these "+
+			"changes would do now.", len(stale), stale[0].Index+1, stale[0].Dn)),
+		Affected: &stale,
+	}
+}
+
+// loginBreaks reports whether a planned change leaves the groups that name its
+// entry by login (memberUid) naming nobody: a delete, or a rename that changes
+// a uid naming value and drops the old one. A move, or a rename that keeps
+// the uid, leaves the login where it was.
+func loginBreaks(item plan.Item) bool {
+	switch item.Action {
+	case plan.ActionDelete:
+		return true
+	case plan.ActionRename:
+		if !item.Record.DeleteOldRDN {
+			return false
+		}
+		target, err := item.Record.Target()
+		if err != nil {
+			return false
+		}
+		for _, old := range item.DN.RDN() {
+			if foldName(old.Type) != "uid" {
+				continue
+			}
+			kept := false
+			for _, ava := range target.RDN() {
+				if foldName(ava.Type) == "uid" && ava.Value == old.Value {
+					kept = true
+				}
+			}
+			if !kept {
+				return true
+			}
+		}
+	}
+	return false
 }

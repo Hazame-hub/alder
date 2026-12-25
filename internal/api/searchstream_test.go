@@ -292,3 +292,37 @@ func TestASearchThatFailsMidStreamDoesNotLookComplete(t *testing.T) {
 		t.Error("the abandoned document still claims a truncation, which reads as a short answer")
 	}
 }
+
+// A paging cookie is bytes, not text. Carried as a JSON string, OpenLDAP's
+// counter cookie lost every byte above 0x7f and the next page failed with a
+// protocol error; carried as base64url it comes back exactly.
+func TestABinaryPagingCookieRoundTrips(t *testing.T) {
+	rig := newRig(t, Config{}, &fakeSession{
+		caps: defaultCaps(), sch: testSchema(t),
+		entries: bulkExportEntries(t, 30), pageSize: 10, binaryCookies: true,
+	})
+
+	seen := 0
+	var cookie *string
+	for range 5 {
+		body := strings.TrimSuffix(searchBody(10, 10), "}")
+		if cookie != nil {
+			body += fmt.Sprintf(`,"cookie":%q`, *cookie)
+		}
+		out := decode[SearchResponse](t, postSearch(t, rig, body+"}"))
+		seen += len(out.Entries)
+		cookie = out.Cookie
+		if cookie == nil {
+			break
+		}
+	}
+	if seen != 30 {
+		t.Errorf("%d entries across the pages, want 30", seen)
+	}
+
+	bad := strings.TrimSuffix(searchBody(10, 10), "}") + `,"cookie":"not base64!"}`
+	res := rig.do(t, http.MethodPost, "/api/v1/search", strings.NewReader(bad))
+	if res.Status != http.StatusBadRequest {
+		t.Errorf("a cookie Alder did not issue: %d, want 400", res.Status)
+	}
+}

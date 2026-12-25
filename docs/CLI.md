@@ -5,6 +5,7 @@ commands. The main ones:
 
 | Command | What it does |
 |---|---|
+| `alder get`, `alder search` | Print one entry, or the entries a filter matches, as LDIF or JSON |
 | `alder snapshot` | Capture a subtree as an Alder snapshot file |
 | `alder diff` | Compare two snapshots, or a snapshot and the live directory |
 | `alder plan` | Show what an LDIF document or a set of change requests would do |
@@ -17,6 +18,16 @@ commands. The main ones:
 
 They exist so that the workflow the web interface offers, from snapshot through
 diff and plan to apply, can be run from a shell and from automation.
+
+**Conventions every command follows.** `-o`/`--output` names the file a command
+writes (`get`, `search`, `snapshot`, `replication`, `plan`, `project plan`,
+`sign`, `key generate`, `package create`); for `snapshot`, `replication` and
+`sign`, leaving it out writes to standard output when that is a pipe or a
+file, and is refused at a terminal, while `get` and `search` write to
+standard output without it.
+Every command's `--help` ends with its exit status. `alder completion bash`
+(or `zsh`, `fish`, `powershell`) prints a completion script; for bash,
+`source <(alder completion bash)`.
 
 ---
 
@@ -43,7 +54,8 @@ write to a directory, and it reads LDIF and DNs only through the server's own
 packages, to check an Alder project before anything is sent. A test fails the
 build if the client ever links go-ldap, the driver or the server. **It uses the same server-side Snapshot, Diff,
 Plan and Apply as the web interface**, and with `--json` it writes the server's
-own response as it came.
+own response as it came -- except `get` and `search`, whose `--json` is a
+compact entry model (see [`alder get`, `alder search`](#alder-get-alder-search)).
 
 **It adds its own safety policy around them.** That policy is client-side, and
 it is stricter than the web interface in three places:
@@ -178,7 +190,8 @@ body.
 ## Standard input, standard output, files
 
 - **`-` means standard input** for a document, and standard output for
-  `snapshot --output`. It means the same thing everywhere.
+  `--output` (`snapshot`, `replication`, `sign`, `package create`, `get`,
+  `search`). It means the same thing everywhere.
 - **Standard input can be read once.** Two uses of it in one command, such as
   `diff - -` or `plan - --bind-password-stdin`, are refused before anything is
   read.
@@ -221,16 +234,25 @@ diff(1), where 1 is "they differ", and `plan --detailed-exitcode` follows
 
 ## JSON output
 
-`diff`, `plan`, `apply` and `version` take `--json`. **JSON is the automation
+These take `--json`: `get`, `search`, `diff`, `plan`, `apply`, `preflight`,
+`verify`, `sign`, `version`, `package inspect`, `package validate`,
+`replication compare`, `indexes advise`, and every `project` subcommand
+(`validate`, `plan`, `apply`, `fmt`, `search`). **JSON is the automation
 contract; the human output is not.** The human output may be reworded in any
 release.
 
 | Command | Standard output with `--json` |
 |---|---|
+| `get` | One entry: `{"dn": …, "attributes": {NAME: [VALUE, …]}, "base64": [NAME, …], "withheld": [NAME, …]}` (see [below](#alder-get-alder-search)) |
+| `search` | An array of entries, each as `get` writes one |
 | `diff` | Alder's comparison, exactly as `POST /api/v1/diff` returns it |
 | `plan` | Alder's plan, exactly as `POST /api/v1/plan` returns it |
 | `apply` | `{"plan": <the plan>, "result": <POST /api/v1/changeset/apply's result>, "error": …, "recoveryFile": …}`, each present when there is one |
 | `version` | `{"client": {"version": …}, "server": <GET /api/v1/source>}` |
+| `project validate` | `{"valid": true, "file", "entries", "managed": [BASE, …], "environments": […], "searches": […], "rebase": [{"environment", "from", "to"}]}` |
+| `project fmt` | `{"files": N, "changed": [FILE, …], "written": BOOL}`: the files rewritten, or with `--check` not canonical |
+| `project plan`, `project apply`, `project search` | As [`alder project`](#alder-project) describes |
+| the others | As each command's section describes |
 
 The shapes are the API's, documented in `api/openapi.yaml`. When a command fails
 after its command line was accepted, standard output holds `{"error": …}`
@@ -251,10 +273,64 @@ instead:
     `deletes_not_allowed`, `plan_not_applicable`, `partially_applied`,
     `apply_refused`, `outcome_unknown`, `origin_mismatch`;
   - selecting differences: `selection_not_found`, `selection_not_applicable`,
-    `selection_blocked`, `deletion_not_selected`, `not_a_deletion`.
+    `selection_blocked`, `deletion_not_selected`, `not_a_deletion`;
+  - reading: `not_found` (no entry at the DN or base), `incomplete_export`,
+    `incomplete_search`;
+  - a server started with `--read-only`: `read_only`;
+  - projects: `project_invalid`, whose document also carries `problems`, each
+    `{"file", "line", "message"}`.
 
 JSON output never contains terminal formatting. The client prints no colour at
 all.
+
+---
+
+## `alder get`, `alder search`
+
+```sh
+alder get uid=alice,ou=people,dc=example,dc=com
+alder get uid=alice,ou=people,dc=example,dc=com --attributes cn,mail --json | jq -r '.attributes.mail[0]'
+alder search '(objectClass=groupOfNames)' --base dc=example,dc=com --attributes cn,member
+alder search '(uid=a*)' --base ou=people,dc=example,dc=com --scope one --json -o people.json
+```
+
+Since 1.44. The ad-hoc reads, through a running Alder server like every other
+directory command. They read what the web interface's export reads
+(`GET /export/ldif`), or with `--json` what its search reads (`POST /search`).
+
+- **`alder get DN`** prints one entry. No entry at DN exits 3 (`not_found`).
+- **`alder search FILTER --base DN`** prints the entries an RFC 4515 filter
+  matches below `--base`. `--scope` is `sub` (default), `one` or `base`;
+  `--limit` is 1 to 10,000 (default 1,000), and a search that stopped at it
+  says so on standard error. A search that matches nothing below a base that
+  exists exits 0 and says so on standard error; **a base that does not exist
+  exits 3** (`not_found`), the same on OpenLDAP and 389 DS, which answer it
+  differently.
+- **The LDIF is plain**: the records and nothing else, no `version:` line and
+  no comments, so it pipes to `grep` and reads like `ldapsearch -LLL`. Each
+  entry lists `objectClass` first, then the attributes named in `--attributes`
+  in the order given, then the rest by name -- the same order whichever server
+  answered. `--comments` writes instead exactly what the web interface's export
+  writes, its header and trailer included.
+- **`--json`** writes a compact entry model, not the web interface's display
+  model: `{"dn": …, "attributes": {"cn": ["Alice"], …}}`. Each attribute is an
+  array of strings; an attribute whose values are not text (a photo, a
+  certificate) has every value in base64 and is named in `"base64"`; an
+  attribute whose values were withheld is named in `"withheld"`. `get` writes
+  one object, `search` an array (`[]` when nothing matched).
+- `--attributes cn,mail` asks for those attributes only; `get` says on standard
+  error which of them the entry does not have. Sensitive attributes are never
+  asked for, and never written.
+- **`-o FILE`** writes to a file instead of standard output, atomically and
+  readable only by its owner, and says on standard error how many entries it
+  wrote; `--force` replaces an existing file. A search that matches nothing
+  writes no file.
+- `--base`, `--scope`, `--attributes`, `--limit`, `--json`, `--comments`,
+  `--output` and `--force` are never read from `ALDER_*`.
+
+`alder project search` is unchanged: its LDIF is the export byte for byte, and
+its `--json` the array `POST /search` returns, because those are what a
+committed result is compared with.
 
 ---
 
@@ -278,8 +354,10 @@ the same document the web interface downloads, byte for byte. See
   configuration tree is refused, and a capture that cannot read the whole
   subtree fails rather than writing part of it.
 
-`--output` is required: a path, or `-` for standard output. On success the
-client prints one line to standard error, with the entry count and checksum.
+`-o`/`--output` is a path, or `-` for standard output. Without it the snapshot
+goes to standard output when that is a pipe or a file (`alder snapshot --base
+... > s.json`), and the command refuses at a terminal. On success the client
+prints one line to standard error, with the entry count and checksum.
 
 ### The schema
 
@@ -499,8 +577,11 @@ dc=dev,dc=example,dc=com`). It lists every problem, with the file and line,
 not only the first -- up to 100, then how many more there are. A project of
 more than 2,000 entries, more than one plan covers, is refused before its
 entries are compared (with any other problem already found, exit 3; alone,
-exit 8). `project fmt` formats a project of any size. Exit 0 valid, 3 not
-valid, 8 a file could not be read or the project is too large to plan.
+exit 8). `project fmt` formats a project of any size. With `--json`, a valid
+project writes `{"valid": true, …}` (see [JSON output](#json-output)), and an
+invalid one the error document with every problem under `problems`. Exit 0
+valid, 3 not valid, 8 a file could not be read or the project is too large to
+plan.
 
 **`plan --env NAME`** validates, connects with that environment's settings, and
 plans the project's entries as desired state: `alder plan --mode desired` on
@@ -645,8 +726,9 @@ or a stranger's signature; 8 for a signature that does not match, with or
 without the flag). It works exactly as for `alder apply --plan`, under
 [A saved plan](#a-saved-plan), and is never read from `ALDER_*`.
 
-Without a terminal and without `--yes`, `apply` refuses before connecting to
-anything. `--yes`, like `--env`, `--project`, `--plan` and `--trusted-keys`,
+Without a terminal and without `--yes`, `apply` plans, and refuses (exit 5)
+if the plan has anything to apply; a directory that already matches exits 0.
+`--yes`, like `--env`, `--project`, `--plan` and `--trusted-keys`,
 is never read from the environment: an inherited `ALDER_YES` must not confirm
 an apply nobody typed.
 Exit codes are `alder apply`'s, and 3 also when the project is not valid; with
@@ -682,10 +764,12 @@ It validates first and leaves an invalid project untouched, formats every file
 before writing any, checks that each new form reads back to exactly the
 records the old one held, and replaces a file whole. A symlink inside the
 project is written through and stays a symlink. It connects to nothing. The
-files it rewrote are listed on standard output.
+files it rewrote are listed on standard output, and one line on standard error
+counts them (`alder: 3 LDIF files are already in canonical form`).
 
 `--check` writes nothing: it lists the files that are not canonical and exits
-1 if there are any, for a CI job or a pre-commit hook. Exit 0 formatted (or
+1 if there are any, for a CI job or a pre-commit hook. `--json` writes
+`{"files": N, "changed": [FILE, …], "written": BOOL}` instead of the list. Exit 0 formatted (or
 already canonical), 1 with `--check` some file is not, 3 the project is not
 valid, 7 usage, 8 a file could not be read or written.
 
@@ -757,12 +841,16 @@ connection flags.
 - **`alder sign DOCUMENT --key K --output F`** wraps a snapshot, change package,
   recovery bundle or saved plan in a signed envelope. Signing an already-signed document
   adds a signature beside the first, so two people can sign one document; the
-  same key twice is refused. `--signer` records a label. `--json` reports
+  same key twice is refused. `--signer` records a label, which the signature
+  covers along with the time (since 1.44). `--json` reports
   on standard output, so it cannot be combined with `--output -`.
 - **`alder verify DOCUMENT --trusted-keys K`** exits 0 verified, 3 untrusted or
   unsigned, 8 invalid. `--trusted-keys` takes a file, a file of several keys, or
   a directory of `.pem` files, and repeats. `--json` prints the result and what
-  the document claims to be, never its contents.
+  the document claims to be, never its contents. A trusted signature made
+  before 1.44 is marked `(label and time not signed: an older signature)`;
+  `--require-signed-labels` refuses it (exit 3). See
+  [SIGNING.md](SIGNING.md).
 
 A server started with `alder serve --trusted-keys` reports what a document's
 signature amounted to wherever it reads one, and `--require-signature` makes it
@@ -784,6 +872,14 @@ alder replication compare supplier.json replica.json
 replication, the same report as the web interface's Replication card, and
 writes it as an `alder-replication` version 1 document with the server's
 address and when it was read. Alder does not contact the peers named in it.
+As for `snapshot`, `-o` may be left out when standard output is a pipe or a
+file.
+
+On OpenLDAP the replication settings are under `cn=config`, which a
+database's rootdn cannot read: give `--config-bind-dn` with
+`ALDER_CONFIG_BIND_PASSWORD` (or `--config-bind-password-file`) for an
+identity that can, such as `cn=admin,cn=config`. Without it the command says
+so rather than failing with a bare "No such entry".
 
 `alder replication compare A B` compares two such documents and contacts
 nothing at all, the way `alder diff` compares two snapshots. Read each server
@@ -867,8 +963,10 @@ recognises the artifact from its own `format` and `kind`; the client only
 refuses what is not JSON before sending it. See [PREFLIGHT.md](PREFLIGHT.md).
 
 A preflight writes nothing, changes nothing in the file, rewrites no DN and maps
-no attribute or object class. The human report lists every finding that needs
-attention (`--all` lists them all), the capabilities the artifact needs, and
+no attribute or object class. The human report counts every finding by section
+and lists only those that need attention -- prerequisites, incompatible,
+unsupported, unknown -- with one line counting the portable, already present
+and not-migrated ones it left out (`--all` lists them all), the capabilities the artifact needs, and
 what was not evaluated -- access control and server configuration, always.
 `--json` writes the report exactly as Alder answered. `--schema-target` names
 the schema entry a package's definitions would go to, where the server keeps
@@ -904,7 +1002,11 @@ The input is one of:
   - `changes` (the default, as in the API): every record is the exact operation
     it states, and a record without a `changetype` is an add.
   - `desired`: the document is the state entries should be in. Entries it does
-    not mention are never deleted.
+    not mention are never deleted. `objectClass` is compared with the
+    superclasses the schema gives each class, so a record that lists only
+    `inetOrgPerson` matches an entry that holds `top`, `person`,
+    `organizationalPerson` and `inetOrgPerson`, as 389 DS stores it; a class
+    that is really missing or extra is still a change.
 - **`--changes`: a JSON array of change requests,** the objects
   `POST /api/v1/plan` takes, for example from `diff --changes-out`. Unknown
   fields are refused, not dropped.
@@ -1004,10 +1106,16 @@ never sends a change that was not planned.
 - **At a terminal**, the plan is followed by `Apply 3 changes to host:636? [y/N]`
   on standard error. Only `y` or `yes` applies; anything else, including Enter
   and end of input, does not. If the plan deletes entries, the question says how
-  many.
+  many. Ctrl+C at the question ends the command at once with
+  `not applied: interrupted before the apply was sent, so nothing was written`
+  (exit 5); nothing typed after it is taken as an answer.
 - **Anywhere else**, whether a pipe, a CI job or input on standard input,
-  nothing is applied unless `--yes` is given. The command exits 5 before
-  connecting.
+  nothing is applied unless `--yes` is given. The command plans, and exits 5
+  without applying if the plan has anything to apply. A plan with nothing to
+  apply exits 0, so an idempotent job needs no `--yes` to find the directory
+  already matches.
+- **A server started with `--read-only`** says so when the session opens, and
+  `apply` refuses (exit 8, `read_only`) before asking, rather than after a yes.
 - **`--yes` answers the question and nothing else.** The plan, its problems,
   the refusal of a stale plan and the server's checks all still apply.
 - **A plan that deletes entries needs `--allow-deletes` as well**, when `--yes`
@@ -1063,7 +1171,7 @@ recovery bundle (which says the password was not captured) or a log line.
 
 ```sh
 # reset.json: [{"dn": "uid=svc,ou=services,dc=example,dc=com", "type": "setpassword"}]
-alder plan --changes reset.json --out reset.plan.json
+alder plan --changes reset.json --output reset.plan.json
 alder sign reset.plan.json --key reviewer.pem --output reset.plan.signed.json
 
 # Later, the new password straight from a secret store, on descriptor 3:
@@ -1171,9 +1279,9 @@ transaction across entries.
   says how many were applied.
 - **Exit 8:** the first change was refused, so nothing was written.
 - **Exit 8 with `outcome_unknown`:** the request was sent and no answer came
-  back, for example because the connection dropped or the command was
-  interrupted. Some changes may have been written, so plan again before
-  retrying.
+  back, for example because the connection dropped, or Ctrl+C was pressed twice
+  while it was in flight. Some changes may have been written, so plan again
+  before retrying.
 
 ---
 
@@ -1235,8 +1343,16 @@ PowerShell versions re-encode text sent through a pipe.
 
 ## Interrupting and timeouts
 
-**Ctrl+C cancels the command's request and closes its session.** A capture
-interrupted partway leaves no file.
+**Ctrl+C cancels the command's request and closes its session.** SIGTERM,
+which a CI runner or a container stop sends, does the same. A capture
+interrupted partway leaves no file. An interrupted command exits 8
+(`interrupted`), except at the apply question, where it exits 5 because
+nothing was written.
+
+**An apply already sent is waited for.** The first Ctrl+C after the apply
+request has gone says so and waits for Alder's answer, so that what was
+written is reported exactly; a second one stops waiting, and the outcome is
+reported as unknown (exit 8, `outcome_unknown`).
 
 The server does not learn that a client disconnected. This is a property of the
 HTTP server library, described in [SECURITY.md](../SECURITY.md). A read already
@@ -1266,6 +1382,7 @@ everything the commands in it call.
 | `preflight` | `/preflight` | 1.12 or later; a configuration snapshot as its source needs 1.14 |
 | `snapshot --kind config`, configuration in `diff` | config kind on `/snapshots/capture` and `/diff` | 1.13 or later |
 | `project plan`, `project apply`, the unmanaged-entries report | `/plan`, `/changeset/apply`, `/snapshots/capture`, and `/schema` for an environment with its own suffix | 1.7 or later |
+| `get`, `search` | `/export/ldif` with `attributes`, and `/search` | every 1.x; a server before 1.37 ignores `--attributes` |
 | `project search NAME` | `/export/ldif` with `attributes`, and `/search` | `/export/ldif` and `/search` are in every 1.x; a server before saved searches ignores `attributes` and exports every user attribute |
 
 `project validate`, `project fmt`, `project search` without a name, `key`, `sign` and `verify` call no server.
@@ -1284,20 +1401,18 @@ promise: version 1 is read by every 1.x release from 1.7 on.
   but not applied.** The plan's record withholds the value, and the server
   refuses a withheld value rather than writing an empty one. The web interface
   has the same limit. Use `--mode changes` for such records.
-- **A subtree takes one apply per level to delete.** A plan is made against the
-  directory as it is. Deleting an entry and its parent in one document therefore
-  plans the parent as `conflict` (`has_children`), and `apply` refuses a plan with
-  a conflict in it (exit 3) rather than applying only part of it. The changeset
-  view in the web interface can apply the applicable part and plan again. From
-  the command line, apply the deepest entries first, then their parents.
-- **A recovery that removes an entry and one below it takes two applies.** Both
-  compensations are planned against the directory as it is, so the parent is a
-  `conflict` (`has_children`) until the child is gone, and `apply` refuses a
-  plan with a conflict in it. The changeset view in the web interface applies
-  the applicable part and plans again. The same holds for an entry deleted and
-  added again within one original apply.
+- **A subtree is deleted deepest first.** Each change is planned against the
+  directory as the changes before it leave it, so a document that deletes the
+  leaves and then their parents plans and applies whole, in one run (`Deletes
+  the subtree … (4 entries)`). A parent listed before its children is still
+  planned as `conflict` (`has_children`): changes are not reordered, and `apply`
+  refuses a plan with a conflict in it (exit 3) rather than applying part of it.
+  Put the deepest entries first. A recovery bundle already does: its
+  compensations run in reverse, so undoing the add of an entry and one below it
+  takes one apply.
 - **Every comparison must fit in one 16 MB request.**
-- No colour, no shell completion, no configuration file, and no YAML or table
-  output formats.
+- No colour, no configuration file, and no YAML or table output formats.
+  Shell completion completes commands, flags, and the values of `--tls`,
+  `--kind`, `--mode` and `--scope`; it does not complete environment names.
 - **A project is planned in one request,** so it is bounded by what one plan
   carries: the changeset limit on records, and 8 MB of LDIF.

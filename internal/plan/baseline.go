@@ -252,6 +252,10 @@ func (f *Fingerprinter) stateMAC(target string, deps []string, live *directory.E
 	} else {
 		_, _ = fmt.Fprint(mac, "present\n")
 		for _, name := range deps {
+			if name == AllUserAttributes {
+				writeUserAttributes(mac, deps, live)
+				continue
+			}
 			writeAttribute(mac, name, live.Get(name))
 		}
 	}
@@ -386,15 +390,58 @@ func (f *framer) field(indent string, value []byte) {
 
 var newline = []byte{'\n'}
 
+// AllUserAttributes is the dependency that binds every user attribute the
+// entry holds, as a read of "*" returns them. A delete depends on it.
+const AllUserAttributes = "*"
+
+// writeUserAttributes folds every attribute of live except the operational
+// ones a check reads for its own purposes, in a fixed order. The attributes
+// deps names on its own are left to their own entries.
+//
+// The read that produced live asked for "*", so what it holds is every user
+// attribute plus whatever else that read asked for by name. Of those extras,
+// the one a plan never reads and a check does is the change version the
+// Assertion guard needs, so it is left out by name; anything else asked for by
+// name is asked for at plan and at check alike.
+func writeUserAttributes(mac interface{ Write([]byte) (int, error) }, deps []string, live *directory.Entry) {
+	skip := map[string]bool{strings.ToLower(ChangeVersionAttribute): true}
+	for _, d := range deps {
+		skip[d] = true
+	}
+	names := make([]string, 0, len(live.Attributes))
+	for name := range live.Attributes {
+		folded := strings.ToLower(schema.BaseName(name))
+		if !skip[folded] {
+			names = append(names, name)
+		}
+	}
+	sort.Slice(names, func(i, j int) bool { return strings.ToLower(names[i]) < strings.ToLower(names[j]) })
+	_, _ = fmt.Fprintf(mac, "all:%d\n", len(names))
+	for _, name := range names {
+		writeAttribute(mac, name, live.Attributes[name])
+	}
+}
+
 // dependsOn is the set of attributes whose current values decided this change,
 // folded and sorted so the fingerprint does not depend on the order they were
 // written in.
 //
-// For a delete or a rename it is empty: what those depend on is the entry
-// existing, which the present/absent marker already covers, and for a delete
-// also that it has no children -- checked at plan time and reported as a
-// conflict rather than folded in here, because a child appearing is a different
-// failure with a different explanation.
+// For a rename it is empty: what it depends on is the entry existing, which
+// the present/absent marker already covers.
+//
+// A delete depends on the whole entry (AllUserAttributes). What it destroys is
+// everything the entry holds, and somebody else's edit landed after the review
+// is an edit the reviewer did not see deleted. On a server with the Assertion
+// control the guard refuses that even between the check and the write; on one
+// without it this is the only thing that does, so the window there is the
+// moment between the check and the write rather than the whole time since the
+// plan (NEW-5 of the 2026-12-25 review). Tokens issued before carry an empty
+// list, which is read out of the token, so they verify as they did.
+//
+// A delete also needs the entry to have no children beyond those the set
+// removes first. That is not folded in here, because a child appearing is a
+// different failure with a different explanation: the plan reports it as a
+// conflict, and a changeset re-checks it before its first change runs.
 func dependsOn(record directory.ChangeRecord) []string {
 	seen := map[string]bool{}
 	add := func(name string) {
@@ -410,6 +457,8 @@ func dependsOn(record directory.ChangeRecord) []string {
 		for _, m := range record.Mods {
 			add(m.Name)
 		}
+	case directory.ChangeDelete:
+		return []string{AllUserAttributes}
 	case directory.ChangeSetPassword:
 		// Nothing. A password change depends on the entry existing and on
 		// nothing that can be read back, so there is nothing here to compare.

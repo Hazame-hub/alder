@@ -13,10 +13,37 @@ change goes through.
 ## Using one
 
 On **Directory → Users** or **Groups**, **New user** / **New group** opens a
-short form: where to create the entry, then the template's fields. **Review**
+short form: where to create the entry, then the template's fields. The jump
+palette (Ctrl K) offers the same two commands from any page. **Review**
 asks the server to fill the template in. That is when the next free number is
 found, and the review's title says which number it is and why ("uidNumber
 10301, the next free after 10300").
+
+**Create under** starts at the template's `parent` when it names one.
+Otherwise it starts at the entry that already holds the most users (or
+groups) in that naming context, `ou=people` on a typical directory, read
+from the view's own search when the form opens; on an empty directory it is
+the suffix. It is a suggestion like any other value in the form.
+
+For a new user the form also offers, all optional:
+
+- **The primary group by name.** A template field named `gidNumber` is shown
+  as a list of the directory's groups that carry a `gidNumber`, each with its
+  number; **Another number…** brings back the plain box.
+- **Member of.** Groups to put the new user in. Each is a modification of that
+  group, written in the attribute the group names its members by (`member`,
+  `uniqueMember` or `memberUid`), exactly as **Add to group** on a person's
+  page writes it.
+- **Set an initial password**, typed or generated (with Copy). It is set by
+  the directory's password modify operation after the add, as the Password
+  dialog sets one, so the server hashes it under its own policy and it is
+  never part of the add's LDIF.
+
+With none of these the add goes to the usual review dialog. With any of them
+the form stages the add, then the password, then one change per group, in the
+changeset, and opens the changeset with a plan of the whole set: nothing is
+written until it is applied there. A group that cannot take the user (it
+permits no membership attribute, say) is named, and the rest is staged.
 
 The button appears only when a template for that view fits the connected
 server's schema, and never on a `--read-only` Alder.
@@ -33,7 +60,7 @@ server's schema, and never on a `--read-only` Alder.
 A built-in is listed only on a server whose schema accepts it, so each server
 sees one POSIX group variant. `posix-user` derives `cn` from first and last
 name, `homeDirectory` as `/home/<uid>` and sets `loginShell` to `/bin/bash`; it
-asks for the primary group's `gidNumber`.
+asks for the primary group's `gidNumber`, which the form offers by group name.
 
 ## Your own templates
 

@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
@@ -48,6 +50,23 @@ func New(logger *slog.Logger, allowPlaintext bool) *Driver {
 var ErrPlaintextRefused = errors.New("directory: refusing a plaintext LDAP connection; " +
 	"use ldaps or StartTLS, or start alder with --i-know-this-is-insecure")
 
+// ErrCertificateRejected marks a StartTLS handshake that failed on the
+// server's certificate. go-ldap formats the handshake's error into its own
+// message (%v), so the x509 error an ldaps connection carries is lost there,
+// and a certificate a person must name a CA for read as an unreachable
+// directory. The text crypto/tls writes for a failed verification is stable
+// ("tls: failed to verify certificate"); it is matched once, here.
+var ErrCertificateRejected = errors.New("the server's TLS certificate was not trusted")
+
+// startTLSError is the error a failed StartTLS is reported with.
+func startTLSError(address string, err error) error {
+	if msg := err.Error(); strings.Contains(msg, "tls: failed to verify certificate") ||
+		strings.Contains(msg, "x509: ") {
+		return fmt.Errorf("directory: StartTLS on %s: %w: %w", address, ErrCertificateRejected, err)
+	}
+	return fmt.Errorf("directory: StartTLS on %s: %w", address, err)
+}
+
 // Connect dials the server, secures the connection, binds, and reads the
 // RootDSE.
 //
@@ -79,7 +98,7 @@ func (d *Driver) Connect(ctx context.Context, cfg directory.ConnConfig) (directo
 	}
 
 	s := &session{
-		data:       &link{conn: conn, name: "the directory connection", bindDN: cfg.BindDN, bindPW: cfg.BindPassword},
+		data:       &link{conn: conn, gen: nextConnGen(), name: "the directory connection", bindDN: cfg.BindDN, bindPW: cfg.BindPassword},
 		cfg:        cfg,
 		logger:     d.Logger,
 		timeout:    timeout,
@@ -115,7 +134,7 @@ func (d *Driver) Connect(ctx context.Context, cfg directory.ConnConfig) (directo
 			return nil, fmt.Errorf("directory: binding as the configuration identity %q: %w",
 				cfg.ConfigBindDN, cleanLDAPError(bindErr))
 		}
-		s.config = &link{conn: configConn, name: "the configuration connection",
+		s.config = &link{conn: configConn, gen: nextConnGen(), name: "the configuration connection",
 			bindDN: cfg.ConfigBindDN, bindPW: cfg.ConfigBindPassword}
 	}
 
@@ -183,7 +202,7 @@ func (d *Driver) dial(ctx context.Context, cfg directory.ConnConfig, timeout tim
 	if cfg.TLS == directory.TLSModeStartTLS {
 		if err := conn.StartTLS(tlsCfg); err != nil {
 			_ = conn.Close()
-			return nil, fmt.Errorf("directory: StartTLS on %s: %w", cfg.Address(), err)
+			return nil, startTLSError(cfg.Address(), err)
 		}
 	}
 	// The context governs the dial; ldap.Conn has no context-aware dial of its
@@ -297,6 +316,8 @@ func (s *session) readRootDSE(ctx context.Context) (directory.Capabilities, erro
 			"vendorName", "vendorVersion", "configContext",
 			// 389 DS reports its version here and not in vendorVersion.
 			"dataversion",
+			// OpenLDAP publishes no vendorName; its RootDSE's class names it.
+			"objectClass",
 		},
 		nil,
 	)
@@ -316,7 +337,7 @@ func (s *session) readRootDSE(ctx context.Context) (directory.Capabilities, erro
 		SupportedExtensions:  e.GetAttributeValues("supportedExtension"),
 		SupportedSASLMechs:   e.GetAttributeValues("supportedSASLMechanisms"),
 		SupportedLDAPVersion: e.GetAttributeValues("supportedLDAPVersion"),
-		VendorName:           e.GetAttributeValue("vendorName"),
+		VendorName:           vendorName(e),
 		VendorVersion:        e.GetAttributeValue("vendorVersion"),
 		ConfigContext:        e.GetAttributeValue("configContext"),
 	}
@@ -331,6 +352,28 @@ func (s *session) readRootDSE(ctx context.Context) (directory.Capabilities, erro
 			"address", s.cfg.Address())
 	}
 	return caps, nil
+}
+
+// vendorName is the server's name for itself, for display.
+//
+// vendorName (RFC 3045) where the server publishes it. OpenLDAP does not, and
+// left nothing to show: the overview said the server was not identified, a
+// configuration snapshot said so on its card, and a preflight or a schema
+// diff between an OpenLDAP server and itself warned of "different server
+// products". It does name itself another way: its RootDSE carries the object
+// class OpenLDAProotDSE, which no other server defines. That is the server's
+// own statement, read as vendorName is read, and like vendorName it is never
+// branched on beyond the tie-break the charter allows.
+func vendorName(e *ldap.Entry) string {
+	if v := e.GetAttributeValue("vendorName"); v != "" {
+		return v
+	}
+	for _, class := range e.GetAttributeValues("objectClass") {
+		if strings.EqualFold(class, "OpenLDAProotDSE") {
+			return "OpenLDAP"
+		}
+	}
+	return ""
 }
 
 // searchLocked runs a search, reopening the connection if it has failed. The
@@ -433,6 +476,64 @@ func cleanLDAPError(err error) error {
 	return out
 }
 
+// writeDiagnosticCodes are the result codes about the content of a change:
+// its attributes, values, classes and name. For these, and on a write only,
+// the server's diagnostic is kept.
+//
+// The reason it is dropped everywhere else still holds -- a diagnostic can name
+// an entry the caller may not know exists, or tell two refusals apart that the
+// code keeps together -- and none of it applies here. The bound user is being
+// told by their own server what is wrong with the change they just sent:
+// "attribute 'mail' not allowed" is about their request, and "Object Class
+// Violation (code 65)" without it is not enough to act on. Access refusals,
+// missing entries and binds are not on the list.
+var writeDiagnosticCodes = map[uint16]bool{
+	ldap.LDAPResultConstraintViolation:       true, // 19
+	ldap.LDAPResultAttributeOrValueExists:    true, // 20
+	ldap.LDAPResultInvalidAttributeSyntax:    true, // 21
+	ldap.LDAPResultUndefinedAttributeType:    true, // 17
+	ldap.LDAPResultInappropriateMatching:     true, // 18
+	ldap.LDAPResultUnwillingToPerform:        true, // 53
+	ldap.LDAPResultNamingViolation:           true, // 64
+	ldap.LDAPResultObjectClassViolation:      true, // 65
+	ldap.LDAPResultNotAllowedOnNonLeaf:       true, // 66
+	ldap.LDAPResultNotAllowedOnRDN:           true, // 67
+	ldap.LDAPResultObjectClassModsProhibited: true, // 69
+	ldap.LDAPResultNoSuchAttribute:           true, // 16
+}
+
+// maxDiagnostic bounds what is kept of a server's diagnostic. The useful ones
+// are a sentence; anything longer is not a message for a person.
+const maxDiagnostic = 300
+
+// withWriteDiagnostic keeps the server's diagnostic on a cleaned write error,
+// where writeDiagnosticCodes allows it: printable, trimmed and bounded.
+func withWriteDiagnostic(cleaned, raw error) error {
+	var le *ldap.Error
+	var out *Error
+	if !errors.As(raw, &le) || !errors.As(cleaned, &out) || le.Err == nil ||
+		!writeDiagnosticCodes[le.ResultCode] {
+		return cleaned
+	}
+	out.Diagnostic = sanitizeDiagnostic(le.Err.Error())
+	return cleaned
+}
+
+func sanitizeDiagnostic(text string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(text) {
+		if !unicode.IsPrint(r) {
+			r = ' '
+		}
+		if b.Len() >= maxDiagnostic {
+			b.WriteString("…")
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // referralURLs reads the referral field of an LDAPResult: the URLs a server
 // sends with a referral result, which go-ldap leaves in the packet. Context tag
 // 3, after resultCode, matchedDN and diagnosticMessage (RFC 4511, 4.1.9).
@@ -468,6 +569,12 @@ type Error struct {
 	// it could not check has to know where the referral was.
 	ReferralDN string
 	Referrals  []string
+
+	// Diagnostic is the server's own text, kept only for a refused write
+	// whose code is about the change's content (see writeDiagnosticCodes).
+	// Not part of Error(), so it reaches a log or a message only where a
+	// caller puts it there on purpose.
+	Diagnostic string
 }
 
 func (e *Error) Error() string {

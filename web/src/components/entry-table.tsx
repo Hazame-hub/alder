@@ -6,6 +6,8 @@ import {
   Copy,
   Eye,
   FileDown,
+  Loader2,
+  Lock,
   MoreVertical,
   Pencil,
   PenLine,
@@ -75,6 +77,13 @@ export type EntryTableProps = {
    * them from it, as one change to that group.
    */
   onGroupMembership?: (entries: SearchResultEntry[], op: "add" | "remove") => void;
+  /**
+   * Offered only when given: stages a lock for each selected account, each
+   * the change that account's own policy report offers.
+   */
+  onLockAccounts?: (dns: string[]) => void;
+  /** The locks are being read; the button waits. */
+  lockingAccounts?: boolean;
 };
 
 type Sort = { key: string; dir: "asc" | "desc" } | null;
@@ -100,11 +109,18 @@ export function EntryTable({
   onStageDeletes,
   onEditAttribute,
   onGroupMembership,
+  onLockAccounts,
+  lockingAccounts,
 }: EntryTableProps) {
   const [sort, setSort] = useState<Sort>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const rows = useMemo(() => sortRows(entries, sort), [entries, sort]);
+  // The row whose controls are in the tab order. Every other row's are
+  // reached with the arrow keys, so a 350-row result is three tab stops
+  // rather than a thousand and fifty.
+  const [activeRow, setActiveRow] = useState(0);
+  const tabRow = Math.min(activeRow, Math.max(rows.length - 1, 0));
 
   const toggleSort = (key: string) =>
     setSort((prev) => {
@@ -134,8 +150,32 @@ export function EntryTable({
     });
 
   const selectable =
-    (onStageDeletes !== undefined || onEditAttribute !== undefined || onGroupMembership !== undefined) &&
+    (onStageDeletes !== undefined ||
+      onEditAttribute !== undefined ||
+      onGroupMembership !== undefined ||
+      onLockAccounts !== undefined) &&
     readOnly !== true;
+
+  /**
+   * Up and Down move to the same control in the next or previous row; Home
+   * and End to the first and last row. A key that a control uses itself --
+   * an open menu, a checkbox's Space -- never reaches here with these names.
+   */
+  const moveBetweenRows = (e: React.KeyboardEvent<HTMLTableSectionElement>) => {
+    const target = e.target as HTMLElement;
+    const cell = target.closest("td");
+    const row = cell?.parentElement;
+    if (e.defaultPrevented || !cell || !row || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const all = Array.from(e.currentTarget.rows);
+    const next = rowStep(e.key, all.indexOf(row as HTMLTableRowElement), all.length);
+    if (next === null) return;
+    const column = Array.from(row.children).indexOf(cell);
+    const control = all[next]?.children[column]?.querySelector<HTMLElement>("button, a, [role=checkbox]");
+    if (!control) return;
+    e.preventDefault();
+    setActiveRow(next);
+    control.focus();
+  };
 
   if (entries.length === 0) {
     return <div className="p-6 text-sm text-muted-foreground">{empty}</div>;
@@ -192,6 +232,21 @@ export function EntryTable({
               </Button>
             </>
           ) : null}
+          {onLockAccounts ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={lockingAccounts}
+              title="Stage the change that locks each selected account, as each account's server and policy require"
+              onClick={() => {
+                onLockAccounts(rows.filter((e) => selected.has(e.dn)).map((e) => e.dn));
+                setSelected(new Set());
+              }}
+            >
+              {lockingAccounts ? <Loader2 className="animate-spin" /> : <Lock />}
+              Stage {selected.size === 1 ? "lock" : "locks"}
+            </Button>
+          ) : null}
           {onStageDeletes ? (
             <Button
               size="sm"
@@ -217,6 +272,10 @@ export function EntryTable({
 
       <div className="min-h-0 flex-1 overflow-auto">
         <table className="w-full border-collapse text-sm">
+          <caption className="sr-only">
+            {rows.length} {rows.length === 1 ? "entry" : "entries"}. Tab reaches one row;
+            the Up and Down arrows move between rows.
+          </caption>
           <thead className="sticky top-0 z-10 bg-background">
             <tr className="border-b border-border text-left">
               {selectable ? (
@@ -247,16 +306,20 @@ export function EntryTable({
                   onSort={toggleSort}
                 />
               ))}
-              <th className="w-9 px-2 py-2" />
+              <th className="w-9 px-2 py-2">
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
 
-          <tbody>
-            {rows.map((entry) => {
+          <tbody onKeyDown={moveBetweenRows}>
+            {rows.map((entry, rowIndex) => {
               const isSelected = selected.has(entry.dn);
+              const tabIndex = rowIndex === tabRow ? 0 : -1;
               return (
                 <tr
                   key={entry.dn}
+                  onFocus={() => setActiveRow(rowIndex)}
                   className={cn(
                     "border-b border-border/60 transition-colors hover:bg-accent/50",
                     isSelected && "bg-primary/8",
@@ -268,6 +331,7 @@ export function EntryTable({
                         checked={isSelected}
                         onCheckedChange={() => toggleRow(entry.dn)}
                         aria-label={`Select ${entry.dn}`}
+                        tabIndex={tabIndex}
                       />
                     </td>
                   ) : null}
@@ -278,6 +342,7 @@ export function EntryTable({
                       className="block max-w-full truncate text-left font-dn font-medium hover:underline"
                       title={safeText(entry.dn)}
                       onClick={() => onOpen(entry.dn)}
+                      tabIndex={tabIndex}
                     >
                       {safeText(entry.rdn ?? rdnOf(entry.dn))}
                     </button>
@@ -320,6 +385,7 @@ export function EntryTable({
                       onEdit={onEdit}
                       onDelete={onDelete}
                       onExport={onExport}
+                      tabIndex={tabIndex}
                     />
                   </td>
                 </tr>
@@ -358,13 +424,18 @@ function SortHeader({
   const active = sort?.key === sortKey;
   const Icon = !active ? ChevronsUpDown : sort.dir === "asc" ? ArrowUp : ArrowDown;
   return (
-    <th className="px-3 py-1.5 font-medium">
+    // aria-sort belongs to the header cell, not the button in it: on a
+    // button it is an attribute the role does not allow, and screen readers
+    // ignore it there.
+    <th
+      className="px-3 py-1.5 font-medium"
+      aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
+    >
       <button
         type="button"
         className="group flex w-full flex-col items-start gap-0 text-left"
         onClick={() => onSort(sortKey)}
         title={desc ?? undefined}
-        aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
       >
         <span className="flex items-center gap-1">
           {label}
@@ -381,7 +452,9 @@ function SortHeader({
           Email, and the next thing they do is write that in a filter.
         */}
         <span className="font-dn text-[0.68rem] font-normal leading-tight text-muted-foreground">
-          {safeText(attribute)}
+          {/* A column Alder computes (no attribute has an underscore) says
+              so, rather than inventing an attribute name to put in a filter. */}
+          {attribute.startsWith("__") ? "counted" : safeText(attribute)}
         </span>
       </button>
     </th>
@@ -395,8 +468,10 @@ function RowMenu({
   onEdit,
   onDelete,
   onExport,
+  tabIndex,
 }: {
   dn: string;
+  tabIndex: number;
   readOnly?: boolean;
   onOpen: (dn: string) => void;
   onEdit?: (dn: string) => void;
@@ -406,7 +481,7 @@ function RowMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${dn}`}>
+        <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${dn}`} tabIndex={tabIndex}>
           <MoreVertical />
         </Button>
       </DropdownMenuTrigger>
@@ -489,6 +564,26 @@ function attributeOf(entry: SearchResultEntry, attribute: string) {
   return entry.attributes?.find(
     (a) => (a.name.split(";")[0] ?? a.name).toLowerCase() === wanted,
   );
+}
+
+/**
+ * The row a key moves to, or null for a key the table does not handle or a
+ * move off either end. Exported for its test.
+ */
+export function rowStep(key: string, index: number, count: number): number | null {
+  if (index < 0 || count === 0) return null;
+  switch (key) {
+    case "ArrowDown":
+      return index + 1 < count ? index + 1 : null;
+    case "ArrowUp":
+      return index > 0 ? index - 1 : null;
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
 }
 
 function sortValue(entry: SearchResultEntry, key: string): string {

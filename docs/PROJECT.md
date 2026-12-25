@@ -130,7 +130,10 @@ Rules, all checked by `validate`:
   create any entry, so the server reads each record as a possible add and
   refuses one without object classes, even for an entry that exists. Found
   by the first slice's conformance test, and checked by `validate` so a
-  project that validates also plans.
+  project that validates also plans. A record may list only its structural class
+  (`objectClass: inetOrgPerson`): the plan compares object classes with their
+  superclasses, so it settles on 389 DS, which stores the whole chain, as it
+  does on OpenLDAP.
 - Every entry lies **at or below** its subtree's `base`. An entry outside it is
   refused, because the project would be claiming something it says it does not
   manage.

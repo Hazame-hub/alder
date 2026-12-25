@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/select";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -264,7 +265,7 @@ export function SchemaEditorDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+        <DialogBody className="space-y-4">
           {/*
             Only worth asking when there is a choice. Where the schema is a
             single entry there is exactly one place a definition can go, and a
@@ -467,7 +468,7 @@ export function SchemaEditorDialog({
           {error ? (
             <ErrorNote title="This definition cannot be used" error={error} />
           ) : null}
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>

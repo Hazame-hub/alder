@@ -1,4 +1,5 @@
-import type { EntryTemplate, TemplateRendering } from "./api";
+import type { ChangeRequest, EntryTemplate, TemplateRendering } from "./api";
+import { parentOf } from "./values";
 
 /** The templates "New ..." offers on a view: the usable ones for that view. */
 export function templatesFor(all: EntryTemplate[] | undefined, view: string): EntryTemplate[] {
@@ -30,4 +31,34 @@ export function allocationLine(r: Pick<TemplateRendering, "allocated">): string 
         : `${a.attribute} ${a.value}, the next free after ${a.highestInUse}`,
     )
     .join("; ");
+}
+
+/**
+ * Where most of a view's entries live: the parent DN that holds the most of
+ * them, compared case-insensitively, or null for none. "Create under" starts
+ * here when the template names no parent, because a new user belongs beside
+ * the existing ones (ou=people) far more often than at the top of the suffix.
+ * A tie goes to the parent seen first.
+ */
+export function busiestParent(dns: string[]): string | null {
+  const counts = new Map<string, { dn: string; n: number }>();
+  let best: { dn: string; n: number } | null = null;
+  for (const dn of dns) {
+    const parent = parentOf(dn);
+    if (parent === "") continue;
+    const key = parent.toLowerCase();
+    const seen = counts.get(key) ?? { dn: parent, n: 0 };
+    seen.n += 1;
+    counts.set(key, seen);
+    if (!best || seen.n > best.n) best = seen;
+  }
+  return best?.dn ?? null;
+}
+
+/** The first value of an attribute in an add change, if it has one. */
+export function addedValue(change: ChangeRequest, attribute: string): string | null {
+  const folded = attribute.toLowerCase();
+  const attr = change.attributes?.find((a) => a.name.toLowerCase() === folded);
+  const v = attr?.values?.[0];
+  return v?.text ?? null;
 }

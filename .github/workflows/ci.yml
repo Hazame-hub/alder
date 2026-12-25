@@ -62,15 +62,22 @@ jobs:
         run: go test -race ./...
 
       # The fuzz targets run as unit tests above via their seed corpus. This
-      # step gives them a short random budget as well, which is where the
-      # interesting DN and filter inputs have always come from.
+      # step gives every one of them a short random budget as well, which is
+      # where the interesting DN and filter inputs have always come from. A
+      # target left out of this list was how FuzzDefinitionRoundTrip came to
+      # fail on its first random input without anyone seeing it.
       - name: fuzz smoke
         run: |
-          go test ./internal/dn -run FuzzParse -fuzz FuzzParse -fuzztime 30s
-          go test ./internal/filter -run FuzzParse -fuzz FuzzParse -fuzztime 30s
-          go test ./internal/schema -run FuzzParseObjectClass -fuzz FuzzParseObjectClass -fuzztime 30s
-          go test ./internal/schema -run FuzzParseAttributeType -fuzz FuzzParseAttributeType -fuzztime 30s
-          go test ./internal/ldif -run FuzzUnmarshal -fuzz FuzzUnmarshal -fuzztime 30s
+          go test ./internal/dn -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s
+          go test ./internal/dn -run '^$' -fuzz '^FuzzKey$' -fuzztime 20s
+          go test ./internal/filter -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s
+          go test ./internal/schema -run '^$' -fuzz '^FuzzParseObjectClass$' -fuzztime 30s
+          go test ./internal/schema -run '^$' -fuzz '^FuzzParseAttributeType$' -fuzztime 30s
+          go test ./internal/schema -run '^$' -fuzz '^FuzzDefinitionRoundTrip$' -fuzztime 30s
+          go test ./internal/ldif -run '^$' -fuzz '^FuzzUnmarshal$' -fuzztime 30s
+          go test ./internal/ldif -run '^$' -fuzz '^FuzzFormat$' -fuzztime 20s
+          go test ./internal/project -run '^$' -fuzz '^FuzzParseSearch$' -fuzztime 20s
+          go test ./internal/indexadvice -run '^$' -fuzz '^FuzzRead$' -fuzztime 20s
 
       - name: conformance suite compiles
         run: go vet -tags conformance ./test/conformance/

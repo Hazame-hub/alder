@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, type Query } from "@tanstack/react-query";
 import {
   Loader2,
   Plus,
@@ -46,6 +46,7 @@ import {
   type SavedSearchOrigin,
 } from "@/lib/saved-search";
 import { safeText } from "@/lib/display";
+import { defaultLimit, maxLimit, nextLimit, parseLimit } from "@/lib/search-limit";
 import { cn } from "@/lib/utils";
 
 type Scope = "base" | "one" | "sub";
@@ -98,13 +99,16 @@ export function SearchPanel({
   // sharing.
   const [draftBase, setDraftBase] = useState(base);
   const [draftFilter, setDraftFilter] = useState(filter);
-  const [draftLimit, setDraftLimit] = useState(limit);
+  // Text, not a number: an empty box is a box being retyped, and turning it
+  // back into 100 under the cursor made "type a new limit" a select-all job.
+  const [draftLimit, setDraftLimit] = useState(String(limit));
+  const limitValue = parseLimit(draftLimit);
 
   // A location reached by back, forward or a pasted link has to land in the
   // boxes, or the page would show one search and have run another.
   useEffect(() => setDraftBase(base), [base]);
   useEffect(() => setDraftFilter(filter), [filter]);
-  useEffect(() => setDraftLimit(limit), [limit]);
+  useEffect(() => setDraftLimit(String(limit)), [limit]);
 
   const current: CurrentSearch = { base, scope, filter, limit, attrs, cols };
   const fromFile = showsOrigin(origin, current) ? origin : null;
@@ -112,6 +116,14 @@ export function SearchPanel({
 
   const search = useQuery<SearchResponse, ApiFailure>({
     queryKey: ["search", base, scope, filter, limit, asked.join(",")],
+    // Raising the limit -- "Load more" -- keeps the rows on screen, and the
+    // table's scroll position with them, while the longer answer comes back.
+    // Any other change is a different search and starts from a blank page,
+    // because a stale table under a new filter reads as its answer.
+    placeholderData: (previous, previousQuery?: Query<SearchResponse, ApiFailure>) =>
+      previousQuery && sameSearchBut(previousQuery.queryKey, ["search", base, scope, filter, limit, asked.join(",")])
+        ? previous
+        : undefined,
     // Nothing runs without a base: an empty one searches the root DSE, which is
     // never what was meant.
     enabled: base !== "",
@@ -132,12 +144,11 @@ export function SearchPanel({
   });
 
   const run = () =>
-    onChange({ base: draftBase, filter: draftFilter, limit: draftLimit, scope });
+    onChange({ base: draftBase, filter: draftFilter, limit: limitValue ?? defaultLimit, scope });
 
   return (
     <div className="screen-shell flex h-full min-h-0 flex-col">
       <div className="shrink-0 space-y-3 border-b border-border p-5">
-        <p className="screen-kicker">Directory intelligence</p>
         {fromFile ? (
           // From the session's memory, never from the URL: a link cannot
           // claim to be a reviewed file. Edited, the search is an ordinary one.
@@ -166,9 +177,9 @@ export function SearchPanel({
             />
           </div>
           <div className="space-y-1.5">
-            <Label>Scope</Label>
+            <Label htmlFor="scope">Scope</Label>
             <Select value={scope} onValueChange={(v) => onChange({ scope: v as Scope })}>
-              <SelectTrigger>
+              <SelectTrigger id="scope">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -182,12 +193,22 @@ export function SearchPanel({
             <Label htmlFor="limit">Limit</Label>
             <Input
               id="limit"
-              type="number"
-              min={1}
-              max={10000}
+              inputMode="numeric"
               value={draftLimit}
-              onChange={(e) => setDraftLimit(Number(e.target.value) || 100)}
+              aria-invalid={limitValue === null && draftLimit.trim() !== ""}
+              aria-describedby="limit-hint"
+              onChange={(e) => setDraftLimit(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && run()}
             />
+            {/* Said, not done silently: what an empty or impossible limit
+                becomes when the search runs. */}
+            <p id="limit-hint" className="text-xs text-muted-foreground">
+              {draftLimit.trim() === ""
+                ? `Empty runs with ${defaultLimit}.`
+                : limitValue === null
+                  ? `1 to ${maxLimit}; this runs with ${defaultLimit}.`
+                  : `Up to ${maxLimit}.`}
+            </p>
           </div>
         </div>
 
@@ -202,6 +223,7 @@ export function SearchPanel({
               <Input
                 value={draftFilter}
                 className="font-dn"
+                aria-label="Search filter"
                 placeholder="(objectClass=inetOrgPerson)"
                 onChange={(e) => setDraftFilter(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && run()}
@@ -223,7 +245,7 @@ export function SearchPanel({
             <FilterBuilder
               onApply={(f) => {
                 setDraftFilter(f);
-                onChange({ base: draftBase, filter: f, limit: draftLimit, scope });
+                onChange({ base: draftBase, filter: f, limit: limitValue ?? defaultLimit, scope });
               }}
             />
           </TabsContent>
@@ -251,6 +273,12 @@ export function SearchPanel({
             readOnly={readOnly}
             onOpenEntry={onOpenEntry}
             onReviewChangeset={onReviewChangeset}
+            loadingMore={search.isFetching}
+            onLoadMore={
+              search.data.truncated && limit < maxLimit
+                ? () => onChange({ limit: nextLimit(limit) })
+                : undefined
+            }
           />
         ) : search.isFetching ? (
           <p className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
@@ -279,6 +307,8 @@ function Results({
   readOnly,
   onOpenEntry,
   onReviewChangeset,
+  onLoadMore,
+  loadingMore,
 }: {
   data: SearchResponse;
   base: string;
@@ -289,6 +319,9 @@ function Results({
   cols: string[];
   /** The search as a .search.yaml file, for Save as file. */
   saveAs: { text: string; filename: string };
+  /** Runs the same search with a higher limit; absent when there is no more to get. */
+  onLoadMore?: () => void;
+  loadingMore?: boolean;
   readOnly: boolean;
   onOpenEntry: (dn: string, forEdit?: boolean) => void;
   onReviewChangeset: () => void;
@@ -298,6 +331,20 @@ function Results({
   const [editing, setEditing] = useState<SearchResultEntry[] | null>(null);
   const [membership, setMembership] = useState<{ rows: SearchResultEntry[]; op: MembersOperation } | null>(null);
   const [membersChange, setMembersChange] = useState<ChangeRequest | null>(null);
+  // Load more keeps the keyboard where it was. The button stays focusable while
+  // the longer answer comes back (aria-disabled, not disabled: a disabled
+  // button that has focus hands it to <body>), and when the answer is the last
+  // page the bar goes away, so focus moves to the first row it brought.
+  const tableArea = useRef<HTMLDivElement>(null);
+  const loadedFrom = useRef<number | null>(null);
+  useEffect(() => {
+    const from = loadedFrom.current;
+    if (from === null || loadingMore || data.entries.length <= from) return;
+    loadedFrom.current = null;
+    if (onLoadMore && document.activeElement?.closest("[data-load-more]")) return;
+    const rows = tableArea.current?.querySelectorAll<HTMLTableRowElement>("tbody tr");
+    rows?.[from]?.querySelector<HTMLElement>("td button")?.focus();
+  }, [data.entries.length, loadingMore, onLoadMore]);
   // The columns are the attributes that were asked for and that something
   // actually returned. A search spans object classes, so a fixed set would show
   // an email column over a page of organizational units.
@@ -409,7 +456,7 @@ function Results({
         </div>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div ref={tableArea} className="min-h-0 flex-1 overflow-hidden">
         <EntryTable
           columns={columns}
           entries={data.entries}
@@ -437,6 +484,32 @@ function Results({
           }
         />
       </div>
+
+      {onLoadMore ? (
+        <div data-load-more className="flex shrink-0 items-center gap-3 border-t border-border px-4 py-2 text-sm">
+          <span className="text-muted-foreground tabular-nums" aria-live="polite">
+            Showing the first {data.entries.length}.
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-disabled={loadingMore || undefined}
+            aria-busy={loadingMore || undefined}
+            className={cn(loadingMore && "cursor-wait opacity-70")}
+            onClick={() => {
+              if (loadingMore) return;
+              loadedFrom.current = data.entries.length;
+              onLoadMore();
+            }}
+          >
+            {loadingMore ? <Loader2 className="animate-spin" /> : null}
+            Load {nextLimit(limit) - limit} more
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            Runs the search again with a limit of {nextLimit(limit)}, which goes in the address bar.
+          </span>
+        </div>
+      ) : null}
 
       <BulkEditDialog
         open={editing !== null}
@@ -490,7 +563,7 @@ function FilterBuilder({ onApply }: { onApply: (filter: string) => void }) {
       <div className="flex items-center gap-2 text-sm">
         <span className="text-muted-foreground">Match</span>
         <Select value={join} onValueChange={(v) => setJoin(v as "and" | "or")}>
-          <SelectTrigger className="w-28">
+          <SelectTrigger className="w-28" aria-label="Match all or any of the conditions">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -507,6 +580,7 @@ function FilterBuilder({ onApply }: { onApply: (filter: string) => void }) {
           <div key={i} className="flex flex-wrap items-center gap-2">
             <Input
               value={clause.attribute}
+              aria-label={`Condition ${i + 1} attribute`}
               placeholder="attribute"
               className={cn(
                 "w-44 font-dn",
@@ -525,7 +599,7 @@ function FilterBuilder({ onApply }: { onApply: (filter: string) => void }) {
               onChange={(e) => set(i, { attribute: e.target.value })}
             />
             <Select value={clause.op} onValueChange={(v) => set(i, { op: v })}>
-              <SelectTrigger className="w-36">
+              <SelectTrigger className="w-36" aria-label={`Condition ${i + 1} operator`}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -539,6 +613,7 @@ function FilterBuilder({ onApply }: { onApply: (filter: string) => void }) {
             {needsValue ? (
               <Input
                 value={clause.value}
+                aria-label={`Condition ${i + 1} value`}
                 placeholder="value"
                 className="w-56 font-dn"
                 onChange={(e) => set(i, { value: e.target.value })}
@@ -578,4 +653,10 @@ function FilterBuilder({ onApply }: { onApply: (filter: string) => void }) {
       </div>
     </div>
   );
+}
+
+/** Whether two search keys differ in nothing but the limit. */
+function sameSearchBut(a: readonly unknown[], b: readonly unknown[]): boolean {
+  // ["search", base, scope, filter, limit, attributes]
+  return a.length === b.length && a.every((v, i) => i === 4 || v === b[i]);
 }

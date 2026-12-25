@@ -314,8 +314,8 @@ func TestASavedPlanOutlivesTheAlderThatMadeItOnBothServers(t *testing.T) {
 			dir := writeHarnessProject(t, s, first)
 			saved := filepath.Join(t.TempDir(), "harness.plan.json")
 
-			r := runProject(t, s, "project", "plan", "--project", dir, "--env", "harness", "--out", saved)
-			wantExit(t, r, cli.ExitOK, "plan --out")
+			r := runProject(t, s, "project", "plan", "--project", dir, "--env", "harness", "--output", saved)
+			wantExit(t, r, cli.ExitOK, "plan --output")
 			if got := titleOf(t, sess); got != "Before" {
 				t.Fatalf("the probe's title is %q after saving a plan; a plan must not write", got)
 			}
@@ -350,8 +350,8 @@ func TestASavedPlanOutlivesTheAlderThatMadeItOnBothServers(t *testing.T) {
 			private := filepath.Join(keys, "reviewer.pem")
 			public := filepath.Join(keys, "reviewer.pub.pem")
 
-			r := runProject(t, s, "project", "plan", "--project", dir, "--env", "harness", "--out", saved)
-			wantExit(t, r, cli.ExitOK, "plan --out")
+			r := runProject(t, s, "project", "plan", "--project", dir, "--env", "harness", "--output", saved)
+			wantExit(t, r, cli.ExitOK, "plan --output")
 			wantExit(t, runProject(t, s, "key", "generate", "--output", private), cli.ExitOK, "key generate")
 			wantExit(t, runProject(t, s, "sign", saved, "--key", private, "--signer", "reviewer", "--output", signed),
 				cli.ExitOK, "sign")
@@ -381,8 +381,8 @@ func TestASavedPlanOutlivesTheAlderThatMadeItOnBothServers(t *testing.T) {
 			dir := writeHarnessProject(t, s, base)
 			saved := filepath.Join(t.TempDir(), "harness.plan.json")
 
-			r := runProject(t, s, "project", "plan", "--project", dir, "--env", "harness", "--out", saved)
-			wantExit(t, r, cli.ExitOK, "plan --out")
+			r := runProject(t, s, "project", "plan", "--project", dir, "--env", "harness", "--output", saved)
+			wantExit(t, r, cli.ExitOK, "plan --output")
 
 			// Another administrator edits the attribute the saved change
 			// replaces. The saved plan was reviewed as Before -> After.
