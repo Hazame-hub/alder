@@ -471,9 +471,9 @@ function TreeItem({
               style={{ paddingLeft: `${(depth + 1) * 12 + 26}px` }}
             >
               {lastPage.hiddenChildren}{" "}
-              {lastPage.hiddenChildren === 1 ? "child is" : "children are"} counted here but
-              not listed: hidden from this bind by access rules, or a server sub-entry
-              (such as 389 DS&apos;s replication keep-alive entry) that ordinary searches leave out
+              {lastPage.hiddenChildren === 1 ? "child is" : "children are"} counted but not
+              listed: hidden by access rules, or a server sub-entry such as 389 DS&apos;s
+              replication keep-alive
             </p>
           ) : null}
           {children.isError ? (

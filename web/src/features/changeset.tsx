@@ -279,8 +279,6 @@ export function ChangesetView({
 
   return (
       <div className="screen-shell mx-auto max-w-6xl px-6 py-8">
-        <div className="mb-6 flex items-end justify-between gap-4 border-b border-border pb-5">
-        </div>
         <div className="mb-4 flex items-baseline justify-between gap-4">
         <div>
           <h2 className="text-lg font-medium">
@@ -704,10 +702,17 @@ function ResultPanel({
                   may already have been applied
                 </span>
               ) : o.error ? (
-                <span className="ml-2 text-destructive">
-                  {safeText(o.error.message)}
-                  {o.error.serverMessage ? ` — ${safeText(o.error.serverMessage)}` : null}
-                </span>
+                <>
+                  <span className="ml-2 text-destructive">
+                    {safeText(o.error.message)}
+                    {o.error.serverMessage ? ` — ${safeText(o.error.serverMessage)}` : null}
+                  </span>
+                  {/* What to do about it, which the server works out from the
+                      code and the change; the code alone rarely says. */}
+                  {o.error.hint ? (
+                    <span className="mt-0.5 block text-xs text-foreground/80">{safeText(o.error.hint)}</span>
+                  ) : null}
+                </>
               ) : !o.applied ? (
                 <span className="ml-2 text-muted-foreground">
                   not attempted

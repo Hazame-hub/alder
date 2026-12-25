@@ -91,7 +91,13 @@ export function ReferenceChip({ session }: { session: SessionInfo }) {
       <Badge variant="outline" className="hidden px-1.5 2xl:inline-flex">
         read-only
       </Badge>
-      {reference.verified === false ? (
+      {/* Plaintext is not TLS of any kind, verified or not: calling it
+          "unverified TLS" told the reader there was encryption. */}
+      {reference.tls === "plaintext" ? (
+        <Badge variant="destructive" className="px-1.5">
+          unencrypted
+        </Badge>
+      ) : reference.verified === false ? (
         <Badge variant="destructive" className="px-1.5">
           unverified TLS
         </Badge>

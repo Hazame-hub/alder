@@ -147,14 +147,21 @@ export function EntryPanel({
     const want = focusAfter.current;
     focusAfter.current = null;
     if (want === "field") {
-      const field = panel.current?.querySelector<HTMLElement>(
-        "input:not([type=hidden]):not([type=checkbox]):not([disabled]), textarea:not([disabled])",
+      const fields = Array.from(
+        panel.current?.querySelectorAll<HTMLElement>(
+          "input:not([type=hidden]):not([type=checkbox]):not([disabled]), textarea:not([disabled])",
+        ) ?? [],
       );
+      // Past objectClass, which leads the form and is seldom what is edited.
+      const field = fields.find((f) => !/^objectclass\b/i.test(f.getAttribute("aria-label") ?? "")) ?? fields[0];
       (field ?? heading.current)?.focus();
       return;
     }
     const active = document.activeElement;
-    if (want === "heading" || active === null || active === document.body) heading.current?.focus();
+    // Not on a page that has just loaded: there the first Tab belongs to the
+    // skip link, and nothing was pressed that went away.
+    const dropped = (active === null || active === document.body) && hasInteracted();
+    if (want === "heading" || dropped) heading.current?.focus();
   }, [loaded, editing]);
 
   if (entry.isPending) {
@@ -275,6 +282,23 @@ export function EntryPanel({
       </div>
     </div>
   );
+}
+
+/**
+ * Whether anybody has pressed a key or a pointer in this page yet. Focus that
+ * is on <body> before then is where a fresh page starts, not focus that a
+ * vanished control dropped.
+ */
+let interacted = false;
+if (typeof window !== "undefined") {
+  const mark = () => {
+    interacted = true;
+  };
+  window.addEventListener("keydown", mark, true);
+  window.addEventListener("pointerdown", mark, true);
+}
+function hasInteracted(): boolean {
+  return interacted;
 }
 
 /* --- header --------------------------------------------------------------- */
@@ -629,9 +653,14 @@ export function contextualActions(entry: EntryView, canSetPassword: boolean) {
     // Behind More, for an entry that is not obviously an account but whose
     // classes permit a password all the same. Not on an OU or a group, where
     // "set the password of ou=people" is nothing anyone means.
-    passwordPermitted: [...(entry.requirements?.must ?? []), ...(entry.requirements?.may ?? [])].some(
-      (a) => a.toLowerCase() === "userpassword",
-    ),
+    // organizationalUnit permits userPassword (RFC 4519), so the class
+    // rules alone would offer it on every OU: containers are left out too.
+    passwordPermitted:
+      !group &&
+      !container &&
+      [...(entry.requirements?.must ?? []), ...(entry.requirements?.may ?? [])].some(
+        (a) => a.toLowerCase() === "userpassword",
+      ),
     referencedBy: account,
     child: container,
   };
