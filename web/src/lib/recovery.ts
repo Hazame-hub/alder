@@ -47,7 +47,18 @@ export const DRIFT: Record<RecoveryDriftState, string> = {
   blocked: "not valid against the schema",
 };
 
+/**
+ * The lock attributes. Operational, so the server reports them as server-owned,
+ * but an administrator writes them -- that is what a lock is -- and saying "the
+ * server maintains this attribute" about one is wrong. The way back from a
+ * lock is Unlock, and the sentence says so.
+ */
+const lockAttributes = new Set(["nsaccountlock", "pwdaccountlockedtime"]);
+
 export function reasonText(reason: RecoveryReason): string {
+  if (reason.code === "server_owned_attribute" && reason.attribute && lockAttributes.has(reason.attribute.toLowerCase())) {
+    return `a lock (${safeText(reason.attribute)}) is undone with Unlock, not from a bundle`;
+  }
   const text = REASON[reason.code] ?? reason.code;
   return reason.attribute ? `${text} (${safeText(reason.attribute)})` : text;
 }

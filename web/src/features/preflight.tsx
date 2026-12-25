@@ -77,7 +77,6 @@ export function PreflightPanel() {
   return (
     <div className="screen-shell mx-auto max-w-6xl space-y-6 p-6">
       <header>
-        <p className="screen-kicker">Safe migration planning</p>
         <h2 className="text-2xl font-semibold tracking-tight">Migration preflight</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Read a change package, a schema snapshot or a data snapshot against this directory, and see what

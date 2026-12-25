@@ -163,6 +163,16 @@ func ldapHint(code uint16, record directory.ChangeRecord, caps directory.Capabil
 	case rcBusy, rcUnavailable:
 		return "The server is not accepting work at the moment. This is usually temporary."
 
+	case rcConfidentialityRequired, rcStrongAuthRequired:
+		// 389 DS answers a password change over plaintext with code 13, and
+		// the bare name says nothing about the cure.
+		if record.Type == directory.ChangeSetPassword {
+			return "The server accepts a password change only over an encrypted connection. " +
+				"Disconnect and connect again with LDAPS or StartTLS, then set the password."
+		}
+		return "The server accepts this only over an encrypted connection. Disconnect and " +
+			"connect again with LDAPS or StartTLS."
+
 	case rcAffectsMultipleDSAs:
 		return "The change would move an entry across a boundary between servers, which a single " +
 			"operation cannot do."

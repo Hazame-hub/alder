@@ -112,7 +112,6 @@ export function ImportPanel({
   return (
     <div className="screen-shell mx-auto max-w-5xl space-y-5 p-6">
       <header>
-        <p className="screen-kicker">Bring data in safely</p>
         <h2 className="text-2xl font-semibold tracking-tight">Import LDIF</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Paste or drop an LDIF document. It is parsed and shown back to you as

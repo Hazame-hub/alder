@@ -299,7 +299,6 @@ export function ObjectListPanel({
   return (
     <div className="screen-shell flex h-full min-h-0 flex-col">
       <header className="shrink-0 border-b border-border px-5 py-4">
-        <p className="screen-kicker mb-1">Directory view</p>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h2 className="text-xl font-semibold tracking-tight">{view.label}</h2>
           {view.description ? (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allocationLine, newLabel, templatesFor } from "./templates";
+import { addedValue, allocationLine, busiestParent, newLabel, templatesFor } from "./templates";
 import type { EntryTemplate } from "./api";
 
 const tpl = (name: string, view: string) =>
@@ -25,5 +25,35 @@ describe("templates", () => {
         ],
       }),
     ).toBe("uidNumber 10301, the next free after 10300; gidNumber 10000, the first of its range (none in use)");
+  });
+});
+
+describe("where a new entry is suggested", () => {
+  it("is the parent holding the most of the view's entries", () => {
+    expect(
+      busiestParent([
+        "uid=a,ou=People,dc=x",
+        "uid=b,ou=people,dc=x",
+        "uid=admin,dc=x",
+        "uid=c,ou=contractors,dc=x",
+      ]),
+    ).toBe("ou=People,dc=x");
+  });
+
+  it("goes to the parent seen first on a tie, and is null for nothing", () => {
+    expect(busiestParent(["cn=a,ou=one,dc=x", "cn=b,ou=two,dc=x"])).toBe("ou=one,dc=x");
+    expect(busiestParent([])).toBeNull();
+  });
+});
+
+describe("addedValue", () => {
+  it("reads an attribute of an add, case-insensitively", () => {
+    const change = {
+      dn: "uid=a,dc=x",
+      type: "add" as const,
+      attributes: [{ name: "uid", values: [{ text: "a" }] }],
+    };
+    expect(addedValue(change, "UID")).toBe("a");
+    expect(addedValue(change, "mail")).toBeNull();
   });
 });

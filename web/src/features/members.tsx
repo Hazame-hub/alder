@@ -95,7 +95,6 @@ function MembersDialog({ dn, onClose, onNavigate }: {
     <Dialog open onOpenChange={(o) => !o && onClose()}>
 <DialogContent wide className="screen-shell">
   <DialogHeader className="border-b border-border pb-4">
-  <p className="screen-kicker">Directory access</p>
   <DialogTitle className="text-xl tracking-tight">Members</DialogTitle>
           <DialogDescription>
             Everyone in <span className="font-dn">{safeText(dn)}</span>, including through

@@ -339,7 +339,6 @@ export function SnapshotsPanel({
   return (
     <div className="screen-shell mx-auto max-w-6xl space-y-6 p-6">
       <header>
-        <p className="screen-kicker">Version history</p>
         <h2 className="text-2xl font-semibold tracking-tight">Snapshots &amp; drift</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Capture a subtree, the schema, or the server's own configuration as a versioned snapshot you keep;

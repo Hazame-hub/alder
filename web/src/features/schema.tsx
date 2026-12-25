@@ -575,7 +575,6 @@ function SchemaOverview({ schema }: { schema: SchemaView }) {
   ];
   return (
       <div className="screen-shell p-6">
-        <div className="screen-kicker">Directory intelligence</div>
         <h2 className="text-2xl font-semibold tracking-tight">Schema</h2>
       <p className="mt-1 font-dn text-sm text-muted-foreground">
         read from {safeText(schema.subschemaDn)}

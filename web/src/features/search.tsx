@@ -149,7 +149,6 @@ export function SearchPanel({
   return (
     <div className="screen-shell flex h-full min-h-0 flex-col">
       <div className="shrink-0 space-y-3 border-b border-border p-5">
-        <p className="screen-kicker">Directory intelligence</p>
         {fromFile ? (
           // From the session's memory, never from the URL: a link cannot
           // claim to be a reviewed file. Edited, the search is an ordinary one.

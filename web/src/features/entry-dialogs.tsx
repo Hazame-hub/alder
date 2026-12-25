@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Wand2 } from "lucide-react";
-import { api, unwrap, type ChangeRequest, type EntryView } from "@/lib/api";
+import { api, unwrap, type ChangeRequest, type EntryView, type SessionInfo } from "@/lib/api";
 import type { components } from "@/lib/api.gen";
 import { parentOf, rdnOf } from "@/lib/values";
 import { Button } from "@/components/ui/button";
@@ -65,6 +65,7 @@ export function SetPasswordDialog({
     queryFn: async () => unwrap(await api.GET("/policy", { params: { query: { dn } } })),
   });
   const minimum = policyMinimumLength(policy.data?.policy?.settings);
+  const plaintext = useQueryClient().getQueryData<SessionInfo>(["session"])?.tls === "plaintext";
 
   useEffect(() => {
     if (open) {
@@ -112,13 +113,14 @@ export function SetPasswordDialog({
                 <Label htmlFor="generate-length">Length</Label>
                 <Input
                   id="generate-length"
-                  type="number"
+                  // Text, not type=number, like every other number here: a
+                  // wheel over a number input changes it while the page scrolls.
                   inputMode="numeric"
+                  pattern="[0-9]*"
                   className="w-20"
-                  min={Math.max(MIN_LENGTH, minimum)}
-                  max={MAX_LENGTH}
+                  aria-describedby="generate-length-range"
                   value={length}
-                  onChange={(e) => setLength(Number(e.target.value))}
+                  onChange={(e) => setLength(Number(e.target.value.replace(/\D/g, "")))}
                   onBlur={() => setLength(clampLength(length, minimum))}
                 />
               </div>
@@ -174,6 +176,16 @@ export function SetPasswordDialog({
                 <p className="text-xs text-destructive">These do not match.</p>
               ) : null}
             </div>
+            <span id="generate-length-range" className="sr-only">
+              {Math.max(MIN_LENGTH, minimum)} to {MAX_LENGTH} characters
+            </span>
+            {plaintext ? (
+              <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-tint-foreground">
+                This session is not encrypted. Many servers, 389 DS among them, refuse a password
+                change over plaintext (Confidentiality Required, code 13); connect with LDAPS or
+                StartTLS to set one.
+              </p>
+            ) : null}
             <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
               Alder asks the directory to set the password rather than writing a
               hash itself, so the server chooses the scheme and applies its own

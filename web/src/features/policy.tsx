@@ -324,6 +324,14 @@ export function lockStepFrom(report: PolicyReport): LockStep {
     : { kind: "explain", report };
 }
 
+/** The server's reason as a sentence: it arrives as a clause, lower case and unstopped. */
+export function sentence(clause: string): string {
+  const t = clause.trim();
+  if (t === "") return "";
+  const capital = t.charAt(0).toUpperCase() + t.slice(1);
+  return /[.!?]$/.test(capital) ? capital : `${capital}.`;
+}
+
 /** Why there is no lock to review: already locked, or the server's reason. */
 export function NoLockNote({ report }: { report: PolicyReport }) {
   if (report.state.locked) {
@@ -335,9 +343,15 @@ export function NoLockNote({ report }: { report: PolicyReport }) {
     <div className="space-y-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning-tint-foreground">
       <p className="font-medium">Alder offers no lock for this account.</p>
       <p className="text-xs">
-        {safeText(report.lockUnavailable) ||
+        {sentence(safeText(report.lockUnavailable)) ||
           "The server publishes no attribute Alder knows would make it refuse a bind."}
       </p>
+      {/policy applies to|pwdLockout/.test(report.lockUnavailable ?? "") ? (
+        <p className="text-xs">
+          To make a lock hold, give the account a password policy with pwdLockout TRUE first (its
+          pwdPolicySubentry attribute, in the editor), then lock it.
+        </p>
+      ) : null}
     </div>
   );
 }

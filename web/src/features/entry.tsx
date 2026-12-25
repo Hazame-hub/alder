@@ -455,7 +455,7 @@ function EntryHeader({
                 <ActionTrigger icon={<Copy />} onSelect={() => setCopying(true)}>
                   Copy
                 </ActionTrigger>
-                {contextual.password ? null : passwordAction}
+                {contextual.password || !contextual.passwordPermitted ? null : passwordAction}
                 {/* Beside Password, the other thing done to an account
                     (referencedBy is true exactly on accounts), and only while
                     it is not locked: a locked account has Unlock beside its
@@ -626,6 +626,12 @@ export function contextualActions(entry: EntryView, canSetPassword: boolean) {
     members: group,
     addMember: group,
     password: account && canSetPassword,
+    // Behind More, for an entry that is not obviously an account but whose
+    // classes permit a password all the same. Not on an OU or a group, where
+    // "set the password of ou=people" is nothing anyone means.
+    passwordPermitted: [...(entry.requirements?.must ?? []), ...(entry.requirements?.may ?? [])].some(
+      (a) => a.toLowerCase() === "userpassword",
+    ),
     referencedBy: account,
     child: container,
   };
