@@ -624,9 +624,11 @@ const (
 	ErrorErrorConfigModelUnavailable       ErrorError = "config_model_unavailable"
 	ErrorErrorConflict                     ErrorError = "conflict"
 	ErrorErrorConstraintViolation          ErrorError = "constraint_violation"
+	ErrorErrorDirectoryUnreachable         ErrorError = "directory_unreachable"
 	ErrorErrorForbidden                    ErrorError = "forbidden"
 	ErrorErrorInternal                     ErrorError = "internal"
 	ErrorErrorLdifModeMismatch             ErrorError = "ldif_mode_mismatch"
+	ErrorErrorMethodNotAllowed             ErrorError = "method_not_allowed"
 	ErrorErrorNotFound                     ErrorError = "not_found"
 	ErrorErrorPackageChecksumMismatch      ErrorError = "package_checksum_mismatch"
 	ErrorErrorPackageInvalid               ErrorError = "package_invalid"
@@ -647,6 +649,7 @@ const (
 	ErrorErrorSnapshotTooLarge             ErrorError = "snapshot_too_large"
 	ErrorErrorSnapshotUnsupportedVersion   ErrorError = "snapshot_unsupported_version"
 	ErrorErrorTargetNotAllowed             ErrorError = "target_not_allowed"
+	ErrorErrorTooLarge                     ErrorError = "too_large"
 	ErrorErrorUnauthorized                 ErrorError = "unauthorized"
 	ErrorErrorUpstream                     ErrorError = "upstream"
 	ErrorErrorWriteOutcomeUnknown          ErrorError = "write_outcome_unknown"
@@ -665,11 +668,15 @@ func (e ErrorError) Valid() bool {
 		return true
 	case ErrorErrorConstraintViolation:
 		return true
+	case ErrorErrorDirectoryUnreachable:
+		return true
 	case ErrorErrorForbidden:
 		return true
 	case ErrorErrorInternal:
 		return true
 	case ErrorErrorLdifModeMismatch:
+		return true
+	case ErrorErrorMethodNotAllowed:
 		return true
 	case ErrorErrorNotFound:
 		return true
@@ -710,6 +717,8 @@ func (e ErrorError) Valid() bool {
 	case ErrorErrorSnapshotUnsupportedVersion:
 		return true
 	case ErrorErrorTargetNotAllowed:
+		return true
+	case ErrorErrorTooLarge:
 		return true
 	case ErrorErrorUnauthorized:
 		return true
@@ -3963,6 +3972,17 @@ type Error struct {
 	Detail *string `json:"detail,omitempty"`
 
 	// Error A stable machine-readable code.
+	//
+	// Which side failed is in the code. `directory_unreachable` (1.44,
+	// HTTP 502 or 504): the session's directory stopped answering or
+	// timed out; Alder itself is running and the session survives.
+	// `upstream` (502): the directory answered with an error.
+	// `forbidden` (403): the directory, or this Alder's configuration,
+	// refused the bound account. `internal` (500) is reserved for a
+	// fault in Alder. `not_found` (404), `method_not_allowed` (405) and
+	// `too_large` (413) also answer requests that matched no operation,
+	// and `bad_request` one whose parameters did not parse, with the
+	// parameter named in `detail`.
 	Error ErrorError `json:"error"`
 
 	// Hint What that result code usually means for the operation that was
@@ -4022,6 +4042,17 @@ type Error struct {
 type ErrorCause string
 
 // ErrorError A stable machine-readable code.
+//
+// Which side failed is in the code. `directory_unreachable` (1.44,
+// HTTP 502 or 504): the session's directory stopped answering or
+// timed out; Alder itself is running and the session survives.
+// `upstream` (502): the directory answered with an error.
+// `forbidden` (403): the directory, or this Alder's configuration,
+// refused the bound account. `internal` (500) is reserved for a
+// fault in Alder. `not_found` (404), `method_not_allowed` (405) and
+// `too_large` (413) also answer requests that matched no operation,
+// and `bad_request` one whose parameters did not parse, with the
+// parameter named in `detail`.
 type ErrorError string
 
 // ErrorAffected defines model for ErrorAffected.

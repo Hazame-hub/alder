@@ -145,7 +145,8 @@ func (s *session) revive(ctx context.Context, l *link) error {
 	}
 	conn, err := s.dial(ctx, s.cfg, s.timeout)
 	if err != nil {
-		return fmt.Errorf("directory: %s was lost and could not be reopened: %w", l.name, err)
+		return fmt.Errorf("directory: %s was lost and could not be reopened: %w", l.name,
+			unreachable{err})
 	}
 	if err := l.bind(conn); err != nil {
 		_ = conn.Close()
@@ -165,6 +166,14 @@ func (s *session) revive(ctx context.Context, l *link) error {
 		"connection", l.name, "address", s.cfg.Address(), "bind_dn", l.bindDN)
 	return nil
 }
+
+// unreachable marks a failure to reopen a connection as directory.ErrUnreachable
+// while keeping the dial error, and its text, underneath.
+type unreachable struct{ err error }
+
+func (u unreachable) Error() string        { return u.err.Error() }
+func (u unreachable) Unwrap() error        { return u.err }
+func (u unreachable) Is(target error) bool { return target == directory.ErrUnreachable }
 
 // ready returns the link's connection, rebuilding it first if it is known to
 // be broken.

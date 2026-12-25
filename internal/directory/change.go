@@ -445,3 +445,10 @@ var ErrWriteOutcomeUnknown = errors.New(
 	"directory: the connection was lost while the change was being sent, so whether " +
 		"the directory applied it is unknown — Alder will not send it again by itself; " +
 		"read the entry and, if the change is not there, apply it once more")
+
+// ErrUnreachable reports that a session's directory stopped answering: its
+// connection was lost and could not be opened again. Like
+// ErrWriteOutcomeUnknown it belongs to the Driver contract, so the API can
+// tell "the directory is down" from a fault in Alder without knowing which
+// driver it is talking to.
+var ErrUnreachable = errors.New("directory: the directory is not answering")

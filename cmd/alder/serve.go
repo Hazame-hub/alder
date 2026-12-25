@@ -230,19 +230,9 @@ func runServe(ctx context.Context, o serveOptions) error {
 		AppName:               "Alder " + buildVersion(),
 		DisableStartupMessage: true,
 		// Fiber's default error handler renders errors as plain text; the API
-		// answers JSON everywhere, including for a panic.
-		ErrorHandler: func(c *fiber.Ctx, err error) error {
-			code := fiber.StatusInternalServerError
-			var fe *fiber.Error
-			if errors.As(err, &fe) {
-				code = fe.Code
-			}
-			logger.Error("unhandled request error", "path", c.Path(), "status", code, "error", err)
-			return c.Status(code).JSON(fiber.Map{
-				"error":   "internal",
-				"message": http.StatusText(code),
-			})
-		},
+		// answers JSON everywhere, including for a panic, with a code that
+		// says whose fault it was.
+		ErrorHandler: api.ErrorHandler(logger),
 		ReadTimeout:  60 * time.Second,
 		WriteTimeout: 60 * time.Second,
 		IdleTimeout:  120 * time.Second,

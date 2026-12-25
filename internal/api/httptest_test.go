@@ -316,7 +316,7 @@ func newRig(t testing.TB, cfg Config, fake *fakeSession) *testRig {
 	s := NewServer(slog.New(slog.DiscardHandler), cfg)
 	t.Cleanup(s.sessions.Close)
 
-	app := fiber.New(fiber.Config{DisableStartupMessage: true})
+	app := fiber.New(fiber.Config{DisableStartupMessage: true, ErrorHandler: ErrorHandler(s.logger)})
 	s.Register(app)
 
 	sess, err := s.sessions.Add(fake, directory.ConnConfig{

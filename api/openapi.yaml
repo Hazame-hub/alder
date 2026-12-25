@@ -2363,7 +2363,19 @@ components:
       properties:
         error:
           type: string
-          description: A stable machine-readable code.
+          description: |
+            A stable machine-readable code.
+
+            Which side failed is in the code. `directory_unreachable` (1.44,
+            HTTP 502 or 504): the session's directory stopped answering or
+            timed out; Alder itself is running and the session survives.
+            `upstream` (502): the directory answered with an error.
+            `forbidden` (403): the directory, or this Alder's configuration,
+            refused the bound account. `internal` (500) is reserved for a
+            fault in Alder. `not_found` (404), `method_not_allowed` (405) and
+            `too_large` (413) also answer requests that matched no operation,
+            and `bad_request` one whose parameters did not parse, with the
+            parameter named in `detail`.
           enum:
             - bad_request
             - unauthorized
@@ -2395,6 +2407,9 @@ components:
             - constraint_violation
             - write_outcome_unknown
             - upstream
+            - directory_unreachable
+            - method_not_allowed
+            - too_large
             - internal
         message:
           type: string

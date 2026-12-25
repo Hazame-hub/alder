@@ -1821,9 +1821,20 @@ export interface components {
         Error: {
             /**
              * @description A stable machine-readable code.
+             *
+             *     Which side failed is in the code. `directory_unreachable` (1.44,
+             *     HTTP 502 or 504): the session's directory stopped answering or
+             *     timed out; Alder itself is running and the session survives.
+             *     `upstream` (502): the directory answered with an error.
+             *     `forbidden` (403): the directory, or this Alder's configuration,
+             *     refused the bound account. `internal` (500) is reserved for a
+             *     fault in Alder. `not_found` (404), `method_not_allowed` (405) and
+             *     `too_large` (413) also answer requests that matched no operation,
+             *     and `bad_request` one whose parameters did not parse, with the
+             *     parameter named in `detail`.
              * @enum {string}
              */
-            error: "bad_request" | "unauthorized" | "forbidden" | "target_not_allowed" | "plan_mismatch" | "ldif_mode_mismatch" | "project_invalid" | "snapshot_invalid" | "snapshot_unsupported_version" | "snapshot_checksum_mismatch" | "snapshot_too_large" | "snapshot_scope_unsupported" | "audit_incomplete" | "recovery_invalid" | "recovery_unsupported_version" | "recovery_checksum_mismatch" | "recovery_too_large" | "package_invalid" | "package_unsupported_version" | "package_checksum_mismatch" | "package_too_large" | "preflight_artifact_unsupported" | "config_model_unavailable" | "signature_invalid" | "signature_required" | "not_found" | "conflict" | "constraint_violation" | "write_outcome_unknown" | "upstream" | "internal";
+            error: "bad_request" | "unauthorized" | "forbidden" | "target_not_allowed" | "plan_mismatch" | "ldif_mode_mismatch" | "project_invalid" | "snapshot_invalid" | "snapshot_unsupported_version" | "snapshot_checksum_mismatch" | "snapshot_too_large" | "snapshot_scope_unsupported" | "audit_incomplete" | "recovery_invalid" | "recovery_unsupported_version" | "recovery_checksum_mismatch" | "recovery_too_large" | "package_invalid" | "package_unsupported_version" | "package_checksum_mismatch" | "package_too_large" | "preflight_artifact_unsupported" | "config_model_unavailable" | "signature_invalid" | "signature_required" | "not_found" | "conflict" | "constraint_violation" | "write_outcome_unknown" | "upstream" | "directory_unreachable" | "method_not_allowed" | "too_large" | "internal";
             /** @description A human-readable explanation. Never contains a credential. */
             message: string;
             /**

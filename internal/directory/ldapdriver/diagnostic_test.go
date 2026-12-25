@@ -2,10 +2,13 @@ package ldapdriver
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+
+	"github.com/hazame-hub/alder/internal/directory"
 )
 
 // A refused write keeps the server's own words where they are about the
@@ -54,5 +57,19 @@ func TestAWriteKeepsTheDiagnosticOnlyForContentCodes(t *testing.T) {
 	}
 	if len(le.Diagnostic) > maxDiagnostic+len("…") {
 		t.Errorf("a %d-byte diagnostic was kept whole", len(le.Diagnostic))
+	}
+}
+
+// A connection that cannot be reopened is the directory being away, which the
+// API tells apart from a fault in Alder by this sentinel alone.
+func TestAFailedReopenIsUnreachable(t *testing.T) {
+	dialErr := errors.New("dial tcp 127.0.0.1:11636: connect: connection refused")
+	err := fmt.Errorf("directory: the directory connection was lost and could not be reopened: %w",
+		unreachable{dialErr})
+	if !errors.Is(err, directory.ErrUnreachable) {
+		t.Error("a failed reopen is not directory.ErrUnreachable")
+	}
+	if !errors.Is(err, dialErr) || !strings.Contains(err.Error(), "connection refused") {
+		t.Errorf("the dial error is lost: %v", err)
 	}
 }
