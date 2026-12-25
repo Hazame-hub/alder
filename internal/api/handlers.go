@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -209,7 +210,11 @@ func (s *Server) ListChildren(c *fiber.Ctx, params ListChildrenParams) error {
 	if !ok {
 		return s.fail(c, errors.New("the directory driver does not support tree browsing"))
 	}
-	res, err := browser.Children(ctx, parent, childListingAttrs, limit, []byte(deref(params.Cookie)))
+	cookie, ok := pagingCookieParam(c, params.Cookie)
+	if !ok {
+		return nil
+	}
+	res, err := browser.Children(ctx, parent, childListingAttrs, limit, cookie)
 	if err != nil {
 		return s.fail(c, err)
 	}
@@ -231,7 +236,7 @@ func (s *Server) ListChildren(c *fiber.Ctx, params ListChildrenParams) error {
 	}
 	sortNodes(page.Nodes)
 	if len(res.Cookie) > 0 {
-		page.Cookie = ptr(string(res.Cookie))
+		page.Cookie = ptr(encodePagingCookie(res.Cookie))
 	}
 	page.Truncated = ptr(res.Truncated)
 	// Where the server counts children for us, say how many of them this
@@ -448,6 +453,35 @@ func countSubtree(ctx context.Context, conn directory.Session, base dn.DN, limit
 	}
 }
 
+// --- paging cookies ---------------------------------------------------------
+
+// A paged-results cookie is the server's bytes, and they are not text.
+// OpenLDAP's is a little-endian counter, so from its 128th paged search on a
+// connection the cookie holds a byte JSON cannot carry in a string: it came
+// back as U+FFFD, and the continuation failed with a protocol error. So it
+// crosses the API as unpadded base64url, which a client treats as opaque and
+// sends back as it received it.
+
+func encodePagingCookie(raw []byte) string {
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// pagingCookieParam decodes a cookie a client sent back, answering 400 when
+// it is not one Alder issued. Absent or empty is no cookie: the first page.
+func pagingCookieParam(c *fiber.Ctx, sent *string) ([]byte, bool) {
+	if sent == nil || *sent == "" {
+		return nil, true
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(*sent)
+	if err != nil {
+		_ = badRequest(c, "The paging cookie is not one Alder issued.",
+			"Send back the cookie from the previous page exactly as it was received, or leave it "+
+				"out to start from the first page.")
+		return nil, false
+	}
+	return raw, true
+}
+
 // --- search -----------------------------------------------------------------
 
 // searchTail is everything in a search response except the entries: the fields
@@ -504,13 +538,17 @@ func (s *Server) Search(c *fiber.Ctx) error {
 		return badRequest(c, "The search filter is not a valid RFC 4515 filter.", err.Error())
 	}
 
+	cookie, ok := pagingCookieParam(c, body.Cookie)
+	if !ok {
+		return nil
+	}
 	req := directory.SearchRequest{
 		BaseDN:   base,
 		Scope:    scope,
 		Filter:   parsed,
 		Limit:    clamp(deref(body.Limit), 100, 1, directory.MaxResults),
 		PageSize: clamp(deref(body.PageSize), 100, 1, directory.MaxPageSize),
-		Cookie:   []byte(deref(body.Cookie)),
+		Cookie:   cookie,
 	}
 	if body.Attributes != nil && len(*body.Attributes) > 0 {
 		req.Attributes = *body.Attributes
@@ -656,7 +694,7 @@ func (s *Server) Search(c *fiber.Ctx) error {
 			Command:   command,
 		}
 		if len(cookie) > 0 {
-			tail.Cookie = ptr(string(cookie))
+			tail.Cookie = ptr(encodePagingCookie(cookie))
 		}
 		if len(referrals) > 0 {
 			tail.Referrals = ptr(referrals)

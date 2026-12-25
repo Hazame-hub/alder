@@ -4013,7 +4013,14 @@ export interface components {
         };
         TreePage: {
             nodes: components["schemas"]["TreeNode"][];
+            /**
+             * @description Present when the parent has more children than this page holds.
+             *     Send it back as the `cookie` parameter, with the same `dn`, for the
+             *     next page. Opaque (unpadded base64url of the server's cookie). The
+             *     nodes are sorted within a page, not across pages.
+             */
             cookie?: string;
+            /** @description True when there are children after this page. */
             truncated?: boolean;
             /**
              * @description Children this parent has that the session could not see.
@@ -4048,6 +4055,12 @@ export interface components {
             limit: number;
             /** @default 100 */
             pageSize: number;
+            /**
+             * @description The `cookie` of the previous response, sent back exactly as
+             *     received, to continue the same search. Opaque: unpadded base64url
+             *     of the server's paged-results cookie, which is binary. A value
+             *     Alder did not issue is 400.
+             */
             cookie?: string;
         };
         SearchResultEntry: {
@@ -4062,6 +4075,10 @@ export interface components {
              *     worse than no search, so this is always surfaced.
              */
             truncated: boolean;
+            /**
+             * @description Present when there are more results. Send it back as the request's
+             *     `cookie`, with the same search, for the next page. Opaque.
+             */
             cookie?: string;
             referrals?: string[];
             /** @description How long the search took, as a duration string. */
@@ -5852,7 +5869,11 @@ export interface operations {
                 /** @description The parent. Omit for the roots. */
                 dn?: string;
                 limit?: number;
-                /** @description Continuation cookie from a previous page. */
+                /**
+                 * @description The `cookie` of the previous page, sent back exactly as received,
+                 *     to list the children after it. Opaque: the server's paged-results
+                 *     cookie as unpadded base64url. A value Alder did not issue is 400.
+                 */
                 cookie?: string;
             };
             header?: never;

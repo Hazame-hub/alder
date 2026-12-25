@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -99,6 +100,10 @@ type fakeSession struct {
 	// that asks for ten thousand at once has to be given ten thousand at once,
 	// or it looks as frugal as one that asks a page at a time.
 	driverPaging bool
+	// binaryCookies makes the paging cookie bytes that are not text, as
+	// OpenLDAP's are once its counter passes 127, and refuses one that does
+	// not come back byte for byte.
+	binaryCookies bool
 	// searches counts the calls, which is how a test tells one round trip from
 	// several.
 	//
@@ -174,7 +179,12 @@ func (f *fakeSession) Search(ctx context.Context, req directory.SearchRequest) (
 		}
 		start := 0
 		if len(req.Cookie) > 0 {
-			if n, err := strconv.Atoi(string(req.Cookie)); err == nil {
+			if f.binaryCookies {
+				if len(req.Cookie) != 8 || req.Cookie[7] != 0xff {
+					return nil, &ldapdriver.Error{Code: 2, Message: "Protocol Error"}
+				}
+				start = int(binary.LittleEndian.Uint32(req.Cookie[:4]))
+			} else if n, err := strconv.Atoi(string(req.Cookie)); err == nil {
 				start = n
 			}
 		}
@@ -191,6 +201,11 @@ func (f *fakeSession) Search(ctx context.Context, req directory.SearchRequest) (
 		out := &directory.SearchResult{Entries: f.entries[start:end], Referrals: f.referrals}
 		if end < len(f.entries) {
 			out.Cookie = []byte(strconv.Itoa(end))
+			if f.binaryCookies {
+				out.Cookie = make([]byte, 8)
+				binary.LittleEndian.PutUint32(out.Cookie, uint32(end))
+				out.Cookie[7] = 0xff
+			}
 			out.Truncated = true
 		}
 		return out, nil

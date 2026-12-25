@@ -6527,7 +6527,12 @@ type SchemaWriteStyle string
 type SearchRequest struct {
 	Attributes *[]string `json:"attributes,omitempty"`
 	BaseDn     string    `json:"baseDn"`
-	Cookie     *string   `json:"cookie,omitempty"`
+
+	// Cookie The `cookie` of the previous response, sent back exactly as
+	// received, to continue the same search. Opaque: unpadded base64url
+	// of the server's paged-results cookie, which is binary. A value
+	// Alder did not issue is 400.
+	Cookie *string `json:"cookie,omitempty"`
 
 	// Filter A raw RFC 4515 filter. It is parsed, never interpolated.
 	Filter   string             `json:"filter"`
@@ -6551,7 +6556,10 @@ type SearchResponse struct {
 	// would describe a different search from the results beside it.
 	//
 	// Never contains the bind password. `-W` makes ldapsearch prompt.
-	Command   *string             `json:"command,omitempty"`
+	Command *string `json:"command,omitempty"`
+
+	// Cookie Present when there are more results. Send it back as the request's
+	// `cookie`, with the same search, for the next page. Opaque.
 	Cookie    *string             `json:"cookie,omitempty"`
 	Entries   []SearchResultEntry `json:"entries"`
 	Referrals *[]string           `json:"referrals,omitempty"`
@@ -6837,6 +6845,10 @@ type TreeNode struct {
 
 // TreePage defines model for TreePage.
 type TreePage struct {
+	// Cookie Present when the parent has more children than this page holds.
+	// Send it back as the `cookie` parameter, with the same `dn`, for the
+	// next page. Opaque (unpadded base64url of the server's cookie). The
+	// nodes are sorted within a page, not across pages.
 	Cookie *string `json:"cookie,omitempty"`
 
 	// HiddenChildren Children this parent has that the session could not see.
@@ -6850,7 +6862,9 @@ type TreePage struct {
 	// since then the gap is paging rather than access.
 	HiddenChildren *int       `json:"hiddenChildren,omitempty"`
 	Nodes          []TreeNode `json:"nodes"`
-	Truncated      *bool      `json:"truncated,omitempty"`
+
+	// Truncated True when there are children after this page.
+	Truncated *bool `json:"truncated,omitempty"`
 }
 
 // ValueComparison defines model for ValueComparison.
@@ -7101,7 +7115,9 @@ type ListChildrenParams struct {
 	Dn    *string `form:"dn,omitempty" json:"dn,omitempty"`
 	Limit *int    `form:"limit,omitempty" json:"limit,omitempty"`
 
-	// Cookie Continuation cookie from a previous page.
+	// Cookie The `cookie` of the previous page, sent back exactly as received,
+	// to list the children after it. Opaque: the server's paged-results
+	// cookie as unpadded base64url. A value Alder did not issue is 400.
 	Cookie *string `form:"cookie,omitempty" json:"cookie,omitempty"`
 }
 
