@@ -2927,25 +2927,11 @@ func TestInventoryAssumptionsHold(t *testing.T) {
 			t.Errorf("%s: userPassword is not sensitive, so an inventory of it would be a list of secrets", s.name)
 		}
 
-		// 3. The counts themselves agree across vendors.
-		base, parseErr := dn.Parse(suffix)
-		if parseErr != nil {
-			t.Fatal(parseErr)
-		}
-		res, searchErr := sess.Search(ctx(t), directory.SearchRequest{
-			BaseDN:     base,
-			Scope:      directory.ScopeSubtree,
-			Filter:     filter.Present("objectClass"),
-			Attributes: []string{attribute},
-			Limit:      1000,
-			PageSize:   100,
-		})
-		if searchErr != nil {
-			t.Fatalf("%s: searching the subtree: %v", s.name, searchErr)
-		}
-		if res.Truncated {
-			t.Fatalf("%s: the subtree search truncated, so these counts are not the whole answer", s.name)
-		}
+		// 3. The counts themselves agree across vendors, over a paged subtree
+		// search of each seeded branch: the fixtures, and not whatever else
+		// is below the suffix, which once pushed one whole-suffix search past
+		// its bound of a thousand.
+		res := &directory.SearchResult{Entries: searchSeeded(t, sess, []string{attribute})}
 
 		// Only the seeded fixtures are counted. The suffix is shared -- other
 		// tests, and people, add entries below it -- and a count of everything
@@ -3000,11 +2986,21 @@ func TestInventoryAssumptionsHold(t *testing.T) {
 // keyed by DN.
 func seededDNs(t *testing.T) map[string]bool {
 	t.Helper()
+	out := map[string]bool{}
+	for _, d := range seedRecords(t) {
+		out[d.Key()] = true
+	}
+	return out
+}
+
+// seedRecords is the DN of every record in the seed LDIF.
+func seedRecords(t *testing.T) []dn.DN {
+	t.Helper()
 	files, err := filepath.Glob(filepath.Join("..", "compose", "seed", "*.ldif"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("finding the seed LDIF: %v (%d files)", err, len(files))
 	}
-	out := map[string]bool{}
+	var out []dn.DN
 	for _, f := range files {
 		raw, err := os.ReadFile(f)
 		if err != nil {
@@ -3015,7 +3011,7 @@ func seededDNs(t *testing.T) map[string]bool {
 			t.Fatalf("parsing %s: %v", f, err)
 		}
 		for _, r := range records {
-			out[r.DN.Key()] = true
+			out = append(out, r.DN)
 		}
 	}
 	return out
@@ -3048,30 +3044,72 @@ func hiddenEntries() []string {
 	}
 }
 
-// dnSetUnder returns every DN the session can see below the suffix.
+// dnSetUnder returns every seeded DN the session can see below the suffix.
+// Only the fixtures: what other tests and people add beside them would change
+// both counts, and used to push the search past its bound.
 func dnSetUnder(t *testing.T, sess directory.Session) map[string]bool {
 	t.Helper()
-	base, err := dn.Parse(suffix)
+	out := map[string]bool{}
+	for _, e := range searchSeeded(t, sess, []string{"1.1"}) {
+		out[strings.ToLower(e.DN.String())] = true
+	}
+	return out
+}
+
+// seededBranches is the seeded entries directly below the suffix. Searching
+// each of them, rather than the whole suffix, keeps what other tests and
+// people add beside the fixtures -- a scratch OU of twelve hundred children,
+// say -- out of a bounded search.
+func seededBranches(t *testing.T) []dn.DN {
+	t.Helper()
+	root, err := dn.Parse(suffix)
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := sess.Search(ctx(t), directory.SearchRequest{
-		BaseDN:     base,
-		Scope:      directory.ScopeSubtree,
-		Filter:     filter.Present("objectClass"),
-		Attributes: []string{"1.1"},
-		Limit:      1000,
-		PageSize:   100,
-	})
+	var out []dn.DN
+	for _, f := range seedRecords(t) {
+		if f.IsChildOf(root) && !slices.ContainsFunc(out, f.Equal) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// searchSeeded is a paged search of the suffix entry and of each seeded
+// branch, in that order, keeping only the seeded entries, in the order the
+// server returned them. A truncation fails the test: a partial answer is not
+// the fixtures.
+func searchSeeded(t *testing.T, sess directory.Session, attrs []string) []*directory.Entry {
+	t.Helper()
+	root, err := dn.Parse(suffix)
 	if err != nil {
-		t.Fatalf("searching the suffix: %v", err)
+		t.Fatal(err)
 	}
-	if res.Truncated {
-		t.Fatal("the search truncated, so this is not the whole picture")
+	seeded := seededDNs(t)
+	var out []*directory.Entry
+	search := func(base dn.DN, scope directory.Scope) {
+		res, err := sess.Search(ctx(t), directory.SearchRequest{
+			BaseDN: base, Scope: scope, Filter: filter.Present("objectClass"),
+			Attributes: attrs, Limit: directory.MaxResults, PageSize: 100,
+		})
+		if err != nil {
+			if notFound(err) {
+				return // hidden from this bind, which answers as though absent
+			}
+			t.Fatalf("searching %s: %v", base, err)
+		}
+		if res.Truncated {
+			t.Fatalf("the search of %s truncated, so this is not the whole picture", base)
+		}
+		for _, e := range res.Entries {
+			if seeded[e.DN.Key()] {
+				out = append(out, e)
+			}
+		}
 	}
-	out := map[string]bool{}
-	for _, e := range res.Entries {
-		out[strings.ToLower(e.DN.String())] = true
+	search(root, directory.ScopeBase)
+	for _, b := range seededBranches(t) {
+		search(b, directory.ScopeSubtree)
 	}
 	return out
 }
@@ -3516,26 +3554,11 @@ func TestNumSubordinatesCountsWhatABindCannotSee(t *testing.T) {
 // would mean holding the whole subtree again. This is where that would be found
 // out.
 func TestASubtreeSearchReturnsParentsFirst(t *testing.T) {
-	base, err := dn.Parse(suffix)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	eachServer(t, func(t *testing.T, s server, sess directory.Session) {
-		res, searchErr := sess.Search(ctx(t), directory.SearchRequest{
-			BaseDN:     base,
-			Scope:      directory.ScopeSubtree,
-			Filter:     filter.Present("objectClass"),
-			Attributes: []string{"1.1"},
-			Limit:      1000,
-			PageSize:   100,
-		})
-		if searchErr != nil {
-			t.Fatalf("searching the suffix: %v", searchErr)
-		}
-		if res.Truncated {
-			t.Fatal("the search truncated, so the order of the rest is unknown")
-		}
+		// The fixtures, branch by branch below the suffix entry: the order
+		// of a subtree search is the question, and scoping it to them keeps
+		// what other tests add beside them out of a bounded search.
+		res := &directory.SearchResult{Entries: searchSeeded(t, sess, []string{"1.1"})}
 
 		seen := map[string]bool{}
 		for _, e := range res.Entries {
