@@ -20,7 +20,8 @@ import { safeText } from "@/lib/display";
 import { displayText, rdnOf } from "@/lib/values";
 import { viewTitles, type AppView } from "@/lib/route";
 import { toggleTheme } from "@/lib/theme";
-import { requestNewEntry } from "@/lib/intent";
+import { requestNewEntry, requestNewFromTemplate } from "@/lib/intent";
+import { useTemplates } from "@/features/template-create";
 import { cn } from "@/lib/utils";
 
 /**
@@ -61,6 +62,8 @@ export type PaletteContext = {
   /** The entry open in the browse view, if any. */
   dn: string | null;
   readOnly: boolean;
+  /** The views a usable template offers "New …" for: users, groups. */
+  templateViews?: string[];
 };
 
 export type Command = {
@@ -68,6 +71,13 @@ export type Command = {
   label: string;
   /** Other words it answers to. */
   keywords: string;
+  /**
+   * What typed words are matched against, when that is not the label. "New
+   * entry under uid=user0001" answers to "new entry", not to "user": matched on
+   * its label, "new user" typed on a person's page opened the wizard to create
+   * a child of that person.
+   */
+  matchText?: string;
   icon: typeof Search;
   run: () => void;
 };
@@ -158,6 +168,12 @@ export function JumpPalette({
       ),
   });
 
+  const templates = useTemplates();
+  const templateViews = useMemo(
+    () => [...new Set((templates.data?.templates ?? []).filter((t) => t.usable).map((t) => t.view))],
+    [templates.data],
+  );
+
   const close = () => {
     setOpen(false);
     setText("");
@@ -165,8 +181,12 @@ export function JumpPalette({
   };
 
   const commands = useMemo(
-    () => paletteCommands(context, { onView, onNewEntry: requestNewEntry, onToggleTheme: toggleTheme }),
-    [context, onView],
+    () =>
+      paletteCommands(
+        { ...context, templateViews },
+        { onView, onNewEntry: requestNewEntry, onToggleTheme: toggleTheme, onNewFromTemplate: requestNewFromTemplate },
+      ),
+    [context, onView, templateViews],
   );
 
   const items: Item[] = useMemo(() => {
@@ -394,7 +414,12 @@ function groupItems(items: Item[]) {
  */
 export function paletteCommands(
   context: PaletteContext,
-  actions: { onView: (v: AppView) => void; onNewEntry: () => void; onToggleTheme: () => void },
+  actions: {
+    onView: (v: AppView) => void;
+    onNewEntry: () => void;
+    onToggleTheme: () => void;
+    onNewFromTemplate?: (view: string) => void;
+  },
 ): Command[] {
   const icons: Partial<Record<AppView, typeof Search>> = {
     users: User,
@@ -402,11 +427,23 @@ export function paletteCommands(
     browse: Folder,
   };
   const out: Command[] = [];
+  // First, so "new user" and "new group" land on the thing those words mean.
+  if (!context.readOnly && actions.onNewFromTemplate) {
+    const fromTemplate = actions.onNewFromTemplate;
+    for (const [view, label, keywords, icon] of [
+      ["users", "New user…", "create add person account", User],
+      ["groups", "New group…", "create add team", Users],
+    ] as const) {
+      if (!context.templateViews?.includes(view)) continue;
+      out.push({ id: `new-${view}`, label, keywords, icon, run: () => fromTemplate(view) });
+    }
+  }
   if (context.view === "browse" && context.dn && !context.readOnly) {
     out.push({
       id: "new-entry",
       label: `New entry under ${rdnOf(context.dn)}`,
       keywords: "create add child",
+      matchText: "New entry under",
       icon: Plus,
       run: actions.onNewEntry,
     });
@@ -443,7 +480,7 @@ export function matchCommands(text: string, commands: Command[]): Command[] {
   // pasted DN that contains "groups" would only push the DN down.
   if (/[=(]/.test(text)) return [];
   return commands.filter((c) => {
-    const words = `${c.label} ${c.keywords}`.toLowerCase().split(/[^a-z0-9&]+/).filter(Boolean);
+    const words = `${c.matchText ?? c.label} ${c.keywords}`.toLowerCase().split(/[^a-z0-9&]+/).filter(Boolean);
     return typed.every((t) => words.some((w) => w.startsWith(t)));
   });
 }

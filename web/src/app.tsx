@@ -57,6 +57,7 @@ import { SnapshotsPanel } from "@/features/snapshots";
 import { PackagesPanel } from "@/features/packages";
 import { PreflightPanel } from "@/features/preflight";
 import { JumpPalette } from "@/features/palette";
+import { NewFromTemplateHost } from "@/features/template-create";
 import { ChangesetView } from "@/features/changeset";
 import { ObjectListPanel } from "@/features/objects";
 import { ReferenceChip } from "@/features/reference";
@@ -192,6 +193,14 @@ export function App() {
             go({ view: "search", filter, base, scope: "sub", attrs: undefined, cols: undefined })
           }
         />
+
+        {info.readOnly === true ? null : (
+          <NewFromTemplateHost
+            namingContexts={contexts}
+            onCreated={(dn) => openEntry(dn)}
+            onReviewChangeset={() => go({ view: "changeset" })}
+          />
+        )}
 
         <div id="content" tabIndex={-1} className="flex min-h-0 flex-1 outline-none">
           {view === "overview" ? (

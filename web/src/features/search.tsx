@@ -343,10 +343,8 @@ function Results({
     if (from === null || loadingMore || data.entries.length <= from) return;
     loadedFrom.current = null;
     if (onLoadMore && document.activeElement?.closest("[data-load-more]")) return;
-    tableArea.current
-      ?.querySelectorAll<HTMLTableRowElement>("tbody tr")
-      [from]?.querySelector<HTMLElement>("td button")
-      ?.focus();
+    const rows = tableArea.current?.querySelectorAll<HTMLTableRowElement>("tbody tr");
+    rows?.[from]?.querySelector<HTMLElement>("td button")?.focus();
   }, [data.entries.length, loadingMore, onLoadMore]);
   // The columns are the attributes that were asked for and that something
   // actually returned. A search spans object classes, so a fixed set would show
