@@ -20,35 +20,83 @@ const DialogOverlay = React.forwardRef<
 ));
 DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 
+/**
+ * The last element focused outside any dialog: the opener, by the time a
+ * dialog asks. Not document.activeElement at open time, because a field with
+ * autoFocus inside the dialog has already taken the focus by then.
+ */
+let lastFocusOutsideDialogs: HTMLElement | null = null;
+if (typeof document !== "undefined") {
+  document.addEventListener("focusin", (e) => {
+    const el = e.target;
+    if (el instanceof HTMLElement && !el.closest('[role="dialog"], [role="alertdialog"]')) {
+      lastFocusOutsideDialogs = el;
+    }
+  });
+}
+
+/**
+ * Records the opener as the dialog's content mounts, which is every time it
+ * opens. Not in onOpenAutoFocus: Radix skips that event when a field inside
+ * already took the focus with autoFocus, as the jump palette's does.
+ */
+function RememberOpener({ into }: { into: React.RefObject<HTMLElement | null> }) {
+  React.useLayoutEffect(() => {
+    into.current = lastFocusOutsideDialogs;
+  }, [into]);
+  return null;
+}
+
 const DialogContent = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
     /** Wide is for the LDIF preview, which is unreadable in a narrow modal. */
     wide?: boolean;
   }
->(({ className, children, wide, ...props }, ref) => (
-  <DialogPortal>
-    <DialogOverlay />
-    <DialogPrimitive.Content
-      ref={ref}
-      className={cn(
-        "fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[95vw] -translate-x-1/2 -translate-y-1/2 flex-col",
-        "rounded-lg border border-border bg-card shadow-2xl",
-        wide ? "max-w-4xl" : "max-w-lg",
-        className,
-      )}
-      {...props}
-    >
-      {children}
-      <DialogPrimitive.Close
-        className="absolute right-3 top-3 rounded-md p-1 text-muted-foreground opacity-70 transition hover:bg-accent hover:opacity-100"
-        aria-label="Close"
+>(({ className, children, wide, onCloseAutoFocus, ...props }, ref) => {
+  // Where the focus was when the dialog opened, to give it back on close.
+  // Radix does that only for a DialogTrigger, and most dialogs here are
+  // opened from state by an ordinary button -- so closing Access, Policy or a
+  // review left the focus on <body>, and a keyboard user started over from
+  // the top of the page.
+  const returnTo = React.useRef<HTMLElement | null>(null);
+  return (
+    <DialogPortal>
+      <DialogOverlay />
+      <DialogPrimitive.Content
+        ref={ref}
+        onCloseAutoFocus={(e) => {
+          onCloseAutoFocus?.(e);
+          if (e.defaultPrevented) return;
+          const target = returnTo.current;
+          returnTo.current = null;
+          // An opener inside a menu that has since closed is gone from the
+          // page; Radix's own fallback is the best left then.
+          if (target?.isConnected) {
+            e.preventDefault();
+            target.focus();
+          }
+        }}
+        className={cn(
+          "fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[95vw] -translate-x-1/2 -translate-y-1/2 flex-col",
+          "rounded-lg border border-border bg-card shadow-2xl",
+          wide ? "max-w-4xl" : "max-w-lg",
+          className,
+        )}
+        {...props}
       >
-        <X className="size-4" />
-      </DialogPrimitive.Close>
-    </DialogPrimitive.Content>
-  </DialogPortal>
-));
+        <RememberOpener into={returnTo} />
+        {children}
+        <DialogPrimitive.Close
+          className="absolute right-3 top-3 rounded-md p-1 text-muted-foreground opacity-70 transition hover:bg-accent hover:opacity-100"
+          aria-label="Close"
+        >
+          <X className="size-4" />
+        </DialogPrimitive.Close>
+      </DialogPrimitive.Content>
+    </DialogPortal>
+  );
+});
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {

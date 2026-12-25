@@ -501,8 +501,10 @@ export function ErrorNote({
   messageInTitle?: boolean;
 }) {
   return (
-    <div className="rounded-md border border-destructive/40 bg-destructive/8 p-3">
-      <div className="flex items-center gap-1.5 text-sm font-medium text-destructive">
+    // An alert, so a screen reader says it when it appears: focus moves to
+    // the field for a wrong password and nowhere at all for the rest.
+    <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/8 p-3">
+      <div className="flex items-center gap-1.5 text-sm font-medium text-destructive-tint-foreground">
         <ShieldAlert className="size-4" />
         {messageInTitle ? safeText(title) : title}
       </div>

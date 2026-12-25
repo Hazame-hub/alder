@@ -193,23 +193,31 @@ export function OverviewPanel({
                 )}
               </Row>
               {caps.config.readable ? (
+                // A term and description like the rows above, since the card
+                // is a <dl>; the term is for a screen reader only.
                 <div className="pt-2">
-                  <Button size="sm" variant="outline" onClick={onCompareConfig}>
-                    <GitCompareArrows />
-                    Compare the configuration
-                  </Button>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Capture it, or compare it with a capture you kept, to see what has drifted and
-                    put it back.
-                  </p>
+                  <dt className="sr-only">Drift</dt>
+                  <dd>
+                    <Button size="sm" variant="outline" onClick={onCompareConfig}>
+                      <GitCompareArrows />
+                      Compare the configuration
+                    </Button>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Capture it, or compare it with a capture you kept, to see what has drifted and
+                      put it back.
+                    </p>
+                  </dd>
                 </div>
               ) : null}
             </>
           ) : (
-            <p className="text-sm text-muted-foreground">
-              This server announces no configuration tree, and none was found at
-              the conventional location.
-            </p>
+            <div>
+              <dt className="sr-only">Tree</dt>
+              <dd className="text-sm text-muted-foreground">
+                This server announces no configuration tree, and none was found at
+                the conventional location.
+              </dd>
+            </div>
           )}
         </Card>
       </div>
@@ -497,18 +505,21 @@ function Flag({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="flex items-start gap-2">
-      {on ? (
-        <Check className="mt-0.5 size-3.5 shrink-0 text-primary" />
-      ) : (
-        <Minus className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" />
-      )}
-      <div className="min-w-0">
-        <div className={on ? "" : "text-muted-foreground"}>{label}</div>
-        {!on && children ? (
-          <div className="text-xs text-muted-foreground">{children}</div>
-        ) : null}
-      </div>
+    // A term and its description, since it sits in the card's <dl>: a bare
+    // div there is a list item the list does not know how to read.
+    <div className="min-w-0">
+      <dt className={cn("flex items-start gap-2", on ? "" : "text-muted-foreground")}>
+        {on ? (
+          <Check aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-primary" />
+        ) : (
+          <Minus aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60" />
+        )}
+        <span className="min-w-0">{label}</span>
+      </dt>
+      <dd className="pl-[22px] text-xs text-muted-foreground">
+        <span className="sr-only">{on ? "Available." : "Not available."} </span>
+        {!on && children ? children : null}
+      </dd>
     </div>
   );
 }

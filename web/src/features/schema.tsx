@@ -144,7 +144,12 @@ export function SchemaBrowser({ initialQuery }: { initialQuery?: string } = {}) 
           onAsTable={setAsTable}
           tabular={tabular}
         />
-        <div className="min-h-0 flex-1 overflow-hidden">
+        <div
+          id={schemaListId}
+          role="tabpanel"
+          aria-label={sectionLabels[section]}
+          className="min-h-0 flex-1 overflow-hidden"
+        >
           <SchemaTable
             rows={rows}
             extraLabel={section === "objectClasses" ? "Superiors" : "Notes"}
@@ -226,16 +231,16 @@ export function SchemaBrowser({ initialQuery }: { initialQuery?: string } = {}) 
         <div className="space-y-2 border-b border-border p-3">
           <Tabs value={section} onValueChange={(v) => setSection(v as Section)}>
             <TabsList className="grid w-full grid-cols-4">
-              <TabsTrigger value="objectClasses" title="Object classes">
+              <TabsTrigger value="objectClasses" title="Object classes" aria-controls={schemaListId}>
                 Classes
               </TabsTrigger>
-              <TabsTrigger value="attributeTypes" title="Attribute types">
+              <TabsTrigger value="attributeTypes" title="Attribute types" aria-controls={schemaListId}>
                 Attrs
               </TabsTrigger>
-              <TabsTrigger value="syntaxes" title="LDAP syntaxes">
+              <TabsTrigger value="syntaxes" title="LDAP syntaxes" aria-controls={schemaListId}>
                 Syntax
               </TabsTrigger>
-              <TabsTrigger value="matchingRules" title="Matching rules">
+              <TabsTrigger value="matchingRules" title="Matching rules" aria-controls={schemaListId}>
                 Rules
               </TabsTrigger>
             </TabsList>
@@ -244,6 +249,7 @@ export function SchemaBrowser({ initialQuery }: { initialQuery?: string } = {}) 
             <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
+              aria-label="Filter the definitions"
               placeholder="name, OID or description"
               className="pl-8"
               onChange={(e) => setQuery(e.target.value)}
@@ -381,10 +387,12 @@ function SchemaHeader({
     <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-4 py-2">
       <Tabs value={section} onValueChange={(v) => onSection(v as Section)}>
         <TabsList>
-          <TabsTrigger value="objectClasses">Object classes</TabsTrigger>
-          <TabsTrigger value="attributeTypes">Attribute types</TabsTrigger>
-          <TabsTrigger value="syntaxes">Syntaxes</TabsTrigger>
-          <TabsTrigger value="matchingRules">Matching rules</TabsTrigger>
+          {/* The table below is the panel these control, as the list is in
+              list mode. */}
+          <TabsTrigger value="objectClasses" aria-controls={schemaListId}>Object classes</TabsTrigger>
+          <TabsTrigger value="attributeTypes" aria-controls={schemaListId}>Attribute types</TabsTrigger>
+          <TabsTrigger value="syntaxes" aria-controls={schemaListId}>Syntaxes</TabsTrigger>
+          <TabsTrigger value="matchingRules" aria-controls={schemaListId}>Matching rules</TabsTrigger>
         </TabsList>
       </Tabs>
 
@@ -392,6 +400,7 @@ function SchemaHeader({
         <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <Input
           value={query}
+          aria-label="Filter the definitions"
           placeholder="name, OID or description"
           className="pl-8"
           onChange={(e) => onQuery(e.target.value)}
@@ -436,6 +445,15 @@ function CompareWithReference() {
     </Button>
   );
 }
+
+const schemaListId = "schema-definitions";
+
+const sectionLabels: Record<Section, string> = {
+  objectClasses: "Object classes",
+  attributeTypes: "Attribute types",
+  syntaxes: "LDAP syntaxes",
+  matchingRules: "Matching rules",
+};
 
 function SchemaList({
   schema,
@@ -491,7 +509,9 @@ function SchemaList({
   }, [schema, section, query]);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    // The panel the four tabs above control. Tabs without a TabsContent
+    // pointed aria-controls at panels that were never rendered.
+    <div id={schemaListId} role="tabpanel" aria-label={sectionLabels[section]} className="min-h-0 flex-1 overflow-y-auto">
       <p className="px-3 py-1.5 text-xs text-muted-foreground">
         {items.length} {items.length === 1 ? "definition" : "definitions"}
       </p>
@@ -500,6 +520,7 @@ function SchemaList({
           key={item.id}
           type="button"
           onClick={() => onSelect(item.id)}
+          aria-current={selected === item.id ? "true" : undefined}
           className={cn(
             "block w-full border-l-2 px-3 py-1.5 text-left transition-colors",
             selected === item.id
