@@ -258,3 +258,29 @@ func TestReferencesToAMissingSubjectStillAnswer(t *testing.T) {
 		t.Errorf("asked for memberUid with no login to ask about: %s", rendered)
 	}
 }
+
+// NEW-2: a reference that is the last value of a required attribute cannot be
+// removed by deleting the value, and says so.
+func TestALastRequiredReferenceIsFlagged(t *testing.T) {
+	sch := testSchema(t)
+	subject := mustParse(t, "uid=alice,ou=people,dc=alder,dc=test")
+	only := entryWith(t, "member", subject.String())
+	only.Set("objectClass", [][]byte{[]byte("top"), []byte("groupOfNames")})
+	shared := directory.NewEntry(mustParse(t, "cn=shared,ou=groups,dc=alder,dc=test"))
+	shared.Set("objectClass", [][]byte{[]byte("top"), []byte("groupOfNames")})
+	shared.Set("member", [][]byte{[]byte(subject.String()), []byte("uid=bob,ou=people,dc=alder,dc=test")})
+	entries := []*directory.Entry{only, shared}
+
+	refs := matchReferences(entries, subject, []string{"member"})
+	markLastRequired(refs, entries, sch, subject, uidMatch{})
+	got := map[string]bool{}
+	for _, r := range refs {
+		got[r.Dn] = r.LastRequiredValue != nil && *r.LastRequiredValue
+	}
+	if !got[only.DN.String()] {
+		t.Errorf("the group whose only member is the subject is not flagged")
+	}
+	if got[shared.DN.String()] {
+		t.Errorf("a group with another member is flagged")
+	}
+}

@@ -19,6 +19,13 @@ import { parentOf, rdnOf } from "@/lib/values";
  * The updates run before the change itself: a server running referential
  * integrity then finds nothing left to fix, rather than a value Alder is
  * about to delete.
+ *
+ * A reference that is the last value of an attribute the referring entry
+ * requires (the only `member` of a groupOfNames) cannot be removed by a
+ * modify: the directory refuses it. It is returned in `blocked`, not as an
+ * update, and the caller must not stage the delete beside the rest -- applied
+ * without it, the delete would leave exactly the dangling reference this was
+ * meant to prevent.
  */
 
 export type StagedItem = { change: ChangeRequest; label: string };
@@ -28,6 +35,11 @@ export type Cleanup = {
   updates: StagedItem[];
   /** References that stay valid as they are (a memberUid across a move). */
   unaffected: Reference[];
+  /**
+   * References a delete cannot clean up: each is the last value of an
+   * attribute its entry requires. While any is here, nothing is staged.
+   */
+  blocked: Reference[];
 };
 
 const isLogin = (attr: string) => attr.toLowerCase() === "memberuid";
@@ -83,6 +95,7 @@ function loginChange(change: ChangeRequest): { from: string; to: string } | null
 export function referenceCleanup(change: ChangeRequest, references: Reference[]): Cleanup {
   const subject = change.dn.toLowerCase();
   const unaffected: Reference[] = [];
+  const blocked: Reference[] = [];
   const byEntry = new Map<string, { dn: string; mods: ChangeMod[] }>();
   const modsFor = (dn: string) => {
     const key = dn.toLowerCase();
@@ -101,6 +114,10 @@ export function referenceCleanup(change: ChangeRequest, references: Reference[])
     // The entry naming itself goes with it.
     if (ref.dn.toLowerCase() === subject) continue;
     if (change.type === "delete") {
+      if (ref.lastRequiredValue) {
+        blocked.push(ref);
+        continue;
+      }
       modsFor(ref.dn).push({ op: "delete", name: ref.attribute, values: [{ text: ref.value }] });
       continue;
     }
@@ -132,5 +149,5 @@ export function referenceCleanup(change: ChangeRequest, references: Reference[])
           ? `Remove ${name} from ${rdnOf(dn)}`
           : `Update ${rdnOf(dn)} for ${name} → ${rdnOf(target)}`,
     }));
-  return { updates, unaffected };
+  return { updates, unaffected, blocked };
 }

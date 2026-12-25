@@ -51,17 +51,19 @@ export function ReferenceCleanup({
   // still stands; there is simply no fix to offer.
   if (!query.data) return null;
 
-  const { updates, unaffected } = referenceCleanup(change, query.data.references);
-  if (updates.length === 0) return null;
+  const { updates, unaffected, blocked } = referenceCleanup(change, query.data.references);
+  if (updates.length === 0 && blocked.length === 0) return null;
 
   const rows = query.data.references.filter(
     (r) => r.dn.toLowerCase() !== change.dn.toLowerCase() && !unaffected.includes(r),
   );
   const deleting = change.type === "delete";
   const label = deleting ? `Delete ${rdnOf(change.dn)}` : `Rename ${rdnOf(change.dn)}`;
-  const entries = updates.length === 1 ? "1 entry" : `${updates.length} entries`;
+  const naming = updates.length + new Set(blocked.map((r) => r.dn.toLowerCase())).size;
+  const entries = naming === 1 ? "1 entry" : `${naming} entries`;
 
   const stage = () => {
+    if (blocked.length > 0) return;
     const outcome = changeset.addMany([...updates, { change, label }]);
     if (outcome.staged === 0) return;
     changeset.requestCheck();
@@ -107,16 +109,34 @@ export function ReferenceCleanup({
           by login, which this rename does not change, so they are left as they are.
         </p>
       ) : null}
-      <div className="ml-6 flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" onClick={stage}>
-          <ListChecks />
-          {deleting ? `Also remove from these ${entries}` : `Also update these ${entries}`}
-        </Button>
-        <span className="text-xs text-muted-foreground">
-          Stages {updates.length + 1} changes in the changeset, the updates first, and checks
-          their plan there. Nothing is written until you apply it.
-        </span>
-      </div>
+      {blocked.length > 0 ? (
+        <div role="alert" className="ml-6 space-y-1 text-xs text-warning-tint-foreground">
+          {blocked.map((r) => (
+            <p key={`${r.attribute}\u0000${r.dn}`}>
+              {safeText(r.rdn ?? rdnOf(r.dn))} would be left with no {safeText(r.attribute)}, which
+              its object class requires, so the directory would refuse removing it. Add another{" "}
+              {safeText(r.attribute)} to it, or delete it, first.
+            </p>
+          ))}
+          <p>
+            Nothing is offered to stage until then: deleting this entry with the other updates
+            would leave {blocked.length === 1 ? "that entry" : "those entries"} naming an entry
+            that is gone.
+          </p>
+        </div>
+      ) : null}
+      {blocked.length === 0 ? (
+        <div className="ml-6 flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" onClick={stage}>
+            <ListChecks />
+            {deleting ? `Also remove from these ${entries}` : `Also update these ${entries}`}
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            Stages {updates.length + 1} changes in the changeset, the updates first, and checks
+            their plan there. Nothing is written until you apply it.
+          </span>
+        </div>
+      ) : null}
     </section>
   );
 }

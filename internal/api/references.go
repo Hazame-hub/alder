@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 
@@ -77,13 +78,16 @@ func (s *Server) ListReferences(c *fiber.Ctx, params ListReferencesParams) error
 		return c.JSON(ReferenceList{References: []Reference{}, Truncated: false})
 	}
 
-	res, err := searchReferences(ctx, sess.Conn, base, tree, attrs, limit)
+	res, err := searchReferences(ctx, sess.Conn, base, tree, append(slices.Clone(attrs), "objectClass"), limit)
 	if err != nil {
 		return s.fail(c, err)
 	}
 
+	logins := uidMatch{attr: uidAttr, uids: uids}
+	refs := matchReferences(res.Entries, subject, attrs, logins)
+	markLastRequired(refs, res.Entries, sch, subject, logins)
 	out := ReferenceList{
-		References:   matchReferences(res.Entries, subject, attrs, uidMatch{attr: uidAttr, uids: uids}),
+		References:   refs,
 		Truncated:    res.Truncated,
 		SearchedBase: ptrIfSet(searched),
 	}
@@ -301,4 +305,46 @@ func matchReferences(entries []*directory.Entry, subject dn.DN, attrs []string, 
 		return out[i].Dn < out[j].Dn
 	})
 	return out
+}
+
+// markLastRequired flags the references whose removal would leave the
+// referring entry without an attribute its object classes require: the subject
+// is the only member of a groupOfNames, say. Removing that value is a change
+// the directory refuses (objectClassViolation), so the reference cleanup must
+// not offer it as one more modify to stage beside the delete -- applied with
+// the rest, the delete would go through and leave exactly the dangling
+// reference the cleanup was offered to prevent (NEW-2 of the 2026-12-25
+// review).
+//
+// Every value of the attribute naming the subject counts, not only the one
+// reported: an entry holding the subject twice, once with a #uid suffix, is
+// still left empty.
+func markLastRequired(refs []Reference, entries []*directory.Entry, sch *schema.Schema, subject dn.DN, logins uidMatch) {
+	if sch == nil || len(refs) == 0 {
+		return
+	}
+	byDN := make(map[string]*directory.Entry, len(entries))
+	for _, e := range entries {
+		byDN[e.DN.String()] = e
+	}
+	for i := range refs {
+		e := byDN[refs[i].Dn]
+		if e == nil {
+			continue
+		}
+		req := sch.Requirements(e.ObjectClasses())
+		if !slices.ContainsFunc(req.Must, func(m string) bool { return foldName(m) == foldName(refs[i].Attribute) }) {
+			continue
+		}
+		others := false
+		for _, raw := range e.Get(refs[i].Attribute) {
+			if !referencesSubject(string(raw), subject) && !logins.names(refs[i].Attribute, string(raw)) {
+				others = true
+				break
+			}
+		}
+		if !others {
+			refs[i].LastRequiredValue = ptr(true)
+		}
+	}
 }

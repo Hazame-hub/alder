@@ -4,7 +4,9 @@ package conformance
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"net/url"
 	"testing"
 
 	"github.com/hazame-hub/alder/internal/api"
@@ -142,5 +144,51 @@ func TestADeleteIsStaleOnceTheEntryWasEditedAfterThePlan(t *testing.T) {
 		if got := readOne(t, sess, target, "description"); got != "edited after the plan" {
 			t.Errorf("description = %q, want the edit left standing", got)
 		}
+	})
+}
+
+// NEW-2: a person who is a group's only member. /references flags the
+// reference exactly where removing the value is a change the server's schema
+// refuses -- on a server where groupOfNames requires member, the plan of that
+// removal is invalid; where member is optional, it is an ordinary modify and
+// the reference is not flagged.
+func TestAReferenceThatIsTheLastRequiredValueIsFlagged(t *testing.T) {
+	eachServer(t, func(t *testing.T, s server, sess directory.Session) {
+		fix3Base(t, sess)
+		client, base := alder(t, s)
+		person := "cn=solo-person," + fix3Root
+		group := "cn=solo-group," + fix3Root
+		mustApply(t, sess, directory.ChangeRecord{DN: mustDN(t, person), Type: directory.ChangeAdd, Attrs: []directory.Attribute{
+			{Name: "objectClass", Values: bs("top", "person")},
+			{Name: "cn", Values: bs("solo-person")}, {Name: "sn", Values: bs("Solo")},
+		}})
+		mustApply(t, sess, directory.ChangeRecord{DN: mustDN(t, group), Type: directory.ChangeAdd, Attrs: []directory.Attribute{
+			{Name: "objectClass", Values: bs("top", "groupOfNames")},
+			{Name: "cn", Values: bs("solo-group")}, {Name: "member", Values: bs(person)},
+		}})
+
+		res := get(t, client, base+"/references?dn="+url.QueryEscape(person))
+		if res.status != http.StatusOK {
+			t.Fatalf("references: status %d\n%s", res.status, res.body)
+		}
+		list := decodeInto[api.ReferenceList](t, res)
+		var ref *api.Reference
+		for i := range list.References {
+			if mustDN(t, list.References[i].Dn).Equal(mustDN(t, group)) {
+				ref = &list.References[i]
+			}
+		}
+		if ref == nil {
+			t.Fatalf("the group is not among the references: %s", res.body)
+		}
+		flagged := ref.LastRequiredValue != nil && *ref.LastRequiredValue
+
+		p := planOver(t, client, base, fmt.Sprintf(
+			`{"dn":%q,"type":"modify","mods":[{"op":"delete","name":"member","values":[{"text":%q}]}]}`, group, ref.Value))
+		want := api.PlanActionModify
+		if flagged {
+			want = api.PlanActionInvalid
+		}
+		wantPlanActions(t, p, want)
 	})
 }

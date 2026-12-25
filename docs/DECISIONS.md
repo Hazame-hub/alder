@@ -7592,3 +7592,24 @@ paged search on the session was an opaque 502 "Protocol Error".
 - **openapi.yaml's promise is now true** for the tree and stated for `/search`.
   Where the error still reaches a caller (nothing to fall back on), it is
   `409 conflict` with "start again from the first page", not a 502.
+
+### 2026-12-25 — a reference that is a required attribute's last value blocks the cleanup
+
+The 2026-12-25 feature review (NEW-2): deleting a person who is a
+`groupOfNames`' only member, with the offered reference cleanup, staged a
+`delete member` the directory refuses; "Apply N of M" then applied the delete
+without it, leaving the dangling reference the cleanup was offered to prevent.
+
+- **`/references` says so** (`lastRequiredValue`), from the referring entry's
+  own object classes and every value of the attribute, so it holds on a server
+  where `member` is optional (389 DS) and not on one where it is required.
+- **The cleanup flags it and stages nothing.** It names the entry that would be
+  left empty and says to add another value or delete it first. Rejected:
+  proposing to delete the group (a destructive change the person did not ask
+  for, found by a side panel), and a placeholder member (Alder has no such
+  convention, and inventing one would put a value in the directory nobody
+  chose). Staging the rest would reproduce the bug.
+- **A rename is unaffected**: it replaces the value in one modify, which never
+  leaves the attribute empty.
+- Not changed here: "Apply N of M" itself, for sets staged by hand. The set the
+  cleanup builds can no longer contain the invalid item.

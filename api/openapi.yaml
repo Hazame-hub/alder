@@ -6204,6 +6204,16 @@ components:
             to name the stored value — `uniqueMemberMatch` compares the UID
             part too, so a delete of the bare DN would match nothing and the
             reference would survive a change that reported success.
+        lastRequiredValue:
+          type: boolean
+          description: |
+            True when this entry names the subject by every value of an
+            attribute its object classes require -- the subject is a
+            `groupOfNames`' only `member`, say. Removing the reference would
+            leave the entry without that attribute, which the directory
+            refuses, so it cannot be cleaned up by deleting the value: the
+            referring entry has to gain another value, or be deleted, first.
+            Absent otherwise.
 
     SchemaCounts:
       type: object

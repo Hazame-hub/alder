@@ -5860,8 +5860,17 @@ type Reference struct {
 	Attribute string `json:"attribute"`
 
 	// Dn The entry doing the naming.
-	Dn  string  `json:"dn"`
-	Rdn *string `json:"rdn,omitempty"`
+	Dn string `json:"dn"`
+
+	// LastRequiredValue True when this entry names the subject by every value of an
+	// attribute its object classes require -- the subject is a
+	// `groupOfNames`' only `member`, say. Removing the reference would
+	// leave the entry without that attribute, which the directory
+	// refuses, so it cannot be cleaned up by deleting the value: the
+	// referring entry has to gain another value, or be deleted, first.
+	// Absent otherwise.
+	LastRequiredValue *bool   `json:"lastRequiredValue,omitempty"`
+	Rdn               *string `json:"rdn,omitempty"`
 
 	// Value The value as the directory stores it, which is not always the
 	// subject's own DN: `uniqueMember` may carry a `#uid` suffix, and a

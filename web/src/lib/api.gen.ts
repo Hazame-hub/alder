@@ -4649,6 +4649,16 @@ export interface components {
              *     reference would survive a change that reported success.
              */
             value: string;
+            /**
+             * @description True when this entry names the subject by every value of an
+             *     attribute its object classes require -- the subject is a
+             *     `groupOfNames`' only `member`, say. Removing the reference would
+             *     leave the entry without that attribute, which the directory
+             *     refuses, so it cannot be cleaned up by deleting the value: the
+             *     referring entry has to gain another value, or be deleted, first.
+             *     Absent otherwise.
+             */
+            lastRequiredValue?: boolean;
         };
         SchemaCounts: {
             objectClasses?: number;

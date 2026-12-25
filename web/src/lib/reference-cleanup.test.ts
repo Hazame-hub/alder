@@ -36,6 +36,33 @@ describe("referenceCleanup on a delete", () => {
     ]);
     expect(updates[0]?.label).toBe("Remove uid=alice from cn=admins");
   });
+
+  it("does not offer a modify that would empty a required attribute", () => {
+    const only: Reference = {
+      dn: "cn=solo,ou=groups,dc=x",
+      attribute: "member",
+      value: alice,
+      lastRequiredValue: true,
+    };
+    const { updates, blocked } = referenceCleanup({ dn: alice, type: "delete" }, [...refs, only]);
+    expect(blocked).toEqual([only]);
+    expect(updates.some((u) => u.change.dn === only.dn)).toBe(false);
+  });
+
+  it("still renames a last required value, which replaces it in one modify", () => {
+    const only: Reference = {
+      dn: "cn=solo,ou=groups,dc=x",
+      attribute: "member",
+      value: alice,
+      lastRequiredValue: true,
+    };
+    const { updates, blocked } = referenceCleanup(
+      { dn: alice, type: "modrdn", newRdn: "uid=alicia", deleteOldRdn: true },
+      [only],
+    );
+    expect(blocked).toEqual([]);
+    expect(updates).toHaveLength(1);
+  });
 });
 
 describe("referenceCleanup on a rename", () => {
