@@ -28,6 +28,7 @@ import { toast } from "@/lib/toast";
 import { AppliesTo } from "@/components/applies-to";
 import { ManyMembersStaleNote } from "@/components/many-members-note";
 import { recoveryByDefault, undo } from "@/lib/undo";
+import { ReferenceCleanup } from "@/components/reference-cleanup";
 
 /**
  * ChangeDialog is the confirmation step every single change goes through.
@@ -112,9 +113,16 @@ export function ChangeDialog({
       );
     },
     onSuccess: (result) => {
+      // An entry that is gone, or under another name, is not read again: a
+      // refetch of it is a 404 in the console after every delete and rename.
+      if (change && (change.type === "delete" || change.type === "modrdn")) {
+        queryClient.removeQueries({ queryKey: ["entry", change.dn], exact: true });
+      }
       void queryClient.invalidateQueries({ queryKey: ["entry"] });
       void queryClient.invalidateQueries({ queryKey: ["tree"] });
       void queryClient.invalidateQueries({ queryKey: ["search"] });
+      // Member of, Referenced by and the cleanup offer all read this.
+      void queryClient.invalidateQueries({ queryKey: ["references"] });
       // A comparison on the snapshots screen has "the directory now" on one
       // side, and the directory has just moved. Said here as well as in the
       // changeset, because a single change -- an unlock, an index, an edit
@@ -204,6 +212,18 @@ export function ChangeDialog({
                   </ol>
                   <PlanImpactList plan={planned.data} />
                 </div>
+
+                {/* The fix for what the impact line above counts, staged with
+                    the change rather than applied beside it. */}
+                {change && review?.state === "apply" && canNavigate() ? (
+                  <ReferenceCleanup
+                    change={change}
+                    onStaged={() => {
+                      close();
+                      navigate({ view: "changeset" });
+                    }}
+                  />
+                ) : null}
 
                 {review?.state === "apply" && recoverable ? (
                   <label className="flex items-start gap-2 rounded-md border p-3 text-sm">

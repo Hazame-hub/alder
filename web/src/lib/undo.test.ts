@@ -7,7 +7,7 @@ describe("recoveryByDefault", () => {
   it("prepares a bundle for the changes people want back", () => {
     expect(recoveryByDefault("modify")).toBe(true);
     expect(recoveryByDefault("delete")).toBe(true);
-    expect(recoveryByDefault("rename")).toBe(true);
+    expect(recoveryByDefault("modrdn")).toBe(true);
   });
 
   it("leaves an add, and no change at all, to the checkbox", () => {

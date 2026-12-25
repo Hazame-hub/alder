@@ -54,5 +54,5 @@ export function useUndoRequest(): RecoveryBundle | null {
  * An add is put back by a delete, which needs no bundle to see.
  */
 export function recoveryByDefault(type: string | undefined): boolean {
-  return type === "modify" || type === "delete" || type === "rename";
+  return type === "modify" || type === "delete" || type === "modrdn";
 }
