@@ -62,3 +62,13 @@ export function addedValue(change: ChangeRequest, attribute: string): string | n
   const v = attr?.values?.[0];
   return v?.text ?? null;
 }
+
+/**
+ * inSentence lower-cases a template title for use after "New", leaving an
+ * acronym alone: "User" reads "New user", and "POSIX group" stays "New POSIX
+ * group" rather than becoming "New posix group".
+ */
+export function inSentence(title: string): string {
+  if (/^[A-Z]{2}/.test(title)) return title;
+  return title.charAt(0).toLowerCase() + title.slice(1);
+}

@@ -49,6 +49,14 @@ func TestErrorCodesSayWhoseFaultItIs(t *testing.T) {
 			want: want{http.StatusBadRequest, "bad_request", "unauthenticated bind"},
 		},
 		{
+			name: "a user name typed where the bind DN goes names the field and the fix",
+			send: func(t *testing.T, rig *testRig) response {
+				return rig.do(t, http.MethodPost, "/api/v1/session", strings.NewReader(
+					`{"host":"ldap.example.test","port":636,"tls":"ldaps","bindDn":"admin","bindPassword":"x"}`))
+			},
+			want: want{http.StatusBadRequest, "bad_request", "not a user name"},
+		},
+		{
 			name: "a directory that stopped answering",
 			setup: func(f *fakeSession) {
 				f.readErr = fmt.Errorf("directory: the directory connection was lost and could not be "+

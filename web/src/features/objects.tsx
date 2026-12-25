@@ -34,6 +34,7 @@ import { ExportMenu } from "@/components/export-menu";
 import { InventoryButton } from "@/features/inventory";
 import { NewFromTemplateButton } from "@/features/template-create";
 import { ColumnPicker } from "@/components/column-picker";
+import { filledColumns } from "@/lib/column-fill";
 import { safeText } from "@/lib/display";
 import { narrowRows, serverNarrowFilter } from "@/lib/narrow";
 
@@ -295,7 +296,9 @@ export function ObjectListPanel({
     }
   };
 
-  const columns = chosen[viewId] ?? view.columns;
+  // The server's suggestion, less what this directory leaves empty on most
+  // rows; a column the user chose is shown whatever it holds.
+  const columns = chosen[viewId] ?? filledColumns(view.columns, loaded);
   return (
     <div className="screen-shell flex h-full min-h-0 flex-col">
       <header className="shrink-0 border-b border-border px-5 py-4">

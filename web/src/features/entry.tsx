@@ -1338,6 +1338,26 @@ function EntryEditor({
    * nothing every time and the editor fell back to "not in the schema" with a
    * plain text box — for an attribute the schema describes perfectly well.
    */
+  /**
+   * The sticky review bar sits over the bottom of the page. On a phone a field
+   * near the bottom was focused, scrolled just into the viewport by the
+   * browser, and then half-hidden under the bar while being typed into. The
+   * scroll margin covers focusing by keyboard; this covers the rest, after
+   * the browser's own scroll and the on-screen keyboard have settled.
+   */
+  const bar = useRef<HTMLDivElement>(null);
+  const keepClearOfBar = (e: React.SyntheticEvent) => {
+    const field = e.target;
+    if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return;
+    requestAnimationFrame(() => {
+      const top = bar.current?.getBoundingClientRect().top;
+      if (top === undefined) return;
+      const visible = Math.min(top, window.visualViewport?.height ?? window.innerHeight);
+      const r = field.getBoundingClientRect();
+      if (r.bottom > visible - 8) scrollerOf(field).scrollBy({ top: r.bottom - visible + 16 });
+    });
+  };
+
   const kindOf = (name: string) => {
     const folded = name.toLowerCase();
     return (
@@ -1347,7 +1367,11 @@ function EntryEditor({
   };
 
   return (
-    <div className="space-y-5">
+    <div
+      className="space-y-5 [&_input]:scroll-mb-24 [&_textarea]:scroll-mb-24"
+      onFocus={keepClearOfBar}
+      onInput={keepClearOfBar}
+    >
       <div className="rounded-md border border-primary/30 bg-primary/6 px-3 py-2 text-sm">
         Editing. Nothing is sent until you review the LDIF and confirm it.
       </div>
@@ -1435,7 +1459,10 @@ function EntryEditor({
         }}
       />
 
-      <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-border bg-background/95 py-3 backdrop-blur">
+      <div
+        ref={bar}
+        className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-border bg-background/95 py-3 backdrop-blur"
+      >
         <p className="text-sm text-muted-foreground">
           {mods.length === 0
             ? "Nothing has changed yet."
@@ -1484,7 +1511,8 @@ function EntryEditor({
             <DialogTitle>Leave with unsaved edits?</DialogTitle>
             <DialogDescription>
               {mods.length === 1 ? "1 modification" : `${mods.length} modifications`} to{" "}
-              <span className="font-dn">{safeText(rdnOf(entry.dn))}</span> have not been
+              <span className="font-dn">{safeText(rdnOf(entry.dn))}</span>{" "}
+              {mods.length === 1 ? "has" : "have"} not been
               reviewed or applied. Leaving this entry discards them, unless you stage them
               in the changeset first.
             </DialogDescription>
@@ -1526,6 +1554,15 @@ function EntryEditor({
       </Dialog>
     </div>
   );
+}
+
+/** The nearest ancestor that scrolls vertically, or the window. */
+function scrollerOf(el: HTMLElement): HTMLElement | Window {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const y = getComputedStyle(p).overflowY;
+    if ((y === "auto" || y === "scroll") && p.scrollHeight > p.clientHeight) return p;
+  }
+  return window;
 }
 
 /* --- rename --------------------------------------------------------------- */
@@ -1702,7 +1739,7 @@ function RenameDialog({
             onOpenChange(false);
           }
         }}
-        title="Rename this entry"
+        title={change?.type === "modrdn" && change.newSuperior ? "Move this entry" : "Rename this entry"}
         onApplied={(result) => onRenamed(result.dn)}
       />
     </>

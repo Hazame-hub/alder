@@ -113,8 +113,8 @@ func lockFromSchema(target dn.DN, sch *schema.Schema, policy *Policy) (*Lock, st
 	name := attributeName(at, "pwdAccountLockedTime")
 	return &Lock{
 		Attributes: []string{name},
-		Why: "sets the password policy overlay's permanent lock (" + lockedForever +
-			"); every bind as this account is refused until an administrator removes it",
+		Why: "sets the password policy overlay's permanent lock, a lock time with no automatic release; " +
+			"every bind as this account is refused until an administrator removes it",
 		Record: directory.ChangeRecord{DN: target, Type: directory.ChangeModify, Mods: []directory.Mod{{
 			Op: directory.ModReplace, Name: name, Values: [][]byte{[]byte(lockedForever)},
 		}}},

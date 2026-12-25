@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderSearch, KeyRound, Loader2, Plus } from "lucide-react";
 import { api, ApiFailure, unwrap } from "@/lib/api";
-import type { ChangeRequest, EntryTemplate, SearchResultEntry } from "@/lib/api";
-import { addedValue, allocationLine, busiestParent, newLabel, templatesFor } from "@/lib/templates";
+import type { ChangeRequest, EntryTemplate, SearchResultEntry, SessionInfo } from "@/lib/api";
+import { addedValue, allocationLine, busiestParent, newLabel, templatesFor, inSentence } from "@/lib/templates";
 import { joinGroupAs } from "@/lib/member-of";
 import { changeset } from "@/lib/changeset";
 import { clampLength, DEFAULT_LENGTH, generatePassword } from "@/lib/password";
@@ -23,6 +23,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  scrollRegionProps,
+  useOverflowing,
 } from "@/components/ui/dialog";
 import { ChangeDialog, ErrorNote } from "@/components/change-dialog";
 import { DnPicker } from "@/components/dn-picker";
@@ -221,6 +223,7 @@ export function TemplateCreateDialog({
   const [password, setPassword] = useState("");
   const [staged, setStaged] = useState<string | null>(null);
   const queryClient = useQueryClient();
+  const [formRef, formOverflowing] = useOverflowing();
 
   const chosen = templates.find((t) => t.name === name) ?? usable[0];
   const forUsers = view === "users";
@@ -265,17 +268,17 @@ export function TemplateCreateDialog({
 
   /**
    * A user with groups or a password is more than one change: the add, then
-   * the password (an extended operation on the entry the add creates), then
-   * one modification per group. They go to the changeset together, in that
+   * one modification per group, then the password (an extended operation on
+   * the entry the add creates). They go to the changeset together, in that
    * order, and the changeset plans them as one set -- nothing is written here.
+   * The password is last because it is the one a server is likeliest to
+   * refuse (389 DS over plaintext, a policy's quality check), and a refusal
+   * stops the run: put first, it left the group joins unattempted.
    */
   const stageAll = async (add: ChangeRequest) => {
     const login = addedValue(add, "uid");
     const label = rdnOf(add.dn);
     const items: { change: ChangeRequest; label: string }[] = [{ change: add, label: `Create ${label}` }];
-    if (withPassword && password !== "") {
-      items.push({ change: { dn: add.dn, type: "setpassword", newPassword: password }, label: `Set the password of ${label}` });
-    }
     const refused: string[] = [];
     for (const dn of joining) {
       const group = await queryClient.fetchQuery({
@@ -286,6 +289,9 @@ export function TemplateCreateDialog({
       const join = joinGroupAs({ dn: add.dn, login }, group);
       if (join.ok) items.push({ change: join.change, label: `Add ${label} to ${rdnOf(dn)}` });
       else refused.push(`${rdnOf(dn)}: ${join.message}`);
+    }
+    if (withPassword && password !== "") {
+      items.push({ change: { dn: add.dn, type: "setpassword", newPassword: password }, label: `Set the password of ${label}` });
     }
     const outcome = changeset.addMany(items);
     if (outcome.staged === 0) {
@@ -332,7 +338,7 @@ export function TemplateCreateDialog({
       <Dialog open={open && change === null} onOpenChange={onOpenChange}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{chosen ? `New ${chosen.title.toLowerCase()}` : "New entry"}</DialogTitle>
+            <DialogTitle>{chosen ? `New ${inSentence(chosen.title)}` : "New entry"}</DialogTitle>
             <DialogDescription>
               From a template. You review the exact change, with any number it takes from the
               directory, before anything is written.
@@ -340,14 +346,16 @@ export function TemplateCreateDialog({
           </DialogHeader>
 
           <form
-            className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4"
+            ref={formRef}
+            {...scrollRegionProps(formOverflowing)}
+            className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             onSubmit={(e) => {
               e.preventDefault();
               if (!missing && chosen) render.mutate();
             }}
           >
             {templates.length > 1 ? (
-              <fieldset className="space-y-1.5">
+              <fieldset className="min-w-0 space-y-1.5">
                 <legend className="mb-1.5 text-sm font-medium">Template</legend>
                 {templates.map((t) => (
                   <label
@@ -489,6 +497,7 @@ export function TemplateCreateDialog({
                     }}
                     password={password}
                     onPassword={setPassword}
+                    plaintext={queryClient.getQueryData<SessionInfo>(["session"])?.tls === "plaintext"}
                   />
                 ) : null}
 
@@ -670,8 +679,10 @@ function GroupsField({
 }) {
   const folded = needle.trim().toLowerCase();
   const shown = folded === "" ? groups : groups.filter((g) => g.name.toLowerCase().includes(folded));
+  // min-w-0: a fieldset is min-content wide by default, and the long
+  // unbreakable DNs below widened it past the dialog's edge.
   return (
-    <fieldset className="space-y-1.5">
+    <fieldset className="min-w-0 space-y-1.5">
       <legend className="mb-1.5 text-sm font-medium">
         Member of <span className="font-normal text-muted-foreground">(optional)</span>
       </legend>
@@ -688,8 +699,8 @@ function GroupsField({
           <li key={g.dn}>
             <label className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-sm hover:bg-accent/50">
               <Checkbox checked={chosen.has(g.dn)} onCheckedChange={() => onToggle(g.dn)} aria-label={`Member of ${g.name}`} />
-              <span className="truncate">{safeText(g.name)}</span>
-              <span className="ml-auto truncate font-dn text-xs text-muted-foreground" title={safeText(g.dn)}>
+              <span className="max-w-[45%] shrink-0 truncate">{safeText(g.name)}</span>
+              <span className="ml-auto min-w-0 truncate font-dn text-xs text-muted-foreground" title={safeText(g.dn)}>
                 {safeText(g.dn)}
               </span>
             </label>
@@ -716,11 +727,14 @@ function InitialPassword({
   onEnabled,
   password,
   onPassword,
+  plaintext,
 }: {
   enabled: boolean;
   onEnabled: (on: boolean) => void;
   password: string;
   onPassword: (v: string) => void;
+  /** The session is not encrypted: say before staging what the server may do with that. */
+  plaintext: boolean;
 }) {
   const [generated, setGenerated] = useState("");
   return (
@@ -765,6 +779,14 @@ function InitialPassword({
             Set by the directory after the entry is created, so it is hashed by the server&apos;s own
             policy. Copy it now: Alder keeps it only until the changeset is applied.
           </p>
+          {plaintext ? (
+            <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-tint-foreground">
+              This session is not encrypted. Many servers, 389 DS among them, refuse a password
+              change over plaintext (Confidentiality Required, code 13); connect with LDAPS or
+              StartTLS to set one. The password is staged last, so a refusal leaves the new entry
+              and its groups in place.
+            </p>
+          ) : null}
         </div>
       ) : null}
     </div>

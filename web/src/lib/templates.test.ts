@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addedValue, allocationLine, busiestParent, newLabel, templatesFor } from "./templates";
+import { addedValue, allocationLine, busiestParent, newLabel, templatesFor, inSentence } from "./templates";
 import type { EntryTemplate } from "./api";
 
 const tpl = (name: string, view: string) =>
@@ -55,5 +55,13 @@ describe("addedValue", () => {
     };
     expect(addedValue(change, "UID")).toBe("a");
     expect(addedValue(change, "mail")).toBeNull();
+  });
+});
+
+describe("inSentence", () => {
+  it("lower-cases a title after New, but not an acronym", () => {
+    expect(inSentence("User")).toBe("user");
+    expect(inSentence("POSIX group")).toBe("POSIX group");
+    expect(inSentence("Group of names")).toBe("group of names");
   });
 });

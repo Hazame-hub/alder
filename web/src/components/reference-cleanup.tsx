@@ -58,9 +58,13 @@ export function ReferenceCleanup({
     (r) => r.dn.toLowerCase() !== change.dn.toLowerCase() && !unaffected.includes(r),
   );
   const deleting = change.type === "delete";
-  const label = deleting ? `Delete ${rdnOf(change.dn)}` : `Rename ${rdnOf(change.dn)}`;
+  const moving = change.type === "modrdn" && Boolean(change.newSuperior?.trim());
+  const label = deleting
+    ? `Delete ${rdnOf(change.dn)}`
+    : `${moving ? "Move" : "Rename"} ${rdnOf(change.dn)}`;
   const naming = updates.length + new Set(blocked.map((r) => r.dn.toLowerCase())).size;
   const entries = naming === 1 ? "1 entry" : `${naming} entries`;
+  const name = naming === 1 ? "names" : "name";
 
   const stage = () => {
     if (blocked.length > 0) return;
@@ -79,8 +83,8 @@ export function ReferenceCleanup({
         <Link2Off className="mt-0.5 size-4 shrink-0" />
         <p>
           {deleting
-            ? `${entries} still name this entry. Deleting it alone leaves them pointing at nothing.`
-            : `${entries} name this entry by its current name. Renaming it alone leaves them pointing at the old one.`}
+            ? `${entries} still ${name} this entry. Deleting it alone leaves ${naming === 1 ? "it" : "them"} pointing at nothing.`
+            : `${entries} ${name} this entry by its current name. ${moving ? "Moving" : "Renaming"} it alone leaves ${naming === 1 ? "it" : "them"} pointing at the old one.`}
         </p>
       </div>
       <ul className="ml-6 space-y-0.5">

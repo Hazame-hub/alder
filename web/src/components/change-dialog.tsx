@@ -13,6 +13,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogBody,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/misc";
 import { LdifBlock } from "@/components/ldif-block";
@@ -196,7 +197,7 @@ export function ChangeDialog({
           </DialogDescription>
         </DialogHeader>
 
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <DialogBody className="space-y-4">
             <AppliesTo />
             {aside}
             {replanning ? (
@@ -313,9 +314,13 @@ export function ChangeDialog({
                     <TabsContent value="ldif">
                       <LdifBlock text={preview.ldif} filename="change.ldif" />
                       <p className="mt-2 text-xs text-muted-foreground">
-                        The exact change record this plan will send, rendered by the
-                        server from the plan itself. The download is folded at 76
-                        columns as RFC 2849 asks; what you see here is not.
+                        {change?.type === "setpassword"
+                          ? "A password is set by an extended operation, which has no LDIF; this is the equivalent ldappasswd command, without the password."
+                          : "The exact change record this plan will send, rendered by the server from the plan itself."}
+                        {/* Folding is worth a word only where a line is long enough to fold. */}
+                        {change?.type !== "setpassword" && preview.ldif.split("\n").some((l) => l.length > 76)
+                          ? " The download is folded at 76 columns as RFC 2849 asks; what you see here is not."
+                          : null}
                       </p>
                     </TabsContent>
 
@@ -385,7 +390,7 @@ export function ChangeDialog({
                 <ErrorNote title="The directory refused this change" error={applyError} />
               )
             ) : null}
-          </div>
+          </DialogBody>
 
         <DialogFooter>
           <>

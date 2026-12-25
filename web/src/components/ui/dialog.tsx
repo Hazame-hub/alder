@@ -117,13 +117,69 @@ function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivEleme
  * under the header with neither, and on an 800 pixel screen the index
  * advisor's form sat below the dialog's edge where no wheel could reach it.
  */
-function DialogBody({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return (
-    <div
-      className={cn("min-h-0 flex-1 overflow-y-auto px-5 py-4", className)}
-      {...props}
-    />
-  );
+const DialogBody = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
+  ({ className, ...props }, forwarded) => {
+    const [measure, overflowing] = useOverflowing();
+    return (
+      <div
+        ref={(el) => {
+          measure(el);
+          if (typeof forwarded === "function") forwarded(el);
+          else if (forwarded) forwarded.current = el;
+        }}
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto px-5 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+          className,
+        )}
+        {...scrollRegionProps(overflowing)}
+        {...props}
+      />
+    );
+  },
+);
+DialogBody.displayName = "DialogBody";
+
+/**
+ * useOverflowing reports whether an element's content is taller than it. It
+ * returns a callback ref to put on the element, so an element that mounts
+ * later than the hook's component (a dialog that opens) is still measured.
+ *
+ * A dialog body that scrolls must be reachable by keyboard, or a dialog whose
+ * only control is Close -- Access, Policy -- holds text that the arrow keys
+ * cannot bring into view (axe: scrollable-region-focusable). A body that fits
+ * gains no tab stop.
+ */
+export function useOverflowing(): [(el: HTMLElement | null) => void, boolean] {
+  const [el, setEl] = React.useState<HTMLElement | null>(null);
+  const [overflowing, setOverflowing] = React.useState(false);
+  React.useEffect(() => {
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => setOverflowing(el.scrollHeight > el.clientHeight + 1);
+    const observer = new ResizeObserver(measure);
+    const watchChildren = () => {
+      for (const child of Array.from(el.children)) observer.observe(child);
+    };
+    observer.observe(el);
+    watchChildren();
+    const mutations = new MutationObserver(() => {
+      watchChildren();
+      measure();
+    });
+    mutations.observe(el, { childList: true, subtree: true });
+    measure();
+    return () => {
+      observer.disconnect();
+      mutations.disconnect();
+    };
+  }, [el]);
+  return [setEl, overflowing];
+}
+
+/** The attributes that make a scrolling region a named, focusable one. */
+export function scrollRegionProps(overflowing: boolean): React.HTMLAttributes<HTMLElement> {
+  return overflowing
+    ? { tabIndex: 0, role: "region", "aria-label": "Dialog content, scrollable" }
+    : {};
 }
 
 function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {

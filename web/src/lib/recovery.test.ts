@@ -13,12 +13,12 @@ function item(partial: Partial<PlanItem>): PlanItem {
 }
 
 describe("assessmentLine", () => {
-  it("says a lock is undone with Unlock, not that the server maintains it", () => {
+  it("says a lock is set and cleared with Lock and Unlock, not that the server maintains it", () => {
     const line = assessmentLine({
       recoverability: "unavailable",
       reasons: [{ code: "server_owned_attribute", attribute: "nsAccountLock" }],
     });
-    expect(line).toContain("undone with Unlock");
+    expect(line).toContain("set with Lock and cleared with Unlock");
     expect(line).not.toContain("the server maintains");
     expect(
       assessmentLine({ recoverability: "partial", reasons: [{ code: "server_owned_attribute", attribute: "entryUUID" }] }),
@@ -39,6 +39,17 @@ describe("assessmentLine", () => {
         reasons: [{ code: "sensitive_value_not_captured", attribute: "userPassword\u202e" }],
       }),
     ).toContain("(userPassword\\u202e)");
+  });
+});
+
+describe("assessmentLine over many steps", () => {
+  it("says each reason once", () => {
+    const step = [{ code: "hidden_attributes_unknown" as const }, { code: "identity_regenerated" as const }];
+    expect(
+      assessmentLine({ recoverability: "partial", reasons: [...step, ...step, ...step] }),
+    ).toBe(
+      "Partial recovery only: attributes this login cannot read are not restored; a recreated entry gets a new identity and timestamps",
+    );
   });
 });
 

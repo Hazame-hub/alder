@@ -12,6 +12,7 @@ import (
 	"github.com/hazame-hub/alder/internal/allowlist"
 	"github.com/hazame-hub/alder/internal/config"
 	"github.com/hazame-hub/alder/internal/directory"
+	"github.com/hazame-hub/alder/internal/dn"
 	"github.com/hazame-hub/alder/internal/snapshot"
 )
 
@@ -134,6 +135,18 @@ func connConfigFrom(c *fiber.Ctx, body ConnectRequest) (directory.ConnConfig, bo
 			return directory.ConnConfig{}, false
 		}
 		cfg.CACertificates = pool
+	}
+	// A bind DN that does not parse is the commonest unusable setting -- a
+	// user name typed where a DN goes -- and the parser's own words ("at
+	// offset 5: attribute type "admin" is missing a value") name neither the
+	// field nor the fix.
+	if cfg.BindDN != "" {
+		if _, err := dn.Parse(cfg.BindDN); err != nil {
+			_ = badRequest(c, "The bind DN is not a distinguished name.",
+				"Give the full DN of the account, such as cn=admin,dc=example,dc=org, not a user name. "+
+					"("+err.Error()+")")
+			return directory.ConnConfig{}, false
+		}
 	}
 	if err := cfg.Validate(); err != nil {
 		_ = badRequest(c, "The connection settings are not usable.", err.Error())

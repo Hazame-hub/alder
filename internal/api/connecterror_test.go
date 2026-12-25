@@ -148,3 +148,28 @@ func TestAFailedConnectionHasAHeadlineThatNamesTheFailure(t *testing.T) {
 		})
 	}
 }
+
+// The next step for a connection that went nowhere reads only the request, so
+// it can name a transport chosen against its port without saying anything
+// about the network.
+func TestTheHintNamesATransportChosenAgainstItsPort(t *testing.T) {
+	refused := fmt.Errorf("directory: connecting: %w",
+		&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: connection refused")})
+	cases := []struct {
+		tls  directory.TLSMode
+		port int
+		want string
+	}{
+		{directory.TLSModeLDAPS, 389, "LDAPS was chosen on port 389"},
+		{directory.TLSModeStartTLS, 636, "Port 636 is usually LDAPS"},
+		{directory.TLSModePlaintext, 636, "Port 636 is usually LDAPS"},
+		{directory.TLSModeLDAPS, 10389, "needs StartTLS or Plaintext instead"},
+		{directory.TLSModeStartTLS, 10389, "ldaps is usually port 636"},
+	}
+	for _, tc := range cases {
+		cfg := directory.ConnConfig{Host: "h", Port: tc.port, TLS: tc.tls}
+		if got := connectFailureHint(cfg, refused); !strings.Contains(got, tc.want) {
+			t.Errorf("%s on %d: hint is %q, want it to contain %q", tc.tls, tc.port, got, tc.want)
+		}
+	}
+}

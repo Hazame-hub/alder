@@ -16,6 +16,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogBody,
 } from "@/components/ui/dialog";
 import { ChangeDialog } from "@/components/change-dialog";
 import { AddAttribute, AttributeEditor } from "@/components/attribute-editor";
@@ -183,7 +184,7 @@ export function CreateEntryDialog({
 
           <StepBar current={stepIndex} />
 
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <DialogBody className="space-y-4">
             {step === "kind" ? (
               <KindStep
                 views={views.data?.views ?? []}
@@ -260,7 +261,7 @@ export function CreateEntryDialog({
                 pickerBase={parentDN}
               />
             )}
-          </div>
+          </DialogBody>
 
           <DialogFooter>
             <Button variant="outline" onClick={() => onOpenChange(false)}>

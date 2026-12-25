@@ -141,8 +141,34 @@ func connectFailureHint(cfg directory.ConnConfig, err error) string {
 		return "Paste the CA certificate that issued it under Certificate options, " +
 			"or set a server name the certificate covers."
 	}
+	if mismatch := transportPortMismatch(cfg); mismatch != "" {
+		return mismatch
+	}
+	if cfg.TLS == directory.TLSModeLDAPS {
+		// The commonest cause on a non-standard port: LDAPS pointed at a
+		// port that speaks plain LDAP, which fails as a handshake and reads
+		// like a host that is not there.
+		return "Check the host, the port and the transport. LDAPS starts with TLS, so a port " +
+			"that speaks plain LDAP (usually 389) needs StartTLS or Plaintext instead."
+	}
 	return "Check the host, the port and the transport: ldaps is usually port 636, " +
 		"ldap and StartTLS port 389."
+}
+
+// transportPortMismatch names a transport chosen against the port's usual
+// one: LDAPS on 389, or StartTLS and plaintext on 636. It reads only the
+// request, so it says nothing about the network that the caller did not
+// already say: the same sentence comes back whether anything answered.
+func transportPortMismatch(cfg directory.ConnConfig) string {
+	switch {
+	case cfg.TLS == directory.TLSModeLDAPS && cfg.Port == 389:
+		return "LDAPS was chosen on port 389, which is usually plain LDAP. " +
+			"Choose StartTLS for that port, or LDAPS on port 636."
+	case cfg.TLS != directory.TLSModeLDAPS && cfg.Port == 636:
+		return "Port 636 is usually LDAPS, which starts with TLS. " +
+			"Choose LDAPS for that port, or port 389 for StartTLS and plain LDAP."
+	}
+	return ""
 }
 
 // directoryRefusal is the directory's own answer to the bind, when it gave one.
