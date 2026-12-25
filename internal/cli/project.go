@@ -280,13 +280,6 @@ func runProjectApply(ctx context.Context, env *Env, o projectOptions) (err error
 			return err
 		}
 	}
-	// Refused before connecting: a run that will not be allowed to apply has
-	// no business opening a session on production to find that out.
-	if !o.yes && !env.Interactive() {
-		return &ExitError{Code: ExitNotConfirmed, Local: "confirmation_required",
-			Message: "not applied: there is no terminal to ask for confirmation, and --yes was not given. " +
-				"Review with alder project plan, then run apply with --yes"}
-	}
 	if saved != nil {
 		return applySaved(ctx, env, p, saved, o, conn, &envelope)
 	}
@@ -336,6 +329,8 @@ func runProjectApply(ctx context.Context, env *Env, o projectOptions) (err error
 		yes:         o.yes,
 		recoveryOut: o.recoveryOut,
 		force:       o.force,
+		canAsk:      env.Interactive(),
+		review:      "Review with alder project plan, then run apply with --yes",
 	}, out, &envelope)
 }
 
@@ -602,5 +597,7 @@ func applySaved(ctx context.Context, env *Env, p *project.Project, saved *savedP
 		yes:         o.yes,
 		recoveryOut: o.recoveryOut,
 		force:       o.force,
+		canAsk:      env.Interactive(),
+		review:      "Review with alder project plan, then run apply with --yes",
 	}, out, envelope)
 }

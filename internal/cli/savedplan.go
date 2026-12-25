@@ -1122,11 +1122,6 @@ func applySavedInput(ctx context.Context, env *Env, conn *connection, o planOpti
 	if err := matchSavedInput(o.plan, saved, conn); err != nil {
 		return err
 	}
-	if !o.yes && (conn.bindPasswordStdin || o.newPasswordStdin || !env.Interactive()) {
-		return &ExitError{Code: ExitNotConfirmed, Local: "confirmation_required",
-			Message: "not applied: there is no terminal to ask for confirmation, and --yes was not given. " +
-				"Review the saved plan, then run apply with --yes"}
-	}
 
 	writef(env.Stderr, "alder: applying the plan saved in %s at %s to %s through %s\n",
 		safe(o.plan), saved.CreatedAt.Format(time.RFC3339), safe(conn.label()), safe(conn.apiURL))
@@ -1183,5 +1178,7 @@ func applySavedInput(ctx context.Context, env *Env, conn *connection, o planOpti
 		allowDeletes: o.allowDeletes,
 		recoveryOut:  o.recoveryOut,
 		force:        o.force,
+		canAsk:       !conn.bindPasswordStdin && !o.newPasswordStdin && env.Interactive(),
+		review:       "Review the saved plan, then run apply with --yes",
 	}, out, envelope)
 }

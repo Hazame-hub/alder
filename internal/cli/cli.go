@@ -28,6 +28,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -236,12 +237,17 @@ func command(env *Env, cmd *cobra.Command, run func(ctx context.Context, args []
 		return nil
 	}
 	cmd.RunE = func(c *cobra.Command, args []string) error {
-		ctx, stop := signal.NotifyContext(c.Context(), os.Interrupt)
+		ctx, stop := signal.NotifyContext(c.Context(), interruptSignals...)
 		defer stop()
 		return run(ctx, args)
 	}
 	return cmd
 }
+
+// interruptSignals end a command the way Ctrl+C does: SIGTERM is what a CI
+// runner or a container stop sends, and it gets the same orderly end, with
+// the session closed and no half-written file.
+var interruptSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
 
 // argsBetween is a positional-argument check that reports a usage error.
 func argsBetween(minimum, maximum int, what string) cobra.PositionalArgs {

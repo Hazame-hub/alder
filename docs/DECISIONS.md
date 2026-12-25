@@ -7309,3 +7309,30 @@ a second way in for the shapes a site creates every week.
   belongs in the changeset), templates inside an Alder project, a CLI
   command, and client-certificate login (still an open question).
 
+
+### 2026-12-25 — interrupts at the apply question, and an empty apply without --yes
+
+The 2026-12-24 CLI review found Ctrl+C at `apply`'s `[y/N]` question ignored:
+the read sat in the foreground while the signal cancelled the command's
+context, so a `y` typed afterwards sent an apply that was already cancelled,
+and the person was told some changes "may have been written" when none were.
+It also found an idempotent CI job failing for want of `--yes` when there was
+nothing to apply.
+
+- **The question reads on a goroutine and gives way to the context**, as the
+  password prompt already did. Ctrl+C or SIGTERM at the question exits 5
+  (`interrupted`, "nothing was written"), the code that already means "not
+  confirmed, nothing written"; no new exit code under the 1.x promise. The
+  context is checked again just before the apply is sent.
+- **An apply already sent is waited for.** The server does not learn that a
+  client left, so abandoning the request only turns a known outcome into an
+  unknown one. The first interrupt says the command is waiting for the answer;
+  a second stops waiting and reports `outcome_unknown`. `--timeout` still
+  bounds it.
+- **SIGTERM is handled as Ctrl+C is**, so a CI cancel or a container stop
+  closes the session instead of leaking it until it times out.
+- **Without a terminal and without `--yes`, the command plans before it
+  refuses.** This narrows the 2026-09-05 "refuses before connecting" rule and
+  the matching line of the project entry: a plan is a read, and "nothing is
+  sent unconfirmable" still holds for the apply itself. A plan with nothing to
+  apply exits 0; one with something to apply exits 5 as before.

@@ -645,8 +645,9 @@ or a stranger's signature; 8 for a signature that does not match, with or
 without the flag). It works exactly as for `alder apply --plan`, under
 [A saved plan](#a-saved-plan), and is never read from `ALDER_*`.
 
-Without a terminal and without `--yes`, `apply` refuses before connecting to
-anything. `--yes`, like `--env`, `--project`, `--plan` and `--trusted-keys`,
+Without a terminal and without `--yes`, `apply` plans, and refuses (exit 5)
+if the plan has anything to apply; a directory that already matches exits 0.
+`--yes`, like `--env`, `--project`, `--plan` and `--trusted-keys`,
 is never read from the environment: an inherited `ALDER_YES` must not confirm
 an apply nobody typed.
 Exit codes are `alder apply`'s, and 3 also when the project is not valid; with
@@ -1004,10 +1005,14 @@ never sends a change that was not planned.
 - **At a terminal**, the plan is followed by `Apply 3 changes to host:636? [y/N]`
   on standard error. Only `y` or `yes` applies; anything else, including Enter
   and end of input, does not. If the plan deletes entries, the question says how
-  many.
+  many. Ctrl+C at the question ends the command at once with
+  `not applied: interrupted before the apply was sent, so nothing was written`
+  (exit 5); nothing typed after it is taken as an answer.
 - **Anywhere else**, whether a pipe, a CI job or input on standard input,
-  nothing is applied unless `--yes` is given. The command exits 5 before
-  connecting.
+  nothing is applied unless `--yes` is given. The command plans, and exits 5
+  without applying if the plan has anything to apply. A plan with nothing to
+  apply exits 0, so an idempotent job needs no `--yes` to find the directory
+  already matches.
 - **`--yes` answers the question and nothing else.** The plan, its problems,
   the refusal of a stale plan and the server's checks all still apply.
 - **A plan that deletes entries needs `--allow-deletes` as well**, when `--yes`
@@ -1171,9 +1176,9 @@ transaction across entries.
   says how many were applied.
 - **Exit 8:** the first change was refused, so nothing was written.
 - **Exit 8 with `outcome_unknown`:** the request was sent and no answer came
-  back, for example because the connection dropped or the command was
-  interrupted. Some changes may have been written, so plan again before
-  retrying.
+  back, for example because the connection dropped, or Ctrl+C was pressed twice
+  while it was in flight. Some changes may have been written, so plan again
+  before retrying.
 
 ---
 
@@ -1235,8 +1240,16 @@ PowerShell versions re-encode text sent through a pipe.
 
 ## Interrupting and timeouts
 
-**Ctrl+C cancels the command's request and closes its session.** A capture
-interrupted partway leaves no file.
+**Ctrl+C cancels the command's request and closes its session.** SIGTERM,
+which a CI runner or a container stop sends, does the same. A capture
+interrupted partway leaves no file. An interrupted command exits 8
+(`interrupted`), except at the apply question, where it exits 5 because
+nothing was written.
+
+**An apply already sent is waited for.** The first Ctrl+C after the apply
+request has gone says so and waits for Alder's answer, so that what was
+written is reported exactly; a second one stops waiting, and the outcome is
+reported as unknown (exit 8, `outcome_unknown`).
 
 The server does not learn that a client disconnected. This is a property of the
 HTTP server library, described in [SECURITY.md](../SECURITY.md). A read already

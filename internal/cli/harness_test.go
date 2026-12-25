@@ -107,7 +107,9 @@ func (s *stub) called(route string) []recorded {
 }
 
 type runOpts struct {
-	stdin       string
+	stdin string
+	// stdinReader, when set, is standard input instead of stdin.
+	stdinReader io.Reader
 	interactive bool
 	env         map[string]string
 	ctx         context.Context
@@ -131,8 +133,12 @@ func (s *stub) run(t testing.TB, o runOpts, args ...string) result {
 	for k, v := range o.env {
 		env[k] = v
 	}
+	var in io.Reader = strings.NewReader(o.stdin)
+	if o.stdinReader != nil {
+		in = o.stdinReader
+	}
 	e := &Env{
-		Stdin:  strings.NewReader(o.stdin),
+		Stdin:  in,
 		Stdout: &stdout,
 		Stderr: &stderr,
 		Getenv: func(k string) (string, bool) {
