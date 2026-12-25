@@ -7436,3 +7436,76 @@ node ("more children than were listed") with no way to the rest (GAP-3).
   called the earlier pages hidden.
 - A server without the paged results control still lists one page and says
   the rest are reachable by search: there is no cookie to continue with.
+
+### 2026-12-25 — the baseline holds when the write lands
+
+The 2026-12-24 feature review raced two sessions applying plans made from the
+same state: both were applied in fourteen trials of fifteen, the second
+silently replacing the first. The baseline check read the entry and compared;
+the write followed as a separate operation, and a write landing between them
+was invisible to both. The 2026-09-12 entry's "every baseline is checked
+before the first change runs" was true and was not the guarantee FEATURES.md
+states.
+
+- **The condition goes to the directory, not a lock in Alder.** A per-entry
+  lock inside one process would have fixed the review's exact repro, two
+  sessions on one Alder, and nothing else: a second Alder, a script or another
+  tool writes past it. Only the directory sees every writer, so the write
+  carries its condition there and the server evaluates it in the same
+  operation. The conformance case races two separate Alder instances, each
+  with its own plan key, for that reason.
+- **Where the server advertises the Assertion control (RFC 4528), the write
+  asserts the entry's `entryCSN`.** It is read in the same read the baseline
+  is checked against -- read separately it could describe a change made after
+  the check, and asserting it would let exactly that change be overwritten.
+  The control is always critical: a non-critical assertion is one a server
+  may skip. Asserting the baseline's own attribute values was the review's
+  suggestion and was not taken: a filter cannot say "these values and no
+  others", an attribute without an equality rule makes the filter undefined
+  and every write fail, and a secret cannot be put in one. The cost of the CSN
+  is that a change to an unrelated attribute in the milliseconds between the
+  check and the write also refuses it; planning again shows the same change
+  and applies.
+- **Without the control, a modify is made self-checking, and only where its
+  effect cannot change.** A replacement of an attribute whose values the
+  check saw is preceded in the same modify by a deletion of exactly those
+  values, so a concurrent change to any of them fails the modify with
+  `noSuchAttribute`. Considered and rejected: turning the replacement into
+  delete-old plus *add*-new, which leaves a value somebody added meanwhile in
+  place and so writes something other than the reviewed change; turning a
+  replacement of an empty single-valued attribute into an add, which a value
+  the bind cannot read would refuse forever. The rule is that a guard may
+  only ever turn a write into no write, and a unit test pins it by applying
+  both forms to the checked entry and to moved ones.
+- **The LDIF shown stays the change, and the guard is not in it.** The
+  charter asks for the exact change to be shown before any write, and the
+  change -- what the directory ends up holding -- is exactly the reviewed one
+  whenever the write succeeds. The assertion is a precondition whose value is
+  read at apply time, after the review; the self-checking deletion names the
+  values the baseline already binds. Putting either in the LDIF would make
+  the reviewed, exported, re-runnable artifact carry one apply's
+  precondition, and planning the guarded form instead was ruled out because
+  the interface sends the staged copy of an exact change, which the plan's
+  record would then no longer match. PLAN.md says what goes on the wire.
+- **A refused write is stale only when the baseline says so.** An assertion
+  failure is stale by definition. `noSuchAttribute`, `attributeOrValueExists`,
+  `noSuchObject` and `entryAlreadyExists` are also what a change that was
+  never going to work produces, so for those the baseline is checked again
+  and only one that no longer verifies turns the refusal into `plan_stale`.
+  Otherwise "plan again" would get the operator the same refusal.
+- **Stale at the write answers like stale at the check.** `409 conflict`,
+  `cause: plan_stale`, nothing applied. In a set after earlier changes have
+  run, the outcome carries the same code and cause with a message that does
+  not claim nothing was applied, because something was.
+- **What remains is written down, not implied away.** On a server without the
+  control: a value added to a multi-valued attribute whose other values were
+  left alone, or set on an empty one, between check and replacement; and the
+  attributes the self-checking form does not touch (naming attributes,
+  options, secrets, rules outside the set, more than 256 values). Schema and
+  configuration entries are never guarded. A second change to an entry the
+  same set already wrote goes unguarded, since the set's own write would
+  refuse it. The 389 DS 3.1.2 checked here does not advertise the control and
+  returns no `entryCSN`; CI's pinned c9s image could not be pulled to check,
+  and the code reads the capability and the attribute rather than assuming
+  either way -- a server with the control and no `entryCSN` gets the
+  self-checking form.

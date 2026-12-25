@@ -1266,7 +1266,15 @@ func (s *Server) ApplyChange(c *fiber.Ctx, params ApplyChangeParams) error {
 
 	caps := sess.Conn.Capabilities()
 	pre := recorder.before(ctx, record, reads[0])
-	if err := sess.Conn.Apply(ctx, record); err != nil {
+	if err := applyVerified(ctx, sess.Conn, record, reads[0]); err != nil {
+		if s.staleAtWrite(ctx, sess, body, record, reads[0], err) {
+			// Refused by the directory in the same operation as the write, so
+			// nothing was written: the same answer the check before it gives.
+			s.logger.InfoContext(c.UserContext(), "change refused at the write: the entry moved after its check",
+				"dn", record.DN.String())
+			return c.Status(fiber.StatusConflict).JSON(
+				staleRefusal([]ErrorAffected{{Index: 0, Dn: record.DN.String()}}))
+		}
 		return s.failChange(c, err, record, caps)
 	}
 	recorder.after(ctx, 0, record, pre)

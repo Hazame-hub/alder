@@ -262,8 +262,43 @@ func (s *session) Children(ctx context.Context, parent dn.DN, attrs []string, li
 // as LDIF and had a person confirm it. Nothing here reinterprets the record: it
 // maps one to one onto an LDAP operation.
 func (s *session) Apply(ctx context.Context, ch directory.ChangeRecord) error {
+	return s.apply(ctx, ch, "")
+}
+
+// ApplyAsserting is Apply with an RFC 4528 assertion on the write: the server
+// evaluates the filter against the entry and performs the change only if it
+// matches, in one operation, so nothing can change the entry between the
+// check and the write. The filter is a precondition, not part of the change:
+// when it holds, what is written is exactly the record.
+//
+// Refused outright on a server that does not advertise the control, rather
+// than sent and ignored: a non-critical control a server does not know is
+// skipped, and a critical one it does not know fails every write, and neither
+// is the guarantee a caller asking for this is relying on.
+func (s *session) ApplyAsserting(ctx context.Context, ch directory.ChangeRecord, assertion string) error {
+	if assertion != "" && !s.caps.Assertion {
+		return errors.New("directory: this server does not offer the LDAP Assertion control")
+	}
+	return s.apply(ctx, ch, assertion)
+}
+
+func (s *session) apply(ctx context.Context, ch directory.ChangeRecord, assertion string) error {
 	if err := ch.Validate(); err != nil {
 		return err
+	}
+	var controls []ldap.Control
+	if assertion != "" {
+		if ch.Type == directory.ChangeAdd || ch.Type == directory.ChangeSetPassword {
+			// An add has no entry to evaluate the filter against, and a
+			// password change is an extended operation this path does not
+			// put controls on.
+			return fmt.Errorf("directory: an assertion cannot accompany a %s", ch.Type)
+		}
+		control, err := newAssertionControl(assertion)
+		if err != nil {
+			return err
+		}
+		controls = []ldap.Control{control}
 	}
 
 	s.mu.Lock()
@@ -297,7 +332,7 @@ func (s *session) Apply(ctx context.Context, ch directory.ChangeRecord) error {
 		}
 		err = conn.Add(req)
 	case directory.ChangeModify:
-		req := ldap.NewModifyRequest(ch.DN.String(), nil)
+		req := ldap.NewModifyRequest(ch.DN.String(), controls)
 		for _, m := range ch.Mods {
 			vals := byteValuesToStrings(m.Values)
 			switch m.Op {
@@ -314,7 +349,7 @@ func (s *session) Apply(ctx context.Context, ch directory.ChangeRecord) error {
 		}
 		err = conn.Modify(req)
 	case directory.ChangeDelete:
-		err = conn.Del(ldap.NewDelRequest(ch.DN.String(), nil))
+		err = conn.Del(ldap.NewDelRequest(ch.DN.String(), controls))
 	case directory.ChangeSetPassword:
 		// RFC 3062. The server hashes according to its own configuration and
 		// enforces its own password policy, which writing a hash into
@@ -332,8 +367,8 @@ func (s *session) Apply(ctx context.Context, ch directory.ChangeRecord) error {
 		if len(ch.NewSuperior) > 0 {
 			newSuperior = ch.NewSuperior.String()
 		}
-		err = conn.ModifyDN(ldap.NewModifyDNRequest(
-			ch.DN.String(), ch.NewRDN, ch.DeleteOldRDN, newSuperior))
+		err = conn.ModifyDN(ldap.NewModifyDNWithControlsRequest(
+			ch.DN.String(), ch.NewRDN, ch.DeleteOldRDN, newSuperior, controls))
 	default:
 		return fmt.Errorf("directory: unknown change type %q", ch.Type)
 	}

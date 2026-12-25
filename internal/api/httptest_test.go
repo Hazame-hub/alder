@@ -59,6 +59,12 @@ type fakeSession struct {
 	searchErr error
 	readErr   error
 	applyErr  error
+	// onApply, when set, runs before a write is recorded, and its error is
+	// the write's. It is how a test plays somebody else changing the entry
+	// between Alder's check and its write.
+	onApply func(directory.ChangeRecord) error
+	// assertions records the RFC 4528 filter each write carried, "" for none.
+	assertions []string
 
 	// What the server answers for the Get Effective Rights control, for the
 	// sessions whose capabilities say it publishes one.
@@ -253,10 +259,22 @@ func (f *fakeSession) SchemaDefinitions(_ context.Context, target string, kind d
 	return f.schemaDefs[strings.ToLower(target)+"|"+string(kind)], nil
 }
 
-func (f *fakeSession) Apply(_ context.Context, ch directory.ChangeRecord) error {
+func (f *fakeSession) Apply(ctx context.Context, ch directory.ChangeRecord) error {
+	return f.ApplyAsserting(ctx, ch, "")
+}
+
+// ApplyAsserting is only reached when the capabilities say the server offers
+// the Assertion control, as with the real driver.
+func (f *fakeSession) ApplyAsserting(_ context.Context, ch directory.ChangeRecord, assertion string) error {
 	if f.applyErr != nil {
 		return f.applyErr
 	}
+	if f.onApply != nil {
+		if err := f.onApply(ch); err != nil {
+			return err
+		}
+	}
+	f.assertions = append(f.assertions, assertion)
 	f.applied = append(f.applied, ch)
 	return nil
 }
