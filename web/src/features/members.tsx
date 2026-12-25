@@ -19,6 +19,7 @@ import {
 import { ErrorNote } from "@/components/change-dialog";
 import { rdnOf } from "@/lib/values";
 import { safeText } from "@/lib/display";
+import { ActionTrigger } from "@/components/action-menu";
 
 /**
  * Who is actually in this group.
@@ -41,15 +42,13 @@ export function ExpandMembersButton({ dn, onNavigate }: {
 
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => setOpen(true)}
+      <ActionTrigger
+        icon={<Users />}
+        onSelect={() => setOpen(true)}
         title="Resolve this group's membership, following nested groups"
       >
-        <Users />
         Members
-      </Button>
+      </ActionTrigger>
       {open ? (
         <MembersDialog
           dn={dn}

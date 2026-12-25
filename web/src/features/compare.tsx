@@ -21,6 +21,7 @@ import { ErrorNote } from "@/components/change-dialog";
 import { displayText, rdnOf } from "@/lib/values";
 import { safeText } from "@/lib/display";
 import { serverLabel, useReference } from "@/lib/reference";
+import { ActionTrigger } from "@/components/action-menu";
 
 /**
  * Why does this account work and that one not.
@@ -38,15 +39,13 @@ export function CompareButton({ dn }: { dn: string }) {
 
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => setOpen(true)}
+      <ActionTrigger
+        icon={<GitCompare />}
+        onSelect={() => setOpen(true)}
         title="Compare this entry against another, attribute by attribute"
       >
-        <GitCompare />
         Compare
-      </Button>
+      </ActionTrigger>
       {open ? <CompareDialog left={dn} onClose={() => setOpen(false)} /> : null}
     </>
   );

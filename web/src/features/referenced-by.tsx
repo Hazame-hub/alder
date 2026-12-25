@@ -19,6 +19,7 @@ import {
 import { ChangeDialog, ErrorNote } from "@/components/change-dialog";
 import { rdnOf } from "@/lib/values";
 import { safeText } from "@/lib/display";
+import { ActionTrigger } from "@/components/action-menu";
 
 /**
  * What names this entry, and by which attribute.
@@ -55,15 +56,13 @@ export function ReferencedByButton({
 
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => setOpen(true)}
+      <ActionTrigger
+        icon={<Link2 />}
+        onSelect={() => setOpen(true)}
         title="Find every entry that names this one"
       >
-        <Link2 />
         Referenced by
-      </Button>
+      </ActionTrigger>
       {open ? (
         <ReferencedByDialog
           dn={dn}

@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { ChangeDialog, ErrorNote } from "@/components/change-dialog";
 import { safeText } from "@/lib/display";
+import { ActionTrigger } from "@/components/action-menu";
 
 type IndexReport = components["schemas"]["IndexReport"];
 type IndexBackend = components["schemas"]["IndexBackend"];
@@ -77,16 +78,14 @@ export function IndexesButton({ dn, readOnly }: { dn: string; readOnly: boolean 
   if (!backend) return null;
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => setOpen(true)}
+      <ActionTrigger
+        icon={<Gauge />}
+        onSelect={() => setOpen(true)}
         title="What this backend indexes, and what can be added or taken away"
       >
-        <Gauge />
         Indexes
         <Badge variant="secondary">{backend.indexes.length}</Badge>
-      </Button>
+      </ActionTrigger>
       <IndexesDialog backend={backend} open={open} onOpenChange={setOpen} readOnly={readOnly} />
     </>
   );

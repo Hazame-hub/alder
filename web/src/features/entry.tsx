@@ -4,8 +4,6 @@ import {
   Ban,
   Copy,
   Download,
-  Eye,
-  EyeOff,
   KeyRound,
   Layers,
   Loader2,
@@ -72,6 +70,8 @@ import { computeMods, snapshot, type Draft } from "@/lib/mods";
 import { CreateEntryDialog } from "@/features/create-entry";
 import { CopyButton, LdifBlock } from "@/components/ldif-block";
 import { safeText } from "@/lib/display";
+import { cn } from "@/lib/utils";
+import { ActionMenu, ActionMenuGroup, ActionTrigger } from "@/components/action-menu";
 
 export function EntryPanel({
   dn,
@@ -142,6 +142,8 @@ export function EntryPanel({
   }
 
   const data = entry.data;
+  // The editor works on attributes, so it always shows them.
+  const ldifShown = showLdif && !editing;
 
   return (
     <div className="flex h-full flex-col">
@@ -155,12 +157,17 @@ export function EntryPanel({
         onCancelEdit={() => setEditing(false)}
         onNavigate={onNavigate}
         onDeleted={onDeleted}
-        showLdif={showLdif}
+        showLdif={ldifShown}
         onToggleLdif={() => setShowLdif((v) => !v)}
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        {showLdif ? (
+      <div
+        className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5"
+        id="entry-tabpanel"
+        role={editing ? undefined : "tabpanel"}
+        aria-labelledby={editing ? undefined : `entry-tab-${ldifShown ? "ldif" : "attributes"}`}
+      >
+        {ldifShown ? (
           <div className="mb-5">
             <LdifBlock
               text={data.ldif ?? ""}
@@ -206,7 +213,7 @@ export function EntryPanel({
           </div>
         ) : null}
 
-        {editing ? (
+        {ldifShown ? null : editing ? (
           // Keyed by DN so that navigating to another entry starts a fresh
           // editor rather than carrying the previous one's baseline across.
           <EntryEditor
@@ -281,12 +288,27 @@ function EntryHeader({
     );
   })();
 
+  const writable = !readOnly && !editing;
+  const contextual = contextualActions(entry, canSetPassword);
+  const membershipChanged = () =>
+    void queryClient.invalidateQueries({ queryKey: ["entry", entry.dn] });
+  const passwordAction = canSetPassword ? (
+    <ActionTrigger variant="outline" icon={<KeyRound />} onSelect={() => setSettingPassword(true)}>
+      Password
+    </ActionTrigger>
+  ) : null;
+  const childAction = (
+    <ActionTrigger variant="outline" icon={<Plus />} onSelect={() => setAdding(true)}>
+      Child
+    </ActionTrigger>
+  );
+
   return (
-    <div className="border-b border-border px-5 py-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h2 className="truncate text-base font-semibold">{safeText(rdnOf(entry.dn))}</h2>
+    <div className="border-b border-border px-4 py-3 sm:px-5">
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+        <div className="min-w-0 max-w-full">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="min-w-0 truncate text-base font-semibold">{safeText(rdnOf(entry.dn))}</h2>
             {entry.requirements?.structural ? (
               <Badge variant="secondary">{entry.requirements.structural}</Badge>
             ) : (
@@ -303,42 +325,28 @@ function EntryHeader({
               </>
             ) : null}
           </div>
-          <div className="mt-1 flex items-center gap-1.5">
-            <p className="truncate font-dn text-muted-foreground" title={safeText(entry.dn)}>
+          <div className="mt-1 flex min-w-0 items-center gap-1.5">
+            <p className="min-w-0 truncate font-dn text-muted-foreground" title={safeText(entry.dn)}>
               {safeText(entry.dn)}
             </p>
             <CopyButton text={entry.dn} />
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <Button variant="ghost" size="sm" onClick={onToggleLdif}>
-            {showLdif ? <EyeOff /> : <Eye />}
-            LDIF
-          </Button>
-          {/*
-            Which groups is this in, and what else names it — the question
-            asked most often about an account, and the one to ask before
-            deleting anything. This started as a link to the search page and
-            became a panel when removal arrived: a search says which entries
-            matched, never which term matched, and removing a reference is a
-            delete of a *named* attribute on the referring entry. The link's
-            argument — a filter in the URL is shareable and editable — still
-            holds, so the panel keeps it as "Open as a search".
-          */}
-          {/*
-            A group's member list answers "who is in this" only while no member
-            is itself a group. Offered where the entry's classes permit a
-            membership attribute, not where it currently holds one: an empty
-            group is still a group.
-          */}
-          <CompareButton dn={entry.dn} />
-
-          {(entry.membershipAttributes ?? []).length > 0 ? (
+        {/*
+          A few actions in the bar and the rest in one menu. All of them sat
+          in this row once -- nineteen on a group -- and a row that never
+          shrank pushed Edit and Delete off a 1440 pixel screen. What stays
+          out is what this kind of entry is usually opened for: members on a
+          group, a password on an account, a child under a container. The
+          lenses that only read, and everything else that writes, are in
+          "More", each still owning its dialog (see components/action-menu).
+        */}
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+          {contextual.members ? (
             <ExpandMembersButton dn={entry.dn} onNavigate={onNavigate} />
           ) : null}
-
-          {entry.referencedByFilter ? (
+          {contextual.referencedBy && entry.referencedByFilter ? (
             <ReferencedByButton
               dn={entry.dn}
               filter={entry.referencedByFilter}
@@ -348,13 +356,72 @@ function EntryHeader({
               onSearch={onSearch}
             />
           ) : null}
-          {/* Only ever rendered on a backend: the panel asks the server
-              which entries are backends and returns nothing otherwise. */}
-          <IndexesButton dn={entry.dn} readOnly={readOnly} />
-          <AccessButton dn={entry.dn} />
-          <PolicyButton dn={entry.dn} />
-          <EntryReplicationButton dn={entry.dn} />
-          <ExportButton dn={entry.dn} />
+          {writable && contextual.addMember ? (
+            <MembershipActions
+              entry={entry}
+              readOnly={readOnly}
+              pickerBase={membershipBase}
+              onChanged={membershipChanged}
+              part="primary"
+            />
+          ) : null}
+          {writable && contextual.password ? passwordAction : null}
+          {writable && contextual.child ? childAction : null}
+
+          <ActionMenu>
+            <ActionMenuGroup label="Look closer">
+              {contextual.members ? null : (entry.membershipAttributes ?? []).length > 0 ? (
+                <ExpandMembersButton dn={entry.dn} onNavigate={onNavigate} />
+              ) : null}
+              {contextual.referencedBy || !entry.referencedByFilter ? null : (
+                <ReferencedByButton
+                  dn={entry.dn}
+                  filter={entry.referencedByFilter}
+                  searchBase={membershipBase}
+                  readOnly={readOnly}
+                  onNavigate={onNavigate}
+                  onSearch={onSearch}
+                />
+              )}
+              <CompareButton dn={entry.dn} />
+              {/* Only ever rendered on a backend: the panel asks the server
+                  which entries are backends and returns nothing otherwise. */}
+              <IndexesButton dn={entry.dn} readOnly={readOnly} />
+              <AccessButton dn={entry.dn} />
+              <PolicyButton dn={entry.dn} />
+              <EntryReplicationButton dn={entry.dn} />
+              <ExportButton dn={entry.dn} />
+            </ActionMenuGroup>
+            {writable ? (
+              <ActionMenuGroup label="Change">
+                {contextual.child ? null : childAction}
+                <ActionTrigger icon={<Copy />} onSelect={() => setCopying(true)}>
+                  Copy
+                </ActionTrigger>
+                {contextual.password ? null : passwordAction}
+                {configHere === "root" ? null : (
+                  <ActionTrigger icon={<Tag />} onSelect={() => setRenaming(true)}>
+                    Rename or move
+                  </ActionTrigger>
+                )}
+                <MembershipActions
+                  entry={entry}
+                  readOnly={readOnly}
+                  pickerBase={membershipBase}
+                  onChanged={membershipChanged}
+                  part={contextual.addMember ? "secondary" : "all"}
+                />
+                {entry.hasChildren && onReviewChangeset && configHere !== "root" ? (
+                  <DeleteSubtreeButton
+                    dn={entry.dn}
+                    info={session}
+                    onReviewChangeset={onReviewChangeset}
+                  />
+                ) : null}
+              </ActionMenuGroup>
+            ) : null}
+          </ActionMenu>
+
           {readOnly ? (
             <Badge variant="outline" className="gap-1">
               <Lock className="size-3" />
@@ -367,57 +434,16 @@ function EntryHeader({
             </Button>
           ) : (
             <>
-              <MembershipActions
-                entry={entry}
-                readOnly={readOnly}
-                pickerBase={membershipBase}
-                onChanged={() =>
-                  void queryClient.invalidateQueries({ queryKey: ["entry", entry.dn] })
-                }
-              />
-              {entry.hasChildren && onReviewChangeset && configHere !== "root" ? (
-                <DeleteSubtreeButton
-                  dn={entry.dn}
-                  info={session}
-                  onReviewChangeset={onReviewChangeset}
-                />
-              ) : null}
-              <Button variant="outline" size="sm" onClick={() => setAdding(true)}>
-                <Plus />
-                Child
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => setCopying(true)}>
-                <Copy />
-                Copy
-              </Button>
-              {canSetPassword ? (
+              {configHere === "root" ? null : (
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setSettingPassword(true)}
+                  className="text-destructive hover:bg-destructive/10"
+                  onClick={() => setDeleteChange({ dn: entry.dn, type: "delete" })}
                 >
-                  <KeyRound />
-                  Password
+                  <Trash2 />
+                  Delete
                 </Button>
-              ) : null}
-              {configHere === "root" ? null : (
-                <>
-                  <Button variant="outline" size="sm" onClick={() => setRenaming(true)}>
-                    <Tag />
-                    Rename
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="text-destructive hover:bg-destructive/10"
-                    onClick={() =>
-                      setDeleteChange({ dn: entry.dn, type: "delete" })
-                    }
-                  >
-                    <Trash2 />
-                    Delete
-                  </Button>
-                </>
               )}
               <Button size="sm" onClick={onEdit}>
                 <Pencil />
@@ -427,6 +453,42 @@ function EntryHeader({
           )}
         </div>
       </div>
+
+      {editing ? null : (
+        <div role="tablist" aria-label="How to show this entry" className="-mb-3 mt-3 flex gap-1">
+          {(["attributes", "ldif"] as const).map((id) => {
+            const selected = (id === "ldif") === showLdif;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                id={`entry-tab-${id}`}
+                aria-selected={selected}
+                aria-controls="entry-tabpanel"
+                tabIndex={selected ? 0 : -1}
+                onClick={() => selected || onToggleLdif()}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    onToggleLdif();
+                    const other = id === "ldif" ? "attributes" : "ldif";
+                    document.getElementById(`entry-tab-${other}`)?.focus();
+                  }
+                }}
+                className={cn(
+                  "-mb-px border-b-2 px-3 py-1.5 text-sm transition-colors",
+                  selected
+                    ? "border-primary font-medium text-foreground"
+                    : "border-transparent text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {id === "ldif" ? "LDIF" : "Attributes"}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {entry.requirements?.unknown?.length ? (
         <p className="mt-2 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-xs text-warning-tint-foreground">
@@ -471,6 +533,38 @@ function EntryHeader({
   );
 }
 
+/**
+ * Which actions this entry shows in its bar rather than in "More".
+ *
+ * Read from what the entry is, not from a setting: a group is opened to see or
+ * change who is in it, an account to reset its password or to see the groups
+ * that name it, a container to add something under it. Two or three at most,
+ * so the bar fits beside Edit and Delete on a laptop screen.
+ */
+export function contextualActions(entry: EntryView, canSetPassword: boolean) {
+  const classes = new Set((entry.objectClasses ?? []).map((c) => c.toLowerCase()));
+  const group = (entry.membershipAttributes ?? []).length > 0;
+  const account =
+    !group &&
+    ["person", "inetorgperson", "posixaccount", "account", "simplesecurityobject"].some((c) =>
+      classes.has(c),
+    );
+  const container =
+    !group &&
+    !account &&
+    (entry.hasChildren === true ||
+      ["organizationalunit", "organization", "domain", "dcobject", "container", "nscontainer"].some(
+        (c) => classes.has(c),
+      ));
+  return {
+    members: group,
+    addMember: group,
+    password: account && canSetPassword,
+    referencedBy: account,
+    child: container,
+  };
+}
+
 function ExportButton({ dn }: { dn: string }) {
   const [open, setOpen] = useState(false);
   const [format, setFormat] = useState<"ldif" | "ansible" | "outline" | "yaml">("ldif");
@@ -496,10 +590,9 @@ function ExportButton({ dn }: { dn: string }) {
 
   return (
     <>
-      <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
-        <Download />
-        Export
-      </Button>
+      <ActionTrigger icon={<Download />} onSelect={() => setOpen(true)}>
+        Export…
+      </ActionTrigger>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>

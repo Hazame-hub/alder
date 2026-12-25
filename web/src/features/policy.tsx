@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { ChangeDialog, ErrorNote } from "@/components/change-dialog";
 import { safeText } from "@/lib/display";
+import { ActionTrigger } from "@/components/action-menu";
 
 type PolicyReport = components["schemas"]["PolicyReport"];
 type PolicySetting = components["schemas"]["PolicySetting"];
@@ -35,15 +36,13 @@ export function PolicyButton({ dn }: { dn: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => setOpen(true)}
+      <ActionTrigger
+        icon={<Timer />}
+        onSelect={() => setOpen(true)}
         title="The password policy in force here, and what the server records about this account"
       >
-        <Timer />
         Policy
-      </Button>
+      </ActionTrigger>
       <PolicyDialog dn={dn} open={open} onOpenChange={setOpen} />
     </>
   );

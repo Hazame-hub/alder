@@ -31,6 +31,7 @@ import {
 } from "@/lib/group-members";
 import { displayText, rdnOf } from "@/lib/values";
 import { safeText } from "@/lib/display";
+import { ActionTrigger } from "@/components/action-menu";
 
 /**
  * Adding and removing a member, as one action rather than an edit.
@@ -53,12 +54,19 @@ export function MembershipActions({
   readOnly,
   pickerBase,
   onChanged,
+  part = "all",
 }: {
   entry: EntryView;
   readOnly: boolean;
   /** Where the picker searches, normally the entry's own naming context. */
   pickerBase: string;
   onChanged: () => void;
+  /**
+   * Which of the actions to offer. The entry page shows "Add member" in its
+   * bar and the rest in its "More" menu, as two instances of this: each owns
+   * the dialogs its own actions open, so neither needs the other's state.
+   */
+  part?: "all" | "primary" | "secondary";
 }) {
   const attributes = entry.membershipAttributes ?? [];
   const [attribute, setAttribute] = useState(attributes[0] ?? "");
@@ -76,37 +84,41 @@ export function MembershipActions({
 
   return (
     <>
-      <Button variant="outline" size="sm" onClick={() => setPicking(true)}>
-        <UserPlus />
-        Add member
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={current.length === 0}
-        title={
-          current.length === 0 ? "This group holds no members yet" : undefined
-        }
-        onClick={() => setRemoving(true)}
-      >
-        <UserMinus />
-        Remove
-      </Button>
+      {part === "secondary" ? null : (
+        <ActionTrigger variant="outline" icon={<UserPlus />} onSelect={() => setPicking(true)}>
+          Add member
+        </ActionTrigger>
+      )}
+      {part === "primary" ? null : (
+        <ActionTrigger
+          variant="outline"
+          icon={<UserMinus />}
+          disabled={current.length === 0}
+          title={
+            current.length === 0 ? "This group holds no members yet" : undefined
+          }
+          onSelect={() => setRemoving(true)}
+        >
+          Remove member
+        </ActionTrigger>
+      )}
       {pickable ? (
         <>
-          <Button variant="outline" size="sm" onClick={() => setMany("add")}>
-            <Users />
-            Add members…
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={current.length === 0}
-            onClick={() => setMany("remove")}
-          >
-            <UserMinus />
-            Remove members…
-          </Button>
+          {part === "primary" ? null : (
+            <>
+              <ActionTrigger variant="outline" icon={<Users />} onSelect={() => setMany("add")}>
+                Add members…
+              </ActionTrigger>
+              <ActionTrigger
+                variant="outline"
+                icon={<UserMinus />}
+                disabled={current.length === 0}
+                onSelect={() => setMany("remove")}
+              >
+                Remove members…
+              </ActionTrigger>
+            </>
+          )}
           <GroupMembersDialog
             open={many !== null}
             onOpenChange={(open) => !open && setMany(null)}

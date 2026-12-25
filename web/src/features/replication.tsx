@@ -18,6 +18,7 @@ import {
 import { ErrorNote } from "@/components/change-dialog";
 import { safeText } from "@/lib/display";
 import { serverLabel, useReference } from "@/lib/reference";
+import { ActionTrigger } from "@/components/action-menu";
 
 type ReplicationReport = components["schemas"]["ReplicationReport"];
 type ReplicatedSuffix = components["schemas"]["ReplicatedSuffix"];
@@ -463,15 +464,13 @@ export function EntryReplicationButton({ dn }: { dn: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => setOpen(true)}
+      <ActionTrigger
+        icon={<Radio />}
+        onSelect={() => setOpen(true)}
         title="This entry's change sequence, and whether the server has marked it as conflicting"
       >
-        <Radio />
         Replication
-      </Button>
+      </ActionTrigger>
       <EntryReplicationDialog dn={dn} open={open} onOpenChange={setOpen} />
     </>
   );

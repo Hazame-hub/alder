@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/dialog";
 import { ErrorNote } from "@/components/change-dialog";
 import { safeText } from "@/lib/display";
+import { ActionTrigger } from "@/components/action-menu";
 
 type AccessReport = components["schemas"]["AccessReport"];
 type AccessRule = components["schemas"]["AccessRule"];
@@ -53,15 +54,13 @@ export function AccessButton({ dn }: { dn: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => setOpen(true)}
+      <ActionTrigger
+        icon={<KeyRound />}
+        onSelect={() => setOpen(true)}
         title="The access control rules the server holds for this entry"
       >
-        <KeyRound />
         Access
-      </Button>
+      </ActionTrigger>
       <AccessDialog dn={dn} open={open} onOpenChange={setOpen} />
     </>
   );

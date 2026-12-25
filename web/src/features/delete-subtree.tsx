@@ -20,6 +20,7 @@ import {
 } from "@/components/ui/dialog";
 import { ErrorNote } from "@/components/change-dialog";
 import { safeText } from "@/lib/display";
+import { ActionTrigger } from "@/components/action-menu";
 
 /**
  * Deleting a container, by staging everything under it.
@@ -126,10 +127,9 @@ export function DeleteSubtreeButton({
 
   return (
     <>
-      <Button variant="outline" size="sm" onClick={start}>
-        <Trash2 />
+      <ActionTrigger variant="outline" destructive icon={<Trash2 />} onSelect={start}>
         Delete with contents
-      </Button>
+      </ActionTrigger>
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
