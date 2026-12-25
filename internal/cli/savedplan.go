@@ -887,9 +887,18 @@ func renderSignature(w io.Writer, sig *verifyEnvelope) {
 		if s.Trusted {
 			trust = "trusted"
 		}
-		writef(w, "  %s  %s  %s %s\n", safe(s.KeyID), trust, safe(s.Signer), safe(s.SignedAt))
+		writef(w, "  %s  %s  %s %s%s\n", safe(s.KeyID), trust, safe(s.Signer), safe(s.SignedAt), unsignedLabelNote(s))
 	}
 	writeln(w)
+}
+
+// unsignedLabelNote marks a trusted signature whose label and time are not
+// covered by it: a version 1 signature, made by a release before 1.44.
+func unsignedLabelNote(s signing.Signer) string {
+	if s.Trusted && !s.MetadataSigned {
+		return "  (label and time not signed: an older signature)"
+	}
+	return ""
 }
 
 // decodeSavedPlan refuses anything it does not know rather than half-reading

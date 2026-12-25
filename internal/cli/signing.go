@@ -42,8 +42,9 @@ type signOptions struct {
 }
 
 type verifyOptions struct {
-	trusted []string
-	json    bool
+	trusted             []string
+	requireSignedLabels bool
+	json                bool
 }
 
 func keyCmd(env *Env) *cobra.Command {
@@ -231,7 +232,7 @@ func runSign(env *Env, o signOptions, args []string) (err error) {
 	if last.Signer != "" {
 		writef(env.Stderr, " as %s", safe(last.Signer))
 	}
-	writef(env.Stderr, ".\n%d signature(s) on the document.\n", len(envelope.Signatures))
+	writef(env.Stderr, ".\n%s on the document.\n", plural(len(envelope.Signatures), "signature", "signatures"))
 	if !o.json {
 		return nil
 	}
@@ -273,15 +274,22 @@ func verifyCmd(env *Env) *cobra.Command {
 			"Verifying needs no server and no directory, so a document can be checked\n" +
 			"wherever it arrives. --trusted-keys takes a PEM file, a file of several\n" +
 			"keys, or a directory of .pem files, and may be repeated.\n\n" +
-			"Exit status: 0 verified, 3 untrusted or unsigned, 8 invalid or unreadable.",
+			"A signature made by this release also covers its signer label and time. One\n" +
+			"made before 1.44 covers the document only: it still verifies, and the report\n" +
+			"marks its label and time as not signed. --require-signed-labels refuses it.\n\n" +
+			"Exit status: 0 verified, 3 untrusted, unsigned, or (with\n" +
+			"--require-signed-labels) a trusted signature whose label is not signed,\n" +
+			"7 usage error, 8 invalid or unreadable.",
 		Args: argsBetween(1, 1, "one document file, or - for standard input"),
 	}, func(_ context.Context, args []string) error {
 		return runVerify(env, o, args)
 	})
 	f := cmd.Flags()
 	f.StringArrayVar(&o.trusted, "trusted-keys", nil, "a public key file or a directory of them; repeatable")
+	f.BoolVar(&o.requireSignedLabels, "require-signed-labels", false,
+		"refuse a trusted signature that does not cover its signer label and time (made before 1.44)")
 	f.BoolVar(&o.json, "json", false, "report the result as JSON on standard output")
-	envflags.Exclude(f, "trusted-keys", "json")
+	envflags.Exclude(f, "trusted-keys", "require-signed-labels", "json")
 	return cmd
 }
 
@@ -313,10 +321,23 @@ func runVerify(env *Env, o verifyOptions, args []string) (err error) {
 		if s.Trusted {
 			trust = "trusted"
 		}
-		writef(env.Stderr, "  %s  %s  %s %s\n", s.KeyID, trust, safe(s.Signer), safe(s.SignedAt))
+		writef(env.Stderr, "  %s  %s  %s %s%s\n", s.KeyID, trust, safe(s.Signer), safe(s.SignedAt), unsignedLabelNote(s))
+	}
+	if len(trusted) == 0 && result.Status == signing.Untrusted {
+		// "a key this Alder was not told to trust" reads as if a key was
+		// named and did not match: none was named at all.
+		result.Detail = "no --trusted-keys was given, so no signature was checked"
 	}
 	if result.Detail != "" {
 		writef(env.Stderr, "  %s\n", safe(result.Detail))
+	}
+	unsignedLabels := 0
+	if o.requireSignedLabels && result.Status == signing.Verified {
+		for _, s := range result.Signers {
+			if s.Trusted && !s.MetadataSigned {
+				unsignedLabels++
+			}
+		}
 	}
 	if o.json {
 		if err := writeJSON(env, verifyEnvelope{Status: string(result.Status), Signers: result.Signers,
@@ -325,22 +346,31 @@ func runVerify(env *Env, o verifyOptions, args []string) (err error) {
 		}
 		// The result is the answer and is already written; what follows only
 		// sets the exit status, so no second JSON document.
-		switch result.Status {
-		case signing.Verified:
+		switch {
+		case result.Status == signing.Verified && unsignedLabels > 0:
+			return &ExitError{Code: ExitNotApplicable}
+		case result.Status == signing.Verified:
 			return nil
-		case signing.Invalid:
+		case result.Status == signing.Invalid:
 			return &ExitError{Code: ExitFailed}
 		default:
 			return &ExitError{Code: ExitNotApplicable}
 		}
 	}
-	switch result.Status {
-	case signing.Verified:
+	switch {
+	case result.Status == signing.Verified && unsignedLabels > 0:
+		return notApplicable("signature_labels_unsigned",
+			"%s: %s made before 1.44, so the signer label and time are not covered, "+
+				"and --require-signed-labels asks for that. Have it signed again with this release", name,
+			plural(unsignedLabels, "trusted signature was", "trusted signatures were"))
+	case result.Status == signing.Verified:
 		return nil
-	case signing.Invalid:
+	case result.Status == signing.Invalid:
 		return failf("signature_invalid", "%s: %s", name, result.Detail)
+	case len(trusted) == 0:
+		return notApplicable("signature_unchecked", "%s is signed, and no --trusted-keys was given to check it against", name)
 	default:
-		return notApplicable("signature_untrusted", "%s is signed by a key you did not name", name)
+		return notApplicable("signature_untrusted", "%s is signed by no key --trusted-keys names", name)
 	}
 }
 

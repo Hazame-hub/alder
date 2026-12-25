@@ -7336,3 +7336,33 @@ nothing to apply.
   the matching line of the project entry: a plan is a read, and "nothing is
   sent unconfirmable" still holds for the apply itself. A plan with nothing to
   apply exits 0; one with something to apply exits 5 as before.
+
+### 2026-12-25 — a signature covers its signer label and time
+
+The 2026-12-24 CLI review edited the `signer` and `signedAt` of a signed plan
+and `alder verify` still printed the edited name and time beside "trusted":
+version 1 signed `alder-signed/1\n` and the compact payload, nothing else,
+while SIGNING.md said `signedAt` was inside the signed record. A report that
+reads "signed by alice, today" must not be editable by whoever holds the file.
+
+- **A versioned signature, not a changed one.** New signatures carry
+  `"version": 2` and sign `alder-signed/2\n`, then the signature's version,
+  algorithm, key id, signer and signedAt, each JSON-quoted on its own line,
+  then the compact payload. A JSON string holds no raw line break, so no label
+  can move a field boundary. Removing or changing `version` changes the
+  context line, so a version 2 signature cannot be passed off as version 1.
+- **Version 1 still verifies.** Documents signed by 1.15-1.43 sit in
+  repositories and CI caches; refusing them would break every pipeline that
+  adopted signing. `verify` marks a trusted version 1 signature "label and
+  time not signed", the result carries `metadataSigned`, and
+  `--require-signed-labels` refuses it for a site that has re-signed. Trust
+  and `--min-signers` still count keys, never labels, so neither depends on
+  the version.
+- **The envelope becomes version 2 when it holds a version 2 signature.** An
+  older release then refuses it as a version it does not read, rather than
+  verifying it and showing a label it believes is covered. A version 2
+  signature inside an envelope that says version 1 is refused as invalid.
+  Co-signing a version 1 document keeps the first signature as it is.
+- **The web view is not changed here**: the server's signature object does not
+  yet carry `metadataSigned`, so the web interface shows a version 1 label as
+  it did. The command line, where signed plans are applied, says it.

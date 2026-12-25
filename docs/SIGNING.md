@@ -48,7 +48,7 @@ reading a report wants to see it.
 ```console
 $ alder sign config.json --key ~/.alder/signing.pem --signer "alice" --output config.signed.json
 Signed config.json with key 3b1b29ee… as alice.
-1 signature(s) on the document.
+1 signature on the document.
 ```
 
 The result is an envelope:
@@ -56,7 +56,7 @@ The result is an envelope:
 ```json
 {
   "format": "alder-signed",
-  "version": 1,
+  "version": 2,
   "payload": { "format": "alder-snapshot", "version": 1, "kind": "config", "...": "..." },
   "signatures": [
     {
@@ -64,6 +64,7 @@ The result is an envelope:
       "keyId": "3b1b29ee…",
       "signer": "alice",
       "signedAt": "2026-09-23T18:18:12Z",
+      "version": 2,
       "value": "…"
     }
   ]
@@ -76,10 +77,20 @@ The result is an envelope:
   can sign one document. One key signs one document once; a second attempt with
   the same key is refused, because it says nothing the first did not.
 - What is signed is the payload's **compact form**, under the context line
-  `alder-signed/1`. Compact, because writing an envelope indents what is inside
+  `alder-signed/2`. Compact, because writing an envelope indents what is inside
   it and a signature must survive a file being reformatted. The context line
   means a signature over one kind of document can never be replayed as a
   signature over another.
+- **The signature covers its own record too**: between the context line and
+  the payload come the signature's `version`, `algorithm`, `keyId`, `signer`
+  and `signedAt`, each as a JSON string on a line of its own. Editing the
+  label or the time after signing makes the signature invalid.
+- **Signatures made before 1.44** (version 1, context line `alder-signed/1`)
+  cover the payload alone, so their label and time could be edited unnoticed.
+  They still verify, so every document signed by an earlier release keeps
+  working, and the report says which ones they are (see below). A document
+  that gains a new signature beside an old one becomes a version 2 envelope;
+  the old signature keeps its version.
 - Only a JSON object is signed: `alder sign` refuses LDIF, a bare string, or
   anything else that is not an Alder document.
 
@@ -93,6 +104,19 @@ config.signed.json: verified
 
 `--trusted-keys` takes a PEM file, a file holding several keys, or a directory
 of `.pem` files, and may be repeated. Verifying needs no server either.
+
+A trusted signature made before 1.44 is marked, because its label and time are
+the file's word only:
+
+```console
+$ alder verify old.signed.json --trusted-keys ~/keys/ci.pub.pem
+old.signed.json: verified
+  6460ffcd…  trusted  ci 2026-12-25T00:26:11Z  (label and time not signed: an older signature)
+```
+
+`--require-signed-labels` refuses such a document (exit 3,
+`signature_labels_unsigned`); sign it again with this release to cover them.
+In `--json`, each signer carries `metadataSigned`.
 
 | Answer | Exit | Meaning |
 |---|---|---|
@@ -242,8 +266,9 @@ becomes.
 - **Not a certificate.** There is no chain, no expiry, no revocation list and no
   authority. Trust is a list of public keys an operator named. To stop trusting
   a key, remove it and restart; to add one, add the file.
-- **Not a timestamp.** `signedAt` is what the signer's clock said. It is inside
-  the signed record but nothing verifies it.
+- **Not a timestamp.** `signedAt` is what the signer's clock said. A version 2
+  signature covers it, so it cannot be edited afterwards, but nothing checks
+  that the clock was right. A version 1 signature does not cover it at all.
 - **Not a second checksum.** The document's own checksum still detects
   corruption, and still means what it meant.
 
@@ -253,11 +278,13 @@ becomes.
   recognise, rather than half-reading one. Keep the unsigned document if an
   older Alder has to read it; signing does not change the document, so the two
   are interchangeable.
-- The envelope is `alder-signed` version 1 and is read as strictly as every
-  other document Alder reads: unknown fields, a version from the future, a
+- A release before 1.44 refuses a version 2 envelope as a version it does not
+  read. Every envelope an earlier release wrote is version 1, and 1.44 reads it.
+- The envelope is `alder-signed` version 2 (version 1 is still read) and is
+  read as strictly as every other document Alder reads: unknown fields, a version from the future, a
   payload that is not a JSON object, no signature, more than eight signatures,
   or a field longer than Alder reads are each refused.
-- Ed25519 is the only algorithm in version 1. A signature naming another is
+- Ed25519 is the only algorithm in either version. A signature naming another is
   invalid, not ignored.
 
 ## See also

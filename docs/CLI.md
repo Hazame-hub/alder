@@ -758,12 +758,16 @@ connection flags.
 - **`alder sign DOCUMENT --key K --output F`** wraps a snapshot, change package,
   recovery bundle or saved plan in a signed envelope. Signing an already-signed document
   adds a signature beside the first, so two people can sign one document; the
-  same key twice is refused. `--signer` records a label. `--json` reports
+  same key twice is refused. `--signer` records a label, which the signature
+  covers along with the time (since 1.44). `--json` reports
   on standard output, so it cannot be combined with `--output -`.
 - **`alder verify DOCUMENT --trusted-keys K`** exits 0 verified, 3 untrusted or
   unsigned, 8 invalid. `--trusted-keys` takes a file, a file of several keys, or
   a directory of `.pem` files, and repeats. `--json` prints the result and what
-  the document claims to be, never its contents.
+  the document claims to be, never its contents. A trusted signature made
+  before 1.44 is marked `(label and time not signed: an older signature)`;
+  `--require-signed-labels` refuses it (exit 3). See
+  [SIGNING.md](SIGNING.md).
 
 A server started with `alder serve --trusted-keys` reports what a document's
 signature amounted to wherever it reads one, and `--require-signature` makes it
