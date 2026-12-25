@@ -47,7 +47,11 @@ const TabsContent = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <TabsPrimitive.Content
     ref={ref}
-    className={cn("focus-visible:outline-none", className)}
+    // Radix makes a panel a tab stop, so it needs a ring like any other.
+    className={cn(
+      "rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+      className,
+    )}
     {...props}
   />
 ));

@@ -61,7 +61,8 @@ import { ChangesetView } from "@/features/changeset";
 import { ObjectListPanel } from "@/features/objects";
 import { ReferenceChip } from "@/features/reference";
 import { OverviewPanel } from "@/features/overview";
-import { isDirectoryView, type AppSearch, type AppView } from "@/lib/route";
+import { isDirectoryView, viewTitles, type AppSearch, type AppView } from "@/lib/route";
+import { toggleTheme, useTheme } from "@/lib/theme";
 import { useChangeset } from "@/lib/changeset";
 import { setNavigator } from "@/lib/navigate";
 import { SourceLink } from "@/components/source-link";
@@ -157,6 +158,19 @@ export function App() {
   return (
     <TooltipProvider delayDuration={300}>
       <Toaster />
+      {/* The first thing Tab reaches, and invisible until it does: the header
+          is fourteen stops long, and nobody should have to walk it on every
+          page. */}
+      <a
+        href="#content"
+        className="sr-only z-[200] rounded-md bg-background px-3 py-2 text-sm font-medium shadow-lg focus:not-sr-only focus:fixed focus:left-3 focus:top-3"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById("content")?.focus();
+        }}
+      >
+        Skip to content
+      </a>
       <div className="flex h-full flex-col">
         <TopBar
           info={info}
@@ -172,21 +186,23 @@ export function App() {
           open={jumpOpen}
           onOpenChange={setJumpOpen}
           onEntry={openEntry}
+          onView={(v) => go({ view: v })}
+          context={{ view, dn: selectedDN, readOnly: info.readOnly === true }}
           onSearch={(filter, base) =>
             go({ view: "search", filter, base, scope: "sub", attrs: undefined, cols: undefined })
           }
         />
 
-        <div className="flex min-h-0 flex-1">
+        <div id="content" tabIndex={-1} className="flex min-h-0 flex-1 outline-none">
           {view === "overview" ? (
-            <main className="min-w-0 flex-1 overflow-y-auto">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1 overflow-y-auto">
               <OverviewPanel
                 info={info}
                 onBrowse={(dn) => openEntry(dn)}
                 onView={(v) => go({ view: v })}
                 onCompareConfig={() => go({ view: "snapshots", capture: "config" })}
               />
-            </main>
+            </Screen>
           ) : view === "browse" ? (
             <BrowseLayout
               selectedDN={selectedDN}
@@ -223,7 +239,7 @@ export function App() {
               )}
             </BrowseLayout>
           ) : isDirectoryView(view) ? (
-            <main className="min-w-0 flex-1">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1">
               <ObjectListPanel
                 viewId={view as ObjectViewId}
                 namingContexts={contexts}
@@ -235,13 +251,13 @@ export function App() {
                 onOpenEntry={openEntry}
                 onReviewChangeset={() => go({ view: "changeset" })}
               />
-            </main>
+            </Screen>
           ) : view === "schema" ? (
-            <main className="min-w-0 flex-1">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1">
               <SchemaBrowser initialQuery={search.find} />
-            </main>
+            </Screen>
           ) : view === "search" ? (
-            <main className="min-w-0 flex-1">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1">
               <SearchPanel
                 base={search.base ?? searchBaseFor(info, selectedDN)}
                 scope={search.scope ?? "sub"}
@@ -255,28 +271,28 @@ export function App() {
                 onOpenEntry={openEntry}
                 onReviewChangeset={() => go({ view: "changeset" })}
               />
-            </main>
+            </Screen>
           ) : view === "changeset" ? (
-            <main className="min-w-0 flex-1 overflow-y-auto">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1 overflow-y-auto">
               <ChangesetView onBrowse={openEntry} />
-            </main>
+            </Screen>
           ) : view === "snapshots" ? (
-            <main className="min-w-0 flex-1 overflow-y-auto">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1 overflow-y-auto">
               <SnapshotsPanel
                 onReviewChangeset={() => go({ view: "changeset" })}
                 openWith={search.capture}
               />
-            </main>
+            </Screen>
           ) : view === "packages" ? (
-            <main className="min-w-0 flex-1 overflow-y-auto">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1 overflow-y-auto">
               <PackagesPanel onReviewChangeset={() => go({ view: "changeset" })} />
-            </main>
+            </Screen>
           ) : view === "preflight" ? (
-            <main className="min-w-0 flex-1 overflow-y-auto">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1 overflow-y-auto">
               <PreflightPanel />
-            </main>
+            </Screen>
           ) : (
-            <main className="min-w-0 flex-1 overflow-y-auto">
+            <Screen title={viewTitles[view]} className="min-w-0 flex-1 overflow-y-auto">
               <ImportPanel
                 onReviewChangeset={() => go({ view: "changeset" })}
                 onBrowse={(dn) => openEntry(dn)}
@@ -285,11 +301,33 @@ export function App() {
                   go({ dn: undefined, ...searchLocation(saved) });
                 }}
               />
-            </main>
+            </Screen>
           )}
         </div>
       </div>
     </TooltipProvider>
+  );
+}
+
+/**
+ * The screen's landmark, with the one h1 a screen reader's heading outline
+ * starts from. Hidden, because every screen already shows its own title
+ * under it; what was missing was the level, not the words.
+ */
+function Screen({
+  title,
+  className,
+  children,
+}: {
+  title: string;
+  className: string;
+  children: ReactNode;
+}) {
+  return (
+    <main className={className}>
+      <h1 className="sr-only">{title}</h1>
+      {children}
+    </main>
   );
 }
 
@@ -368,7 +406,7 @@ function DirectoryNav({
   ];
   return (
     <nav
-      aria-label="Directory"
+      aria-label="Directory pages"
       className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border px-3 py-1"
     >
       {pages.map(([id, label, Icon]) => (
@@ -482,15 +520,7 @@ function TopBar({
   onJump: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [dark, setDark] = useState(
-    () =>
-      document.documentElement.classList.contains("dark") ||
-      window.matchMedia("(prefers-color-scheme: dark)").matches,
-  );
-
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", dark);
-  }, [dark]);
+  const dark = useTheme() === "dark";
 
   /**
    * Let go of the session.
@@ -611,7 +641,7 @@ function TopBar({
           variant="ghost"
           size="icon-sm"
           className="hidden sm:inline-flex"
-          onClick={() => setDark((d) => !d)}
+          onClick={toggleTheme}
           aria-label={dark ? "Switch to light" : "Switch to dark"}
         >
           {dark ? <Sun /> : <Moon />}
@@ -666,7 +696,7 @@ function TopBar({
               <ConnectionPill info={info} className="w-full max-w-none" />
               <ReferenceChip session={info} />
               <div className="flex flex-wrap items-center gap-2">
-                <Button variant="outline" size="sm" onClick={() => setDark((d) => !d)}>
+                <Button variant="outline" size="sm" onClick={toggleTheme}>
                   {dark ? <Sun /> : <Moon />}
                   {dark ? "Light theme" : "Dark theme"}
                 </Button>
@@ -807,13 +837,17 @@ function BrowseLayout({
             <Tree selectedDN={selectedDN} onSelect={onSelect} />
           </div>
         </aside>
-        <main className="min-w-0 flex-1">{children}</main>
+        <main className="min-w-0 flex-1">
+          <h1 className="sr-only">Directory</h1>
+          {children}
+        </main>
       </>
     );
   }
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
+      <h1 className="sr-only">Directory</h1>
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5">
         <Button variant="outline" size="sm" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
           <FolderTree />

@@ -124,7 +124,8 @@ export function ConnectScreen({ onConnected }: { onConnected: (s: SessionInfo) =
   };
 
   return (
-    <div className="connect-screen grid min-h-full place-items-center p-6">
+    // The page's one landmark, so nothing on it sits outside one.
+    <main className="connect-screen grid min-h-full place-items-center p-6">
       <div className="screen-shell w-full max-w-xl">
         <div className="mb-6 flex items-center gap-3">
           <AlderMark className="size-9" />
@@ -380,7 +381,7 @@ export function ConnectScreen({ onConnected }: { onConnected: (s: SessionInfo) =
           </p>
         )}
       </div>
-    </div>
+    </main>
   );
 }
 
