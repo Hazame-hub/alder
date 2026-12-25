@@ -2462,6 +2462,22 @@ type AccessUnread struct {
 	Where  string `json:"where"`
 }
 
+// AccountLock The change that would lock (disable) this account, the counterpart of
+// `AccountUnlock`. Present only when the account is not locked and the
+// server would enforce the lock: `nsAccountLock: TRUE` where the schema
+// defines nsAccountLock, or `pwdAccountLockedTime: 000001010000Z` where
+// the password policy overlay is loaded and the policy in force sets
+// pwdLockout TRUE. Derived by the server; an ordinary `ChangeRequest`
+// that goes through the same plan, review and apply as any other write.
+type AccountLock struct {
+	// Attributes The attributes the change sets.
+	Attributes []string      `json:"attributes"`
+	Change     ChangeRequest `json:"change"`
+
+	// Why What setting them means, in a person's words.
+	Why string `json:"why"`
+}
+
 // AccountState What the server currently records about the account, from its own
 // operational attributes.
 type AccountState struct {
@@ -5241,9 +5257,24 @@ type PlanTargetKind string
 // PolicyReport The password policy in force on an entry and what the server records
 // about that account. Not a decision about whether a bind would succeed.
 type PolicyReport struct {
-	Disclaimer string          `json:"disclaimer"`
-	Dn         string          `json:"dn"`
-	Policy     *PasswordPolicy `json:"policy,omitempty"`
+	Disclaimer string `json:"disclaimer"`
+	Dn         string `json:"dn"`
+
+	// Lock The change that would lock (disable) this account, the counterpart of
+	// `AccountUnlock`. Present only when the account is not locked and the
+	// server would enforce the lock: `nsAccountLock: TRUE` where the schema
+	// defines nsAccountLock, or `pwdAccountLockedTime: 000001010000Z` where
+	// the password policy overlay is loaded and the policy in force sets
+	// pwdLockout TRUE. Derived by the server; an ordinary `ChangeRequest`
+	// that goes through the same plan, review and apply as any other write.
+	Lock *AccountLock `json:"lock,omitempty"`
+
+	// LockUnavailable Why no `lock` is offered on an account that is not locked, in a
+	// person's words: the schema defines no attribute that locks, or
+	// (on the password policy overlay) no policy with pwdLockout TRUE
+	// applies, so a lock written now would not stop a bind.
+	LockUnavailable *string         `json:"lockUnavailable,omitempty"`
+	Policy          *PasswordPolicy `json:"policy,omitempty"`
 
 	// State What the server currently records about the account, from its own
 	// operational attributes.

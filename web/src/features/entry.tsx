@@ -60,7 +60,7 @@ import { MembershipActions } from "@/features/membership";
 import { ReferencedByButton } from "@/features/referenced-by";
 import { AccessButton } from "@/features/access";
 import { IndexesButton } from "@/features/indexes";
-import { EntryUnlockButton, PolicyButton } from "@/features/policy";
+import { EntryUnlockButton, LockAccountButton, PolicyButton } from "@/features/policy";
 import { looksLocked } from "@/lib/locked";
 import { EntryReplicationButton } from "@/features/replication";
 import { ExpandMembersButton } from "@/features/members";
@@ -412,6 +412,15 @@ function EntryHeader({
                   Copy
                 </ActionTrigger>
                 {contextual.password ? null : passwordAction}
+                {/* Beside Password, the other thing done to an account
+                    (referencedBy is true exactly on accounts), and only while
+                    it is not locked: a locked account has Unlock beside its
+                    badge. Offered where no password can be set too --
+                    disabling a leaver does not depend on RFC 3062; whether
+                    this server would enforce it is the report's to say. */}
+                {contextual.referencedBy && !looksLocked(entry.attributes) ? (
+                  <LockAccountButton dn={entry.dn} />
+                ) : null}
                 {configHere === "root" ? null : (
                   <ActionTrigger icon={<Tag />} onSelect={() => setRenaming(true)}>
                     Rename or move

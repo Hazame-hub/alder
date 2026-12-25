@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { LockOpen, Loader2, ShieldAlert, Timer } from "lucide-react";
-import { api, ApiFailure, unwrap } from "@/lib/api";
+import { Lock, LockOpen, Loader2, ShieldAlert, Timer } from "lucide-react";
+import { api, ApiFailure, unwrap, type ChangeRequest } from "@/lib/api";
 import type { components } from "@/lib/api.gen";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -284,6 +284,138 @@ function UnlockAction({
         onApplied={() => {
           // The lock is what this dialog is about, so the dialog has to be
           // wrong the moment it is gone.
+          void queryClient.invalidateQueries({ queryKey: ["policy", dn] });
+          void queryClient.invalidateQueries({ queryKey: ["entry"] });
+        }}
+      />
+    </>
+  );
+}
+
+export type LockStep =
+  | { kind: "closed" }
+  | { kind: "reading" }
+  | { kind: "review"; change: ChangeRequest; why: string; attributes: string[] }
+  | { kind: "explain"; report: PolicyReport }
+  | { kind: "failed"; error: ApiFailure };
+
+/**
+ * Lock (disable) an account: the counterpart of the unlock, for an
+ * administrator who needs an account to stop binding now -- somebody has
+ * left, a credential leaked.
+ *
+ * The change is the server's, carried on the same policy report the unlock
+ * comes from, because which attribute locks depends on the server and, on the
+ * ppolicy overlay, on the policy in force: the overlay ignores
+ * pwdAccountLockedTime where no policy with pwdLockout TRUE applies, and a
+ * lock that does not lock is worse than none, since the badge would then say
+ * the account was locked. Where there is no change to offer, the report says
+ * why and this says it in words.
+ *
+ * Read when chosen rather than on every account opened: the row costs nothing
+ * until somebody picks it. The change is captured at that moment, so the
+ * report refreshing after the apply -- which it must, to show the badge --
+ * does not pull the reviewed change out from under the dialog.
+ */
+/** What choosing "Lock account" leads to, given the report. */
+export function lockStepFrom(report: PolicyReport): LockStep {
+  return report.lock
+    ? { kind: "review", change: report.lock.change, why: report.lock.why, attributes: report.lock.attributes }
+    : { kind: "explain", report };
+}
+
+/** Why there is no lock to review: already locked, or the server's reason. */
+export function NoLockNote({ report }: { report: PolicyReport }) {
+  if (report.state.locked) {
+    return (
+      <p className="text-sm">This account is already locked. The Unlock button beside the badge clears it.</p>
+    );
+  }
+  return (
+    <div className="space-y-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning-tint-foreground">
+      <p className="font-medium">Alder offers no lock for this account.</p>
+      <p className="text-xs">
+        {safeText(report.lockUnavailable) ||
+          "The server publishes no attribute Alder knows would make it refuse a bind."}
+      </p>
+    </div>
+  );
+}
+
+export function LockAccountButton({ dn }: { dn: string }) {
+  const [step, setStep] = useState<LockStep>({ kind: "closed" });
+  const queryClient = useQueryClient();
+
+  const start = async () => {
+    setStep({ kind: "reading" });
+    try {
+      const report = await queryClient.fetchQuery<PolicyReport, ApiFailure>({
+        queryKey: ["policy", dn],
+        staleTime: 0,
+        retry: false,
+        queryFn: async () => unwrap(await api.GET("/policy", { params: { query: { dn } } })),
+      });
+      setStep(lockStepFrom(report));
+    } catch (error) {
+      setStep({ kind: "failed", error: error as ApiFailure });
+    }
+  };
+  const close = () => setStep({ kind: "closed" });
+
+  return (
+    <>
+      <ActionTrigger
+        icon={<Lock />}
+        onSelect={() => void start()}
+        title="Disable this account so the server refuses every bind as it, until it is unlocked"
+      >
+        Lock account
+      </ActionTrigger>
+
+      <Dialog
+        open={step.kind === "reading" || step.kind === "explain" || step.kind === "failed"}
+        onOpenChange={(o) => !o && close()}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Lock this account</DialogTitle>
+            <DialogDescription>
+              <span className="font-dn">{safeText(dn)}</span>
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-3">
+            {step.kind === "reading" ? (
+              <p className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" />
+                Reading which attribute would lock this account on this server.
+              </p>
+            ) : null}
+            {step.kind === "failed" ? (
+              <ErrorNote title="The account's policy could not be read" error={step.error} />
+            ) : null}
+            {step.kind === "explain" ? <NoLockNote report={step.report} /> : null}
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" onClick={close}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <ChangeDialog
+        change={step.kind === "review" ? step.change : null}
+        open={step.kind === "review"}
+        onOpenChange={(o) => !o && close()}
+        title="Lock this account"
+        aside={
+          step.kind === "review" ? (
+            <p className="rounded-md border border-warning/40 bg-warning/10 p-3 text-xs text-warning-tint-foreground">
+              This {safeText(step.why)}. It sets {safeText(step.attributes.join(", "))}.
+            </p>
+          ) : null
+        }
+        onApplied={() => {
           void queryClient.invalidateQueries({ queryKey: ["policy", dn] });
           void queryClient.invalidateQueries({ queryKey: ["entry"] });
         }}

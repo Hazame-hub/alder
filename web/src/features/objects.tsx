@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Info, Loader2, RefreshCw, UserSearch } from "lucide-react";
 import { api, unwrap } from "@/lib/api";
 import type {
@@ -11,6 +11,7 @@ import type {
   SearchResultEntry,
 } from "@/lib/api";
 import { stageDeletions, type StageOutcome } from "@/lib/stage-deletes";
+import { stageLocks } from "@/lib/stage-locks";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -110,6 +111,8 @@ export function ObjectListPanel({
   const [membersChange, setMembersChange] = useState<ChangeRequest | null>(null);
   const [narrow, setNarrow] = useState("");
   const [auditing, setAuditing] = useState(false);
+  const [locking, setLocking] = useState(false);
+  const queryClient = useQueryClient();
 
   // A connection change can leave the old base selected, which would search a
   // suffix this server does not hold.
@@ -228,6 +231,26 @@ export function ObjectListPanel({
   }
 
   const stageDeletes = (dns: string[]) => setStaging(stageDeletions(dns));
+  // Each account's lock is the one its own policy report offers, because
+  // which attribute locks -- and whether the server would enforce it --
+  // depends on the server and on the policy in force for that account.
+  const lockAccounts = async (dns: string[]) => {
+    setLocking(true);
+    try {
+      setStaging(
+        await stageLocks(dns, (dn) =>
+          queryClient.fetchQuery({
+            queryKey: ["policy", dn],
+            staleTime: 0,
+            retry: false,
+            queryFn: async () => unwrap(await api.GET("/policy", { params: { query: { dn } } })),
+          }),
+        ),
+      );
+    } finally {
+      setLocking(false);
+    }
+  };
 
   const columns = chosen[viewId] ?? view.columns;
   return (
@@ -419,6 +442,8 @@ export function ObjectListPanel({
                 onStageDeletes={stageDeletes}
                 onEditAttribute={setEditing}
                 onGroupMembership={(rows, op) => setMembership({ rows, op })}
+                onLockAccounts={viewId === "users" ? (dns) => void lockAccounts(dns) : undefined}
+                lockingAccounts={locking}
                 empty={
                   // "No users under this suffix" is a false statement when a
                   // filter is what emptied the table. The search found some;

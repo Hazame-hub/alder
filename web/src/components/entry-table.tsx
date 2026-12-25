@@ -6,6 +6,8 @@ import {
   Copy,
   Eye,
   FileDown,
+  Loader2,
+  Lock,
   MoreVertical,
   Pencil,
   PenLine,
@@ -75,6 +77,13 @@ export type EntryTableProps = {
    * them from it, as one change to that group.
    */
   onGroupMembership?: (entries: SearchResultEntry[], op: "add" | "remove") => void;
+  /**
+   * Offered only when given: stages a lock for each selected account, each
+   * the change that account's own policy report offers.
+   */
+  onLockAccounts?: (dns: string[]) => void;
+  /** The locks are being read; the button waits. */
+  lockingAccounts?: boolean;
 };
 
 type Sort = { key: string; dir: "asc" | "desc" } | null;
@@ -100,6 +109,8 @@ export function EntryTable({
   onStageDeletes,
   onEditAttribute,
   onGroupMembership,
+  onLockAccounts,
+  lockingAccounts,
 }: EntryTableProps) {
   const [sort, setSort] = useState<Sort>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -139,7 +150,10 @@ export function EntryTable({
     });
 
   const selectable =
-    (onStageDeletes !== undefined || onEditAttribute !== undefined || onGroupMembership !== undefined) &&
+    (onStageDeletes !== undefined ||
+      onEditAttribute !== undefined ||
+      onGroupMembership !== undefined ||
+      onLockAccounts !== undefined) &&
     readOnly !== true;
 
   /**
@@ -217,6 +231,21 @@ export function EntryTable({
                 Remove from a group…
               </Button>
             </>
+          ) : null}
+          {onLockAccounts ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={lockingAccounts}
+              title="Stage the change that locks each selected account, as each account's server and policy require"
+              onClick={() => {
+                onLockAccounts(rows.filter((e) => selected.has(e.dn)).map((e) => e.dn));
+                setSelected(new Set());
+              }}
+            >
+              {lockingAccounts ? <Loader2 className="animate-spin" /> : <Lock />}
+              Stage {selected.size === 1 ? "lock" : "locks"}
+            </Button>
           ) : null}
           {onStageDeletes ? (
             <Button
