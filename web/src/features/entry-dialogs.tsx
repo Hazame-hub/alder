@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
-import type { ChangeRequest, EntryView } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { Wand2 } from "lucide-react";
+import { api, unwrap, type ChangeRequest, type EntryView } from "@/lib/api";
+import type { components } from "@/lib/api.gen";
 import { parentOf, rdnOf } from "@/lib/values";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +19,15 @@ import {
 import { ChangeDialog } from "@/components/change-dialog";
 import { safeText } from "@/lib/display";
 import { copiedAttributes } from "@/lib/copy";
+import { CopyButton } from "@/components/ldif-block";
+import {
+  DEFAULT_LENGTH,
+  MAX_LENGTH,
+  MIN_LENGTH,
+  clampLength,
+  generatePassword,
+  policyMinimumLength,
+} from "@/lib/password";
 
 /**
  * SetPasswordDialog changes an entry's password.
@@ -38,20 +50,45 @@ export function SetPasswordDialog({
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [change, setChange] = useState<ChangeRequest | null>(null);
+  // The generated password, shown once so it can be copied. Held in this
+  // component's state and nowhere else: not logged, not in a URL, not in
+  // sessionStorage, and gone when the dialog closes.
+  const [generated, setGenerated] = useState("");
+  const [length, setLength] = useState(DEFAULT_LENGTH);
+
+  // The policy in force, for its minimum length. The same query the Policy
+  // dialog and the Unlock button use, so it is usually already in hand.
+  const policy = useQuery<components["schemas"]["PolicyReport"]>({
+    queryKey: ["policy", dn],
+    enabled: open,
+    retry: false,
+    queryFn: async () => unwrap(await api.GET("/policy", { params: { query: { dn } } })),
+  });
+  const minimum = policyMinimumLength(policy.data?.policy?.settings);
 
   useEffect(() => {
     if (open) {
       setPassword("");
       setConfirm("");
+      setGenerated("");
     }
   }, [open]);
 
   const mismatch = confirm !== "" && password !== confirm;
+  const tooShort = minimum > 0 && password !== "" && password.length < minimum;
   const ready = password !== "" && password === confirm;
 
   const clear = () => {
     setPassword("");
     setConfirm("");
+    setGenerated("");
+  };
+
+  const generate = () => {
+    const value = generatePassword(clampLength(length, minimum));
+    setPassword(value);
+    setConfirm(value);
+    setGenerated(value);
   };
 
   return (
@@ -70,6 +107,45 @@ export function SetPasswordDialog({
           </DialogHeader>
 
           <DialogBody className="space-y-4">
+            <div className="flex flex-wrap items-end gap-2 rounded-md border border-border p-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="generate-length">Length</Label>
+                <Input
+                  id="generate-length"
+                  type="number"
+                  inputMode="numeric"
+                  className="w-20"
+                  min={Math.max(MIN_LENGTH, minimum)}
+                  max={MAX_LENGTH}
+                  value={length}
+                  onChange={(e) => setLength(Number(e.target.value))}
+                  onBlur={() => setLength(clampLength(length, minimum))}
+                />
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={generate}>
+                <Wand2 />
+                Generate
+              </Button>
+              <p className="min-w-0 flex-1 basis-48 text-xs text-muted-foreground">
+                {minimum > 0
+                  ? `Letters, digits and symbols. The policy in force asks for at least ${minimum} characters.`
+                  : "Letters, digits and symbols, from the browser's cryptographic random source."}
+              </p>
+            </div>
+            {generated !== "" && generated === password ? (
+              <div
+                className="space-y-1.5 rounded-md border border-warning/40 bg-warning/10 p-3"
+                data-testid="generated-password"
+              >
+                <div className="flex items-center gap-2">
+                  <code className="min-w-0 flex-1 select-all break-all font-mono text-sm">{generated}</code>
+                  <CopyButton text={generated} ariaLabel="Copy the generated password" />
+                </div>
+                <p className="text-xs text-warning-tint-foreground">
+                  Shown once. Copy it now: Alder does not keep it, and it is gone when this dialog closes.
+                </p>
+              </div>
+            ) : null}
             <div className="space-y-1.5">
               <Label htmlFor="new-password">New password</Label>
               <Input
@@ -79,6 +155,11 @@ export function SetPasswordDialog({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
+              {tooShort ? (
+                <p className="text-xs text-warning-tint-foreground">
+                  Shorter than the {minimum} characters the policy in force asks for; the server may refuse it.
+                </p>
+              ) : null}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="confirm-password">Confirm</Label>

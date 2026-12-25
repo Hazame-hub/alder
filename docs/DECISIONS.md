@@ -7405,3 +7405,35 @@ The 2026-12-24 CLI review found no ad-hoc read in the client: the only one was
 - **`get` of a missing entry exits 3**, so a script can tell "not there" from
   a failure (8). A `search` that matches nothing is an answer, exit 0, as for
   a saved search.
+
+### 2026-12-25 — locking an account, and a password generator
+
+The 2026-12-24 feature review listed both as still absent (baseline gaps #3
+and #4). The charter excludes end-user self-service and password reset; an
+administrator disabling an account is neither.
+
+- **The lock is the server's change, beside the unlock.** `PolicyReport.lock`
+  carries it and `lockUnavailable` says why there is none. The attribute is
+  chosen by what the schema defines — `nsAccountLock` → `TRUE`,
+  `pwdAccountLockedTime` → `000001010000Z` — not by a vendor name.
+- **On the ppolicy overlay it is offered only where it would bite.** Measured
+  on the harness: with `000001010000Z` in place a bind still succeeds where no
+  policy applies, and where the policy has `pwdLockout: FALSE`. A lock that
+  does not lock, under a badge that says "account locked", is worse than none.
+  The harness OpenLDAP has no `olcPPolicyDefault` (configuring one crashes the
+  pinned slapd; see slapd.conf), so its accounts are lockable only once they
+  name a policy. Reported, not changed.
+- **Replace, not add.** An entry may already hold `nsAccountLock: false`; an
+  add would then be a second value or a refusal.
+- **Read when chosen.** The "Lock account" row in More costs no request until
+  it is picked; the bulk "Stage locks" reads each selected account's report,
+  four at a time, and says which were left out and why.
+- **The generator is crypto.getRandomValues with rejection sampling**, 20
+  characters by default, at least one lower, upper, digit and symbol (a server
+  checking quality refuses a password that happens to have none), symbols that
+  survive a shell and an LDIF line unquoted. It is raised to the policy's
+  `pwdMinLength` / `passwordMinLength` where the report carries one. The
+  value lives in the dialog's state only: shown once with a copy button, never
+  logged, stored, or put in a URL, and gone when the dialog closes. Not in
+  the CLI: its only password prompt supplies, at apply, a password already
+  chosen for a saved plan, where a generated one could not be the right one.
