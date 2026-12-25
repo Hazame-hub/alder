@@ -137,7 +137,11 @@ func runSnapshot(ctx context.Context, env *Env, conn *connection, o snapshotOpti
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-		return r.refusal(ctx, "capturing the snapshot", res, body)
+		refused := r.refusal(ctx, "capturing the snapshot", res, body)
+		if o.kind == "config" && conn.configBindDN == "" && configTreeHidden(body) {
+			refused.Message += "\n  " + configBindAdvice("its configuration")
+		}
+		return refused
 	}
 
 	if o.output == "-" {
