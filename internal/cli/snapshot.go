@@ -183,8 +183,8 @@ func runSnapshot(ctx context.Context, env *Env, conn *connection, o snapshotOpti
 			safe(head.Completeness), o.output, safe(head.Checksum))
 		return nil
 	}
-	writef(env.Stderr, "Captured %d entries (%s of %s) to %s, %s\n",
-		head.EntryCount, safe(head.Source.Scope), safe(head.Source.Base), o.output, safe(head.Checksum))
+	writef(env.Stderr, "Captured %s (%s of %s) to %s, %s\n",
+		plural(head.EntryCount, "entry", "entries"), safe(head.Source.Scope), safe(head.Source.Base), o.output, safe(head.Checksum))
 	return nil
 }
 

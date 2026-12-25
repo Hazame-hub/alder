@@ -28,7 +28,7 @@ func TestASnapshotIsWrittenExactlyAsAlderSentIt(t *testing.T) {
 	if err != nil || string(got) != snapshotDoc {
 		t.Fatalf("the file is not the snapshot Alder sent: %v\n%s", err, got)
 	}
-	if !strings.Contains(r.stderr, "Captured 1 entries") || r.stdout != "" {
+	if !strings.Contains(r.stderr, "Captured 1 entry") || r.stdout != "" {
 		t.Errorf("stdout = %q, stderr = %q", r.stdout, r.stderr)
 	}
 	var req map[string]any

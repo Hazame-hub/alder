@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -239,27 +238,6 @@ func searchLDIF(ctx context.Context, env *Env, r *remote, s searchSpec) error {
 			safe(s.name), s.limit)
 	}
 	return nil
-}
-
-// searchMatches asks whether the search matches anything at all, for the
-// only answer the export gives as a refusal.
-func searchMatches(ctx context.Context, r *remote, s searchSpec) (bool, error) {
-	res, err := r.api.Search(ctx, apiclient.SearchRequest{BaseDn: s.base, Scope: apiclient.SearchRequestScope(s.scope),
-		Filter: s.filter, Limit: ptr(1), Attributes: &[]string{"1.1"}})
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("status %d", res.StatusCode)
-	}
-	var page struct {
-		Entries []json.RawMessage `json:"entries"`
-	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&page); err != nil {
-		return false, err
-	}
-	return len(page.Entries) > 0, nil
 }
 
 // searchJSON writes the entries POST /search returns for the search, as one

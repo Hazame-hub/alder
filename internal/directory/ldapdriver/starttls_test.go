@@ -2,7 +2,6 @@ package ldapdriver
 
 import (
 	"errors"
-	"fmt"
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
@@ -12,8 +11,9 @@ import (
 // gone by the time it is returned; a certificate failure is still marked as
 // one, and nothing else is.
 func TestAStartTLSCertificateFailureIsMarked(t *testing.T) {
-	cert := ldap.NewError(ldap.ErrorNetwork, fmt.Errorf("TLS handshake failed (%v)",
-		errors.New("tls: failed to verify certificate: x509: certificate signed by unknown authority")))
+	// As go-ldap builds it: the handshake error is formatted, not wrapped.
+	cert := ldap.NewError(ldap.ErrorNetwork, errors.New(
+		"TLS handshake failed (tls: failed to verify certificate: x509: certificate signed by unknown authority)"))
 	reset := ldap.NewError(ldap.ErrorNetwork, errors.New("TLS handshake failed (EOF)"))
 
 	if err := startTLSError("ldap.example.test:389", cert); !errors.Is(err, ErrCertificateRejected) {
