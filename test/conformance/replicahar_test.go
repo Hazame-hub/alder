@@ -52,12 +52,29 @@ func countUnder(t *testing.T, sess directory.Session, base string) int {
 	}
 }
 
+// waitInStep waits, up to a minute, until the consumer holds as many entries
+// below the suffix as its supplier, and then a moment more for the supplier
+// to record the session that got it there. The suite writes and cleans up
+// right up to these tests, and a replica is allowed to trail its supplier by
+// the length of one incremental update: asserting on the first look tested
+// the scheduler, not Alder, and failed in CI when the update was still
+// running.
+func waitInStep(t *testing.T, sess, replica directory.Session) {
+	t.Helper()
+	deadline := time.Now().Add(time.Minute)
+	for countUnder(t, sess, suffix) != countUnder(t, replica, suffix) && time.Now().Before(deadline) {
+		time.Sleep(time.Second)
+	}
+	time.Sleep(3 * time.Second)
+}
+
 func TestTheReplicaHoldsWhatTheSupplierHolds(t *testing.T) {
 	eachServer(t, func(t *testing.T, s server, sess directory.Session) {
 		if s.replicaPort == 0 {
 			t.Skip("this server has no consumer in the harness")
 		}
 		replica := connect(t, replicaOf(s), false)
+		waitInStep(t, sess, replica)
 
 		supplied := countUnder(t, sess, suffix)
 		received := countUnder(t, replica, suffix)
