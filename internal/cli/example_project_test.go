@@ -69,7 +69,7 @@ func TestTheExampleApplyFilesApplyOnlyTheReviewedPlan(t *testing.T) {
 		text := string(raw)
 		for _, want := range []string{
 			"sha256sum -c",
-			"--out ",
+			"--output ",
 			"--plan ",
 			"--yes",
 			"--recovery-out",

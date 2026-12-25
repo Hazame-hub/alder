@@ -52,6 +52,24 @@ func TestASnapshotToStandardOutputIsTheSnapshotAndNothingElse(t *testing.T) {
 	}
 }
 
+// Without -o, a snapshot goes to standard output when that is a pipe or a
+// file, and the earlier spelling --out still names a file.
+func TestASnapshotWithoutOutputGoesToAPipe(t *testing.T) {
+	s := newStub(t)
+	s.reply("POST /api/v1/snapshots/capture", http.StatusOK, snapshotDoc)
+	r := s.run(t, runOpts{}, "snapshot", "--base", "ou=people,dc=example,dc=test")
+	expectCode(t, r, ExitOK)
+	if r.stdout != snapshotDoc {
+		t.Fatalf("stdout is not the snapshot:\n%s", r.stdout)
+	}
+	out := filepath.Join(t.TempDir(), "s.json")
+	r = s.run(t, runOpts{stdoutTerminal: true}, "snapshot", "--base", "ou=people,dc=example,dc=test", "--out", out)
+	expectCode(t, r, ExitOK)
+	if got, _ := os.ReadFile(out); string(got) != snapshotDoc {
+		t.Fatalf("--out did not write the file: %q", got)
+	}
+}
+
 func TestAnExistingFileIsNeverReplacedWithoutForce(t *testing.T) {
 	s := newStub(t)
 	s.reply("POST /api/v1/snapshots/capture", http.StatusOK, snapshotDoc)

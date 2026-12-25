@@ -63,7 +63,7 @@ func TestPlanShowsWhatAlderPlannedAndWithholdsWhatItWithheld(t *testing.T) {
 
 	r := s.run(t, runOpts{}, "plan", ldifFile)
 	expectCode(t, r, ExitOK)
-	for _, want := range []string{"Plan: 1 change examined", "1 modify", "modify       " + aliceDN,
+	for _, want := range []string{"Plan: 1 to modify (1 change examined).", "modify       " + aliceDN,
 		"    replace: title", "userPassword: withheld (26 bytes)"} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("missing %q in:\n%s", want, r.stdout)
@@ -177,14 +177,28 @@ func TestApplyAppliesThePlanThatWasShown(t *testing.T) {
 	}
 }
 
+// A plan with nothing to apply needs no confirmation, so an idempotent CI
+// job does not need --yes to find out the directory already matches.
+func TestApplyWithNothingToApplyNeedsNoYes(t *testing.T) {
+	s := applyStub(t, planJSON(t, counts{unchanged: 1}))
+	r := s.run(t, runOpts{}, "apply", writeTemp(t, t.TempDir(), "a.ldif", restoreLDIF))
+	expectCode(t, r, ExitOK)
+	if !strings.Contains(r.stdout, "Nothing to apply") {
+		t.Errorf("stdout does not say there is nothing to apply:\n%s", r.stdout)
+	}
+	if len(s.called("POST /api/v1/changeset/apply")) != 0 {
+		t.Error("sent an apply for an empty plan")
+	}
+}
+
 func TestApplyWithoutATerminalNeedsYes(t *testing.T) {
 	s := applyStub(t, planJSON(t, counts{modify: 1}, exactModify("b0")))
 	file := writeTemp(t, t.TempDir(), "a.ldif", restoreLDIF)
 
 	r := s.run(t, runOpts{}, "apply", file)
 	expectCode(t, r, ExitNotConfirmed)
-	if len(s.called("POST /api/v1/session")) != 0 {
-		t.Error("connected for an apply that could not be confirmed")
+	if len(s.called("POST /api/v1/changeset/apply")) != 0 {
+		t.Error("applied a plan that could not be confirmed")
 	}
 
 	// Standard input carrying the document is not a person to ask.
@@ -303,7 +317,7 @@ func TestApplyJSONHoldsThePlanAndTheResult(t *testing.T) {
 	if doc["plan"] == nil || doc["result"].(map[string]any)["appliedCount"] != float64(1) || doc["error"] != nil {
 		t.Errorf("stdout = %s", r.stdout)
 	}
-	if !strings.Contains(r.stderr, "Plan: 1 change examined") {
+	if !strings.Contains(r.stderr, "(1 change examined)") {
 		t.Errorf("the plan was not shown on standard error:\n%s", r.stderr)
 	}
 }

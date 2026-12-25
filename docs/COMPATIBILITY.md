@@ -952,6 +952,19 @@ spelling of two flags:
   `posix-group-of-names`, `group-of-names`) and the template file format in
   [TEMPLATES.md](TEMPLATES.md) are covered from 1.44; which built-ins a server
   is offered follows its schema.
+- **A signature covers its signer label and time.** `alder sign` writes an
+  `alder-signed` envelope of version 2, whose new signatures carry
+  `"version": 2` and cover their `algorithm`, `keyId`, `signer` and
+  `signedAt` as well as the payload. Version 1 envelopes and signatures, as
+  every earlier release wrote them, still verify; `alder verify` marks their
+  label and time as not signed, its JSON gains `metadataSigned` on each signer,
+  and `--require-signed-labels` refuses them (exit 3). A release before 1.44
+  refuses a version 2 envelope as a version it does not read; keep the
+  unsigned file for it.
+- **`apply` without a terminal and without `--yes` plans before refusing**,
+  and exits 0 when there is nothing to apply; with something to apply it
+  still exits 5 and writes nothing. Ctrl+C at the confirmation exits 5, and
+  SIGTERM ends a command as Ctrl+C does.
 
 ---
 

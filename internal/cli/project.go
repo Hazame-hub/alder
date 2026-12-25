@@ -280,13 +280,6 @@ func runProjectApply(ctx context.Context, env *Env, o projectOptions) (err error
 			return err
 		}
 	}
-	// Refused before connecting: a run that will not be allowed to apply has
-	// no business opening a session on production to find that out.
-	if !o.yes && !env.Interactive() {
-		return &ExitError{Code: ExitNotConfirmed, Local: "confirmation_required",
-			Message: "not applied: there is no terminal to ask for confirmation, and --yes was not given. " +
-				"Review with alder project plan, then run apply with --yes"}
-	}
 	if saved != nil {
 		return applySaved(ctx, env, p, saved, o, conn, &envelope)
 	}
@@ -336,6 +329,8 @@ func runProjectApply(ctx context.Context, env *Env, o projectOptions) (err error
 		yes:         o.yes,
 		recoveryOut: o.recoveryOut,
 		force:       o.force,
+		canAsk:      env.Interactive(),
+		review:      "Review with alder project plan, then run apply with --yes",
 	}, out, &envelope)
 }
 
@@ -518,13 +513,23 @@ func loadProjectWith(env *Env, path string, load func(string) (*project.Project,
 		// terminal -- or by the CI log, where a line of its own can be a
 		// workflow command. So the whole line goes through safe, newlines
 		// included.
+		//
+		// A YAML library's error is one headline and an indented line per
+		// field; those breaks print as breaks, not as a literal \x0a (see
+		// problemLines).
 		for _, problem := range invalid.Problems {
-			writef(env.Stderr, "%s\n", safe(problem.String()))
+			writef(env.Stderr, "%s\n", problemLines(problem.String()))
+		}
+		// The problems are listed just above; the last line counts them
+		// rather than repeating the one there was.
+		message := "the project is not valid: " + plural(len(invalid.Problems), "problem, listed above", "problems, listed above")
+		if strings.HasSuffix(invalid.Error(), " problems") && !strings.HasSuffix(invalid.Error(), fmt.Sprintf(" %d problems", len(invalid.Problems))) {
+			message = safe(invalid.Error()) + "; the first are listed above"
 		}
 		return nil, &ExitError{
 			Code:    ExitNotApplicable,
 			Local:   "project_invalid",
-			Message: safe(invalid.Error()),
+			Message: message,
 		}
 	case errors.As(err, &tooLarge):
 		// The server would refuse its document; said before anything is
@@ -602,5 +607,7 @@ func applySaved(ctx context.Context, env *Env, p *project.Project, saved *savedP
 		yes:         o.yes,
 		recoveryOut: o.recoveryOut,
 		force:       o.force,
+		canAsk:      env.Interactive(),
+		review:      "Review with alder project plan, then run apply with --yes",
 	}, out, envelope)
 }

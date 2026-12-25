@@ -230,7 +230,8 @@ func stageSchemaSelected(env *Env, d apiclient.Diff, body []byte, o diffOptions)
 	}, nil); err != nil {
 		return err
 	}
-	writef(env.Stderr, "Wrote %d change request(s) for %d selected difference(s), in dependency order, to %s.\n"+
-		"Review them with: alder plan --changes %s\n", len(changes), len(selected), o.changesOut, o.changesOut)
+	writef(env.Stderr, "Wrote %s for %s, in dependency order, to %s.\n"+
+		"Review them with: alder plan --changes %s\n", plural(len(changes), "change request", "change requests"),
+		plural(len(selected), "selected difference", "selected differences"), o.changesOut, o.changesOut)
 	return nil
 }

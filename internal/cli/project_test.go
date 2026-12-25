@@ -334,17 +334,18 @@ func TestProjectApplyAppliesThePlanThatWasShown(t *testing.T) {
 	}
 }
 
-// Without a terminal and without --yes, nothing is even sent: a run that
-// will not be allowed to apply has no business opening a session.
-func TestProjectApplyWithoutATerminalNeedsYesAndConnectsToNothing(t *testing.T) {
+// Without a terminal and without --yes, no apply is sent: the plan is made,
+// so a directory that already matches is reported as such, and a plan with
+// something to apply is refused.
+func TestProjectApplyWithoutATerminalNeedsYesAndAppliesNothing(t *testing.T) {
 	s := projectApplyStub(t, planJSON(t, counts{modify: 1}, desiredModify("b0")))
 	dir := writeProject(t, s, nil)
 	opts := projectRun
 	opts.env = map[string]string{"ALDER_DEV_BIND_PASSWORD": testSecret, "ALDER_YES": "true", "ALDER_ENV": "dev"}
 	r := s.run(t, opts, "project", "apply", "--project", dir, "--env", "dev")
 	expectCode(t, r, ExitNotConfirmed)
-	if len(s.calls) != 0 {
-		t.Errorf("%d request(s) sent; ALDER_YES must not confirm, and nothing should be sent unconfirmable", len(s.calls))
+	if n := len(s.called("POST /api/v1/changeset/apply")); n != 0 {
+		t.Errorf("%d apply request(s) sent; ALDER_YES must not confirm, and nothing should be sent unconfirmable", n)
 	}
 	r = s.run(t, opts, "project", "apply", "--project", dir)
 	expectCode(t, r, ExitUsage) // ALDER_ENV is not read either

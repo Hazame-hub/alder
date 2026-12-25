@@ -721,7 +721,8 @@ func membershipKey(changes *[]apiclient.PlanMembershipChange) string {
 // holds reports whether a plan of n saved changes applies each of them.
 func holds(p apiclient.Plan, n int) error {
 	if b := blocked(p); b > 0 {
-		return fmt.Errorf("%d change(s) no longer hold: the directory changed after the plan was made", b)
+		return fmt.Errorf("%s: the directory changed after the plan was made",
+			plural(b, "change no longer holds", "changes no longer hold"))
 	}
 	if a := applicable(p); a != n {
 		return fmt.Errorf("%d of %s would apply: the directory changed after the plan was made", a, plural(n, "change", "changes"))
@@ -887,9 +888,18 @@ func renderSignature(w io.Writer, sig *verifyEnvelope) {
 		if s.Trusted {
 			trust = "trusted"
 		}
-		writef(w, "  %s  %s  %s %s\n", safe(s.KeyID), trust, safe(s.Signer), safe(s.SignedAt))
+		writef(w, "  %s  %s  %s %s%s\n", safe(s.KeyID), trust, safe(s.Signer), safe(s.SignedAt), unsignedLabelNote(s))
 	}
 	writeln(w)
+}
+
+// unsignedLabelNote marks a trusted signature whose label and time are not
+// covered by it: a version 1 signature, made by a release before 1.44.
+func unsignedLabelNote(s signing.Signer) string {
+	if s.Trusted && !s.MetadataSigned {
+		return "  (label and time not signed: an older signature)"
+	}
+	return ""
 }
 
 // decodeSavedPlan refuses anything it does not know rather than half-reading
@@ -1122,11 +1132,6 @@ func applySavedInput(ctx context.Context, env *Env, conn *connection, o planOpti
 	if err := matchSavedInput(o.plan, saved, conn); err != nil {
 		return err
 	}
-	if !o.yes && (conn.bindPasswordStdin || o.newPasswordStdin || !env.Interactive()) {
-		return &ExitError{Code: ExitNotConfirmed, Local: "confirmation_required",
-			Message: "not applied: there is no terminal to ask for confirmation, and --yes was not given. " +
-				"Review the saved plan, then run apply with --yes"}
-	}
 
 	writef(env.Stderr, "alder: applying the plan saved in %s at %s to %s through %s\n",
 		safe(o.plan), saved.CreatedAt.Format(time.RFC3339), safe(conn.label()), safe(conn.apiURL))
@@ -1183,5 +1188,7 @@ func applySavedInput(ctx context.Context, env *Env, conn *connection, o planOpti
 		allowDeletes: o.allowDeletes,
 		recoveryOut:  o.recoveryOut,
 		force:        o.force,
+		canAsk:       !conn.bindPasswordStdin && !o.newPasswordStdin && env.Interactive(),
+		review:       "Review the saved plan, then run apply with --yes",
 	}, out, envelope)
 }

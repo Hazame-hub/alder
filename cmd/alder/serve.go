@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -139,6 +140,10 @@ func runServe(ctx context.Context, o serveOptions) error {
 
 	serveTLS := o.tlsCert != "" && o.tlsKey != ""
 	switch {
+	case o.tlsCert != "" && o.tlsKey == "":
+		return errors.New("--tls-cert needs --tls-key: the private key the certificate was issued for")
+	case o.tlsKey != "" && o.tlsCert == "":
+		return errors.New("--tls-key needs --tls-cert: the certificate chain to serve with it")
 	case serveTLS:
 	case o.allowHTTP:
 		// Said once, loudly, at startup. A password crossing a plain HTTP
@@ -147,7 +152,7 @@ func runServe(ctx context.Context, o serveOptions) error {
 		logger.Warn("serving plain HTTP: bind passwords will cross the network unencrypted " +
 			"unless something in front of Alder is terminating TLS")
 	default:
-		return errors.New("alder serve: refusing to start without TLS.\n" +
+		return errors.New("refusing to start without TLS.\n" +
 			"Pass --tls-cert and --tls-key, or --allow-http if a reverse proxy in front of\n" +
 			"Alder terminates TLS. Alder holds directory bind credentials for the life of a\n" +
 			"session and will not carry them over a plaintext connection by default")
@@ -277,21 +282,34 @@ func runServe(ctx context.Context, o serveOptions) error {
 	server.Register(app)
 	web.Register(app)
 
+	// The key pair is loaded and the address bound before "listening" is
+	// logged: a supervisor that waits for that line must never see it from a
+	// server that is about to fail to start.
+	var tlsConfig *tls.Config
+	if serveTLS {
+		cert, err := tls.LoadX509KeyPair(o.tlsCert, o.tlsKey)
+		if err != nil {
+			return serveFailed(fmt.Errorf("cannot load --tls-cert %s with --tls-key %s: %w", o.tlsCert, o.tlsKey, err))
+		}
+		tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
+	}
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, app.Config().Network, o.addr)
+	if err != nil {
+		return serveFailed(fmt.Errorf("cannot listen on %s: %w", o.addr, err))
+	}
+	scheme := "http"
+	if tlsConfig != nil {
+		ln = tls.NewListener(ln, tlsConfig)
+		scheme = "https"
+	}
+	logger.Info("alder is listening",
+		"url", fmt.Sprintf("%s://%s", scheme, displayAddr(o.addr)),
+		"version", buildVersion(),
+		"read_only", o.readOnly)
 	errc := make(chan error, 1)
 	go func() {
-		scheme := "http"
-		if serveTLS {
-			scheme = "https"
-		}
-		logger.Info("alder is listening",
-			"url", fmt.Sprintf("%s://%s", scheme, displayAddr(o.addr)),
-			"version", buildVersion(),
-			"read_only", o.readOnly)
-		if serveTLS {
-			errc <- app.ListenTLS(o.addr, o.tlsCert, o.tlsKey)
-			return
-		}
-		errc <- app.Listen(o.addr)
+		errc <- app.Listener(ln)
 	}()
 
 	sigc := make(chan os.Signal, 1)
@@ -322,7 +340,7 @@ func runServe(ctx context.Context, o serveOptions) error {
 // exit 8. Anything else alder serve returns is a mistake in how it was
 // started, which Execute reports as exit 7.
 func serveFailed(err error) error {
-	return &cli.ExitError{Code: cli.ExitFailed, Local: "serve", Message: "alder serve: " + err.Error()}
+	return &cli.ExitError{Code: cli.ExitFailed, Local: "serve", Message: err.Error()}
 }
 
 // requestLogger logs one line per request.
@@ -355,7 +373,7 @@ func newLogger(level, format string) (*slog.Logger, error) {
 	case "error":
 		lvl = slog.LevelError
 	default:
-		return nil, fmt.Errorf("alder: unknown log level %q", level)
+		return nil, fmt.Errorf("unknown log level %q: use debug, info, warn or error", level)
 	}
 	opts := &slog.HandlerOptions{Level: lvl}
 	switch strings.ToLower(format) {
@@ -364,7 +382,7 @@ func newLogger(level, format string) (*slog.Logger, error) {
 	case "text":
 		return slog.New(reqlog.Handler(slog.NewTextHandler(os.Stderr, opts))), nil
 	default:
-		return nil, fmt.Errorf("alder: unknown log format %q", format)
+		return nil, fmt.Errorf("unknown log format %q: use text or json", format)
 	}
 }
 

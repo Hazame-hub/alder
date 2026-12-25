@@ -91,3 +91,16 @@ func TestAReplicationDocumentIsReadStrictly(t *testing.T) {
 	r := newStub(t).run(t, runOpts{noConnection: true}, "replication", "compare", "-", "-")
 	expectCode(t, r, ExitUsage)
 }
+
+// OpenLDAP hides cn=config from a database's rootdn; the refusal says what
+// login is needed instead of a bare "No such entry".
+func TestReplicationWithoutAConfigBindSaysWhatIsNeeded(t *testing.T) {
+	s := newStub(t)
+	s.reply("GET /api/v1/replication", http.StatusNotFound,
+		`{"error":"not_found","message":"No such entry.","detail":"No Such Object (code 32)"}`)
+	r := s.run(t, runOpts{}, "replication", "-o", "-")
+	expectCode(t, r, ExitFailed)
+	if !strings.Contains(r.stderr, "--config-bind-dn") {
+		t.Errorf("the refusal does not name --config-bind-dn:\n%s", r.stderr)
+	}
+}

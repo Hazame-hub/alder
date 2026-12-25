@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"os/signal"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -136,7 +138,7 @@ func planExit(env *Env, p apiclient.Plan, detailed bool) error {
 	if n := blocked(p); n > 0 {
 		// The plan is the answer and is already written; this only sets the
 		// exit status, so no second JSON document.
-		writef(env.Stderr, "alder: %d change(s) cannot be applied as written\n", n)
+		writef(env.Stderr, "alder: %s applied as written\n", plural(n, "change cannot be", "changes cannot be"))
 		return &ExitError{Code: ExitNotApplicable}
 	}
 	if detailed && applicable(p) > 0 {
@@ -573,11 +575,6 @@ func runApply(ctx context.Context, env *Env, conn *connection, o planOptions, fl
 	}
 	// A person can only be asked where standard input is theirs to answer on.
 	canAsk := !in.readsStdin && !conn.bindPasswordStdin && env.Interactive()
-	if !o.yes && !canAsk {
-		return &ExitError{Code: ExitNotConfirmed, Local: "confirmation_required",
-			Message: "not applied: there is no terminal to ask for confirmation, and --yes was not given. " +
-				"Review with alder plan, then run apply with --yes"}
-	}
 	if err := in.load(env, o, args); err != nil {
 		return err
 	}
@@ -636,6 +633,8 @@ func runApply(ctx context.Context, env *Env, conn *connection, o planOptions, fl
 		allowDeletes: o.allowDeletes,
 		recoveryOut:  o.recoveryOut,
 		force:        o.force,
+		canAsk:       canAsk,
+		review:       "Review with alder plan, then run apply with --yes",
 	}, out, &envelope)
 }
 
@@ -650,6 +649,12 @@ type applySettings struct {
 	allowDeletes bool
 	recoveryOut  string
 	force        bool
+	// canAsk is whether a person can be asked: standard input is a terminal
+	// and nothing else reads it. Without it, and without --yes, a plan with
+	// something to apply is refused; one with nothing to apply is not.
+	canAsk bool
+	// review ends that refusal: how to review before giving --yes.
+	review string
 }
 
 // applyReviewed shows a plan, asks, and applies exactly that plan with the
@@ -664,13 +669,13 @@ func applyReviewed(ctx context.Context, env *Env, r *remote, p apiclient.Plan, r
 
 	if n := blocked(p); n > 0 {
 		return &ExitError{Code: ExitNotApplicable, Local: "plan_not_applicable",
-			Message: fmt.Sprintf("not applied: %d change(s) cannot be applied as written, so nothing was written", n)}
+			Message: fmt.Sprintf("not applied: %s applied as written, so nothing was written", plural(n, "change cannot be", "changes cannot be"))}
 	}
 	for _, item := range p.Items {
 		if item.PasswordSuppliedAtApply != nil && *item.PasswordSuppliedAtApply {
 			return &ExitError{Code: ExitNotApplicable, Local: "password_missing",
 				Message: fmt.Sprintf("not applied: the password change of %s carries no password. "+
-					"Give newPassword, or save the plan with alder plan --out and apply it with alder apply --plan", safe(item.Dn))}
+					"Give newPassword, or save the plan with alder plan --output and apply it with alder apply --plan", safe(item.Dn))}
 		}
 	}
 	if applicable(p) == 0 {
@@ -678,6 +683,10 @@ func applyReviewed(ctx context.Context, env *Env, r *remote, p apiclient.Plan, r
 		return nil
 	}
 	deletes := p.Counts.Delete
+	if !o.yes && !o.canAsk {
+		return &ExitError{Code: ExitNotConfirmed, Local: "confirmation_required",
+			Message: "not applied: there is no terminal to ask for confirmation, and --yes was not given. " + o.review}
+	}
 	if o.yes {
 		if deletes > 0 && !o.allowDeletes {
 			return &ExitError{Code: ExitNotConfirmed, Local: "deletes_not_allowed",
@@ -689,9 +698,18 @@ func applyReviewed(ctx context.Context, env *Env, r *remote, p apiclient.Plan, r
 			question = fmt.Sprintf("Apply %s to %s, deleting %s?", plural(applicable(p), "change", "changes"),
 				o.target, plural(deletes, "entry", "entries"))
 		}
-		if !confirm(env, question) {
+		ok, err := confirm(ctx, env, question)
+		if err != nil {
+			return err
+		}
+		if !ok {
 			return &ExitError{Code: ExitNotConfirmed, Local: "declined", Message: "not applied: nothing was written"}
 		}
+	}
+	// The last moment at which an interrupt costs nothing: past here the
+	// apply is on its way.
+	if ctx.Err() != nil {
+		return interruptedBeforeApply(ctx)
 	}
 
 	changes := changesFromPlan(p, staged)
@@ -699,8 +717,15 @@ func applyReviewed(ctx context.Context, env *Env, r *remote, p apiclient.Plan, r
 	if o.recoveryOut != "" {
 		body.Recovery = ptr(true)
 	}
-	res, err := r.api.ApplyChangesetWithResponse(ctx, body)
+	res, err := sendApply(ctx, env, func(c context.Context) (*apiclient.ApplyChangesetReply, error) {
+		return r.api.ApplyChangesetWithResponse(c, body)
+	})
 	if err != nil {
+		if errors.Is(err, errStoppedWaiting) {
+			return failf("outcome_unknown", "stopped waiting for the apply. It had been sent, and Alder carries on "+
+				"with it whether or not anyone waits, so some or all of the changes may have been written: "+
+				"plan again to see the directory as it is now")
+		}
 		why := transportFailure(ctx, "applying", err)
 		return failf("outcome_unknown", "%s. The request was sent and no answer came back, so some changes may "+
 			"have been written: plan again to see the directory as it is now", why.Message)
@@ -767,6 +792,78 @@ func applyReviewed(ctx context.Context, env *Env, r *remote, p apiclient.Plan, r
 		Message: fmt.Sprintf("change %d (%s) was refused and nothing was written:%s", failed+1, safe(dnText), safe(why))}
 }
 
+// errStoppedWaiting is a second interrupt while an apply was in flight.
+var errStoppedWaiting = errors.New("stopped waiting for the apply")
+
+// sendApply sends an apply and waits for its answer, through one interrupt.
+//
+// Once the request is sent, Alder carries the apply through whether or not
+// the client is still there: the server does not learn of a disconnect (see
+// "Interrupting and timeouts" in docs/CLI.md). Abandoning the request on
+// Ctrl+C would leave the person with "some changes may have been written"
+// when the answer was a moment away. So the first Ctrl+C or SIGTERM only says
+// that the command is waiting for the answer, which is then reported exactly;
+// a second one stops waiting, and the outcome is reported as unknown.
+// --timeout still bounds the wait.
+func sendApply[T any](ctx context.Context, env *Env, send func(context.Context) (T, error)) (T, error) {
+	reqCtx := context.WithoutCancel(ctx)
+	var cancel context.CancelFunc
+	if deadline, ok := ctx.Deadline(); ok {
+		reqCtx, cancel = context.WithDeadline(reqCtx, deadline)
+	} else {
+		reqCtx, cancel = context.WithCancel(reqCtx)
+	}
+	defer cancel()
+
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, interruptSignals...)
+	defer signal.Stop(signals)
+
+	type answer struct {
+		res T
+		err error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		res, err := send(reqCtx)
+		done <- answer{res, err}
+	}()
+	interrupted := ctx.Done()
+	told, seen := false, 0
+	tell := func() {
+		if !told {
+			told = true
+			writef(env.Stderr, "alder: the apply was already sent; waiting for Alder's answer so that what was "+
+				"written can be reported. Press Ctrl+C again to stop waiting.\n")
+		}
+	}
+	for {
+		select {
+		case a := <-done:
+			return a.res, a.err
+		case <-interrupted:
+			interrupted = nil
+			if errors.Is(ctx.Err(), context.Canceled) {
+				tell()
+			}
+		case <-signals:
+			// The interrupt that cancelled ctx arrives here as well, so
+			// the second one is the one that stops the wait.
+			seen++
+			tell()
+			if seen >= 2 {
+				cancel()
+				a := <-done
+				if a.err != nil {
+					var zero T
+					return zero, errStoppedWaiting
+				}
+				return a.res, nil
+			}
+		}
+	}
+}
+
 // changesFromPlan is what applying a reviewed plan sends. It is the web
 // interface's rule (web/src/lib/plan.ts), and must stay the same rule:
 //
@@ -797,22 +894,62 @@ func changesFromPlan(p apiclient.Plan, staged []apiclient.ChangeRequest) []apicl
 
 // confirm asks a yes-or-no question on standard error. Anything but yes is no,
 // including end of input.
-func confirm(env *Env, question string) bool {
+//
+// The answer is read on a goroutine of its own, as the password is (see
+// askTerminal): a read from a terminal does not return when a signal arrives,
+// and the client catches Ctrl+C to cancel the command's context, so a read
+// in the foreground would sit through Ctrl+C and take whatever was typed
+// next as the answer. Ctrl+C (or SIGTERM) at the question returns at once, as
+// a refusal that says nothing was written; the goroutine is left blocked on a
+// read that the exiting process abandons.
+func confirm(ctx context.Context, env *Env, question string) (bool, error) {
 	writef(env.Stderr, "%s [y/N] ", question)
-	if err := env.claimStdin("the confirmation"); err != nil {
+	if claimed := env.claimStdin("the confirmation") == nil; !claimed {
+		// Standard input carries something else, so there is no answer to
+		// read: that is a no, as end of input is.
 		writeln(env.Stderr)
-		return false
+		return false, nil
 	}
-	line, err := bufio.NewReader(env.Stdin).ReadString('\n')
-	if err != nil && line == "" {
+	type answer struct {
+		line string
+		err  error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		line, err := bufio.NewReader(env.Stdin).ReadString('\n')
+		done <- answer{line, err}
+	}()
+	select {
+	case a := <-done:
+		if a.err != nil && a.line == "" {
+			writeln(env.Stderr)
+			return false, nil
+		}
+		switch strings.ToLower(strings.TrimSpace(a.line)) {
+		case "y", "yes":
+			// Ctrl+C and Enter can arrive together; the interrupt wins.
+			if ctx.Err() != nil {
+				return false, interruptedBeforeApply(ctx)
+			}
+			return true, nil
+		}
+		return false, nil
+	case <-ctx.Done():
 		writeln(env.Stderr)
-		return false
+		return false, interruptedBeforeApply(ctx)
 	}
-	switch strings.ToLower(strings.TrimSpace(line)) {
-	case "y", "yes":
-		return true
+}
+
+// interruptedBeforeApply is a command stopped before its apply was sent: by
+// Ctrl+C or SIGTERM at the question, or by --timeout while it was open.
+// Nothing was written, which is what exit 5 says.
+func interruptedBeforeApply(ctx context.Context) *ExitError {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return &ExitError{Code: ExitNotConfirmed, Local: "timeout",
+			Message: "not applied: --timeout elapsed before the apply was confirmed, so nothing was written"}
 	}
-	return false
+	return &ExitError{Code: ExitNotConfirmed, Local: "interrupted",
+		Message: "not applied: interrupted before the apply was sent, so nothing was written"}
 }
 
 func plural(n int, one, many string) string {

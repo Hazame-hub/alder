@@ -309,5 +309,6 @@ When you are ready to use Alder on a directory that matters:
 - **Know what is promised.** [COMPATIBILITY.md](COMPATIBILITY.md) says what
   1.x will not change under you.
 
-Every flag also reads an `ALDER_<FLAG_NAME>` environment variable, and
-`alder serve --help` lists them all.
+Every flag of `alder serve` also reads an environment variable: its name in
+capitals, with dashes as underscores, behind `ALDER_` (`--allowed-targets`
+reads `ALDER_ALLOWED_TARGETS`). `alder serve --help` lists the flags.

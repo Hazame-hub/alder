@@ -7328,3 +7328,80 @@ generic hint. This narrows it rather than reversing it.
 - **Printable, trimmed and bounded** to about 300 characters, and not part of
   the driver error's `Error()`, so it reaches neither a log line nor any
   message that was not written to carry it.
+
+### 2026-12-25 — interrupts at the apply question, and an empty apply without --yes
+
+The 2026-12-24 CLI review found Ctrl+C at `apply`'s `[y/N]` question ignored:
+the read sat in the foreground while the signal cancelled the command's
+context, so a `y` typed afterwards sent an apply that was already cancelled,
+and the person was told some changes "may have been written" when none were.
+It also found an idempotent CI job failing for want of `--yes` when there was
+nothing to apply.
+
+- **The question reads on a goroutine and gives way to the context**, as the
+  password prompt already did. Ctrl+C or SIGTERM at the question exits 5
+  (`interrupted`, "nothing was written"), the code that already means "not
+  confirmed, nothing written"; no new exit code under the 1.x promise. The
+  context is checked again just before the apply is sent.
+- **An apply already sent is waited for.** The server does not learn that a
+  client left, so abandoning the request only turns a known outcome into an
+  unknown one. The first interrupt says the command is waiting for the answer;
+  a second stops waiting and reports `outcome_unknown`. `--timeout` still
+  bounds it.
+- **SIGTERM is handled as Ctrl+C is**, so a CI cancel or a container stop
+  closes the session instead of leaking it until it times out.
+- **Without a terminal and without `--yes`, the command plans before it
+  refuses.** This narrows the 2026-09-05 "refuses before connecting" rule and
+  the matching line of the project entry: a plan is a read, and "nothing is
+  sent unconfirmable" still holds for the apply itself. A plan with nothing to
+  apply exits 0; one with something to apply exits 5 as before.
+
+### 2026-12-25 — a signature covers its signer label and time
+
+The 2026-12-24 CLI review edited the `signer` and `signedAt` of a signed plan
+and `alder verify` still printed the edited name and time beside "trusted":
+version 1 signed `alder-signed/1\n` and the compact payload, nothing else,
+while SIGNING.md said `signedAt` was inside the signed record. A report that
+reads "signed by alice, today" must not be editable by whoever holds the file.
+
+- **A versioned signature, not a changed one.** New signatures carry
+  `"version": 2` and sign `alder-signed/2\n`, then the signature's version,
+  algorithm, key id, signer and signedAt, each JSON-quoted on its own line,
+  then the compact payload. A JSON string holds no raw line break, so no label
+  can move a field boundary. Removing or changing `version` changes the
+  context line, so a version 2 signature cannot be passed off as version 1.
+- **Version 1 still verifies.** Documents signed by 1.15-1.43 sit in
+  repositories and CI caches; refusing them would break every pipeline that
+  adopted signing. `verify` marks a trusted version 1 signature "label and
+  time not signed", the result carries `metadataSigned`, and
+  `--require-signed-labels` refuses it for a site that has re-signed. Trust
+  and `--min-signers` still count keys, never labels, so neither depends on
+  the version.
+- **The envelope becomes version 2 when it holds a version 2 signature.** An
+  older release then refuses it as a version it does not read, rather than
+  verifying it and showing a label it believes is covered. A version 2
+  signature inside an envelope that says version 1 is refused as invalid.
+  Co-signing a version 1 document keeps the first signature as it is.
+- **The web view is not changed here**: the server's signature object does not
+  yet carry `metadataSigned`, so the web interface shows a version 1 label as
+  it did. The command line, where signed plans are applied, says it.
+
+### 2026-12-25 — `alder get` and `alder search`, as built
+
+The 2026-12-24 CLI review found no ad-hoc read in the client: the only one was
+`project search NAME --env`, which needs a project. `alder get DN` and
+`alder search FILTER --base DN` are that read without a project.
+
+- **No new endpoint and no client-side LDAP.** They send exactly what a saved
+  search sends: `GET /export/ldif` for LDIF, `POST /search` for `--json`. The
+  code is the saved search's, given a base, scope, filter, attributes and
+  limit from the command line instead of a file. The 2026-09 condition for
+  the client -- it implements none of what the endpoints do -- holds.
+- **They need a running `alder serve`**, like every directory command. A
+  serverless mode is a separate question, not answered here.
+- **Output is chosen with `--json`, not `-o ldif|json`.** `-o` names a file
+  on every other command, and `--json` is how every other command asks for
+  JSON; reads go to standard output.
+- **`get` of a missing entry exits 3**, so a script can tell "not there" from
+  a failure (8). A `search` that matches nothing is an answer, exit 0, as for
+  a saved search.

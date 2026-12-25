@@ -4,7 +4,7 @@
 # Applies the repository to one environment, and applies exactly what a
 # person reviewed:
 #
-#   plan   saves the plan with --out and shows it in the run's summary.
+#   plan   saves the plan with --output and shows it in the run's summary.
 #   apply  waits for the environment's required reviewers, then applies that
 #          saved file with --plan, or refuses it.
 #
@@ -55,7 +55,7 @@ concurrency:
 
 env:
   # Pin the client. 1.39.0 is the first release with saved plans
-  # (project plan --out, project apply --plan).
+  # (project plan --output, project apply --plan).
   ALDER_VERSION: "1.39.0"
   PROJECT: directory
   ENVIRONMENT: ${{ inputs.environment }}
@@ -92,7 +92,7 @@ jobs:
           unset BIND_PASSWORD
           status=0
           alder project plan --project "$PROJECT" --env "$ENVIRONMENT" \
-            --out saved-plan.json --detailed-exitcode > plan.txt || status=$?
+            --output saved-plan.json --detailed-exitcode > plan.txt || status=$?
           cat plan.txt
           {
             echo "### Plan for $ENVIRONMENT"

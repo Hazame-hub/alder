@@ -48,7 +48,7 @@ func replicationCmd(env *Env) *cobra.Command {
 	var conn connection
 	var o replicationOptions
 	cmd := command(env, &cobra.Command{
-		Use:   "replication --output FILE",
+		Use:   "replication [-o FILE]",
 		Short: "Write what one server records about its own replication",
 		Long: "Reads what the server records about its own replication -- its role, its links,\n" +
 			"and for each origin the latest change it holds -- through a running Alder server,\n" +
@@ -56,9 +56,14 @@ func replicationCmd(env *Env) *cobra.Command {
 			"the other servers named in it.\n\n" +
 			"Read two servers this way, from wherever each is reachable and with each one's\n" +
 			"own credentials, and compare the two files with alder replication compare.\n\n" +
-			"--output - writes the document to standard output. A file is written to a\n" +
-			"temporary name and renamed when complete, and an existing file is never replaced\n" +
-			"without --force.",
+			"-o FILE writes the document to a file: to a temporary name, renamed when\n" +
+			"complete, and an existing file is never replaced without --force. -o - (or no\n" +
+			"-o, when standard output is a pipe or a file) writes it to standard output. At\n" +
+			"a terminal, -o is required.\n\n" +
+			"On OpenLDAP the replication settings live under cn=config, which the rootdn of\n" +
+			"a database cannot read: give --config-bind-dn (and ALDER_CONFIG_BIND_PASSWORD or\n" +
+			"--config-bind-password-file) for an identity that can.\n\n" +
+			"Exit status: 0 written, 7 usage error, 8 failure.",
 		Args: argsBetween(0, 0, "no arguments"),
 	}, func(ctx context.Context, _ []string) error {
 		return runReplication(ctx, env, &conn, o)
@@ -67,16 +72,20 @@ func replicationCmd(env *Env) *cobra.Command {
 	conn.registerDirectory(cmd)
 	f := cmd.Flags()
 	f.StringVarP(&o.output, "output", "o", "", "the file to write, or - for standard output")
+	f.StringVar(&o.output, "out", "", "the spelling of --output that plan once used")
+	_ = f.MarkHidden("out")
 	f.BoolVar(&o.force, "force", false, "replace --output if it already exists")
-	envflags.Exclude(f, "output", "force")
+	envflags.Exclude(f, "output", "out", "force")
 	cmd.AddCommand(replicationCompareCmd(env))
 	return cmd
 }
 
 func runReplication(ctx context.Context, env *Env, conn *connection, o replicationOptions) error {
-	if o.output == "" {
-		return usagef("--output is required: a file to write, or - for standard output")
+	output, err := env.documentOutput(o.output)
+	if err != nil {
+		return err
 	}
+	o.output = output
 	if err := conn.check(false); err != nil {
 		return err
 	}
@@ -97,7 +106,16 @@ func runReplication(ctx context.Context, env *Env, conn *connection, o replicati
 		return transportFailure(ctx, "reading replication", err)
 	}
 	if res.StatusCode() != http.StatusOK {
-		return r.refusal(ctx, "replication", res.HTTPResponse, res.Body)
+		refused := r.refusal(ctx, "replication", res.HTTPResponse, res.Body)
+		// OpenLDAP keeps its replication settings under cn=config, which
+		// a database's rootdn cannot see: the directory answers "No such
+		// object" as if there were none. Say what is needed.
+		if conn.configBindDN == "" && configTreeHidden(res.Body) {
+			refused.Message += "\n  OpenLDAP keeps replication settings under cn=config, which this login " +
+				"cannot read. Give --config-bind-dn (such as cn=admin,cn=config) with " +
+				configBindPasswordEnv + " or --config-bind-password-file"
+		}
+		return refused
 	}
 	if res.JSON200 == nil {
 		return failf("unexpected_response", "Alder answered with something that is not a replication report")
@@ -120,9 +138,25 @@ func runReplication(ctx context.Context, env *Env, conn *connection, o replicati
 	}, func(*os.File) error { return nil }); err != nil {
 		return err
 	}
-	writef(env.Stderr, "Read the replication of %s (%s, %d suffixes) to %s\n",
-		safe(doc.Server), safe(string(doc.Report.Role)), len(doc.Report.Suffixes), o.output)
+	writef(env.Stderr, "Read the replication of %s (%s, %s) to %s\n",
+		safe(doc.Server), safe(string(doc.Report.Role)), plural(len(doc.Report.Suffixes), "suffix", "suffixes"), o.output)
 	return nil
+}
+
+// configTreeHidden is a refusal that reads as the configuration tree being
+// out of this login's sight: not found, or insufficient access.
+func configTreeHidden(body []byte) bool {
+	var e struct {
+		Error    string `json:"error"`
+		LdapCode *int   `json:"ldapCode"`
+	}
+	if json.Unmarshal(body, &e) != nil {
+		return false
+	}
+	if e.LdapCode != nil && (*e.LdapCode == 32 || *e.LdapCode == 50) {
+		return true
+	}
+	return e.Error == "not_found" || e.Error == "forbidden" || e.Error == "insufficient_access"
 }
 
 type replicationCompareOptions struct {

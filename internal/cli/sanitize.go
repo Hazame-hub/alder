@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"regexp"
 	"strings"
 )
 
@@ -47,6 +48,31 @@ func safe(s string) string {
 // through.
 func safeLines(s string) string {
 	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		lines[i] = safe(line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// yamlFieldLine is how the YAML library starts each line after the first of
+// an error: two spaces, "line", its number.
+var yamlFieldLine = regexp.MustCompile(`^  line [0-9]+: `)
+
+// problemLines is safe for a project problem, keeping the line breaks of a
+// YAML library's error as breaks. Only a break followed by the library's own
+// "  line N: " is kept: any other, which could come from a key in the file,
+// is escaped as safe escapes it, so the file cannot start a line of its own
+// in a CI log, where a line can be a workflow command.
+func problemLines(s string) string {
+	parts := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	lines := []string{parts[0]}
+	for _, part := range parts[1:] {
+		if yamlFieldLine.MatchString(part) {
+			lines = append(lines, part)
+			continue
+		}
+		lines[len(lines)-1] += "\n" + part
+	}
 	for i, line := range lines {
 		lines[i] = safe(line)
 	}

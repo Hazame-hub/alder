@@ -86,7 +86,7 @@ not by accident.
 
 The two `-apply` files are optional and apply the repository to an
 environment, with a person between the plan and the write. A first job saves
-the plan with `alder project plan --out`, shows it, and keeps the file. A
+the plan with `alder project plan --output`, shows it, and keeps the file. A
 second job applies **that file** with `alder project apply --plan --yes
 --recovery-out`, only once someone approves it:
 
