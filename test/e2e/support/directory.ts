@@ -121,3 +121,53 @@ export function search(
   }
   return dns;
 }
+
+/**
+ * Removes an entry and everything under it, deepest first; one that is
+ * already gone is not an error. For the containers a journey fills with
+ * hundreds of children, which `remove` would refuse one at a time.
+ */
+export function removeSubtree(server: DirectoryServer, dn: string): void {
+  const { code, err } = run(server, "ldapdelete", ["-r", dn]);
+  if (code !== 0 && code !== 32) throw new Error(`deleting the subtree ${dn} on ${server.name} exited ${code}: ${err.trim()}`);
+}
+
+/**
+ * Whether the server accepts a simple bind as `dn` with `password`, asked
+ * with its own ldapwhoami rather than through Alder: a lock or a new password
+ * is only real if the directory itself honours it.
+ */
+export function canBind(server: DirectoryServer, dn: string, password: string): boolean {
+  const res = spawnSync(
+    "docker",
+    [
+      "compose", "-f", composeFile, "exec", "-T", server.service,
+      "ldapwhoami", "-x",
+      "-H", `ldap://localhost:${server.innerLdapPort}`,
+      "-D", dn, "-w", password,
+    ],
+    { encoding: "utf8" },
+  );
+  if (res.error) throw new Error(`could not run ldapwhoami in ${server.service}: ${res.error.message}`);
+  if (res.status === 0) return true;
+  // 49 is invalidCredentials, which is also how both servers answer a bind
+  // as a locked account; 53 is unwillingToPerform, which 389 DS may use.
+  if (res.status === 49 || res.status === 53) return false;
+  throw new Error(`ldapwhoami as ${dn} on ${server.name} exited ${res.status}: ${(res.stderr ?? "").trim()}`);
+}
+
+/** An inetOrgPerson as LDIF, the shape every disposable account here takes. */
+export function personLdif(dn: string, uid: string, cn: string, extra: string[] = []): string {
+  return [
+    `dn: ${dn}`,
+    "objectClass: top",
+    "objectClass: person",
+    "objectClass: organizationalPerson",
+    "objectClass: inetOrgPerson",
+    `uid: ${uid}`,
+    `cn: ${cn}`,
+    "sn: Journey",
+    ...extra,
+    "",
+  ].join("\n");
+}
