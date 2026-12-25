@@ -1366,6 +1366,12 @@ function EntryEditor({
         change={change}
         open={change !== null}
         onOpenChange={(open) => !open && setChange(null)}
+        // Staged is kept, not lost: the edits now live in the changeset, so
+        // the editor closes and leaving the entry no longer asks.
+        onStaged={() => {
+          leaving.current = true;
+          onDone();
+        }}
         onApplied={(result) => {
           leaving.current = true;
           onDone();

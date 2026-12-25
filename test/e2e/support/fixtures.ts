@@ -72,7 +72,7 @@ export class Alder {
   async openSnapshots(): Promise<void> {
     await this.page.getByRole("button", { name: "Tools" }).click();
     await this.page.getByRole("menuitem", { name: "Snapshots & drift", exact: true }).click();
-    await expect(this.page.getByRole("heading", { name: "Snapshots & drift" })).toBeVisible();
+    await expect(this.page.getByRole("heading", { name: "Snapshots & drift", level: 2 })).toBeVisible();
   }
 
   /**
