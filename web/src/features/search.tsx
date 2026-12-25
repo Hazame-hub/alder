@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, type Query } from "@tanstack/react-query";
 import {
   Loader2,
@@ -149,7 +149,6 @@ export function SearchPanel({
   return (
     <div className="screen-shell flex h-full min-h-0 flex-col">
       <div className="shrink-0 space-y-3 border-b border-border p-5">
-        <p className="screen-kicker">Directory intelligence</p>
         {fromFile ? (
           // From the session's memory, never from the URL: a link cannot
           // claim to be a reviewed file. Edited, the search is an ordinary one.
@@ -332,6 +331,20 @@ function Results({
   const [editing, setEditing] = useState<SearchResultEntry[] | null>(null);
   const [membership, setMembership] = useState<{ rows: SearchResultEntry[]; op: MembersOperation } | null>(null);
   const [membersChange, setMembersChange] = useState<ChangeRequest | null>(null);
+  // Load more keeps the keyboard where it was. The button stays focusable while
+  // the longer answer comes back (aria-disabled, not disabled: a disabled
+  // button that has focus hands it to <body>), and when the answer is the last
+  // page the bar goes away, so focus moves to the first row it brought.
+  const tableArea = useRef<HTMLDivElement>(null);
+  const loadedFrom = useRef<number | null>(null);
+  useEffect(() => {
+    const from = loadedFrom.current;
+    if (from === null || loadingMore || data.entries.length <= from) return;
+    loadedFrom.current = null;
+    if (onLoadMore && document.activeElement?.closest("[data-load-more]")) return;
+    const rows = tableArea.current?.querySelectorAll<HTMLTableRowElement>("tbody tr");
+    rows?.[from]?.querySelector<HTMLElement>("td button")?.focus();
+  }, [data.entries.length, loadingMore, onLoadMore]);
   // The columns are the attributes that were asked for and that something
   // actually returned. A search spans object classes, so a fixed set would show
   // an email column over a page of organizational units.
@@ -443,7 +456,7 @@ function Results({
         </div>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div ref={tableArea} className="min-h-0 flex-1 overflow-hidden">
         <EntryTable
           columns={columns}
           entries={data.entries}
@@ -473,11 +486,22 @@ function Results({
       </div>
 
       {onLoadMore ? (
-        <div className="flex shrink-0 items-center gap-3 border-t border-border px-4 py-2 text-sm">
-          <span className="text-muted-foreground tabular-nums">
+        <div data-load-more className="flex shrink-0 items-center gap-3 border-t border-border px-4 py-2 text-sm">
+          <span className="text-muted-foreground tabular-nums" aria-live="polite">
             Showing the first {data.entries.length}.
           </span>
-          <Button size="sm" variant="outline" onClick={onLoadMore} disabled={loadingMore}>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-disabled={loadingMore || undefined}
+            aria-busy={loadingMore || undefined}
+            className={cn(loadingMore && "cursor-wait opacity-70")}
+            onClick={() => {
+              if (loadingMore) return;
+              loadedFrom.current = data.entries.length;
+              onLoadMore();
+            }}
+          >
             {loadingMore ? <Loader2 className="animate-spin" /> : null}
             Load {nextLimit(limit) - limit} more
           </Button>

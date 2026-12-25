@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { safeText } from "@/lib/display";
 
 /**
- * Loading a plan alder plan --out saved: read it, show what it holds, and
+ * Loading a plan alder plan --output saved: read it, show what it holds, and
  * stage its changes for review.
  *
  * As with a recovery bundle, nothing is applied on loading. "Review plan"
@@ -96,7 +96,7 @@ export function SavedPlanLoader({ onStaged }: { onStaged: () => void }) {
         <div>
           <div className="text-sm font-medium">Saved plan</div>
           <p className="text-xs text-muted-foreground">
-            Load a plan saved with <code>alder plan --out</code>. Its changes
+            Load a plan saved with <code>alder plan --output</code>. Its changes
             are staged here, each expecting the entry as it was planned; nothing
             is applied on loading.
           </p>

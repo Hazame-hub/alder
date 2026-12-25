@@ -99,7 +99,6 @@ function InventoryDialog({ base, initial, onClose }: {
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent wide className="inventory-dialog">
         <DialogHeader>
-          <p className="screen-kicker">Directory intelligence</p>
           <DialogTitle className="text-xl tracking-tight">Values</DialogTitle>
           <DialogDescription>
             What one attribute holds under <span className="font-dn">{safeText(base)}</span>,

@@ -13,6 +13,18 @@ function item(partial: Partial<PlanItem>): PlanItem {
 }
 
 describe("assessmentLine", () => {
+  it("says a lock is undone with Unlock, not that the server maintains it", () => {
+    const line = assessmentLine({
+      recoverability: "unavailable",
+      reasons: [{ code: "server_owned_attribute", attribute: "nsAccountLock" }],
+    });
+    expect(line).toContain("undone with Unlock");
+    expect(line).not.toContain("the server maintains");
+    expect(
+      assessmentLine({ recoverability: "partial", reasons: [{ code: "server_owned_attribute", attribute: "entryUUID" }] }),
+    ).toContain("the server maintains this attribute (entryUUID)");
+  });
+
   it("never says rollback, and says why a recovery is not exact", () => {
     expect(assessmentLine({ recoverability: "exact" })).toBe("Exact recovery available");
     const line = assessmentLine({

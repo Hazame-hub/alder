@@ -452,7 +452,9 @@ function SortHeader({
           Email, and the next thing they do is write that in a filter.
         */}
         <span className="font-dn text-[0.68rem] font-normal leading-tight text-muted-foreground">
-          {safeText(attribute)}
+          {/* A column Alder computes (no attribute has an underscore) says
+              so, rather than inventing an attribute name to put in a filter. */}
+          {attribute.startsWith("__") ? "counted" : safeText(attribute)}
         </span>
       </button>
     </th>

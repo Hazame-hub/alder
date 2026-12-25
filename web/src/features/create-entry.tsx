@@ -175,7 +175,6 @@ export function CreateEntryDialog({
       <Dialog open={open && change === null} onOpenChange={onOpenChange}>
 <DialogContent wide className="screen-shell">
   <DialogHeader className="border-b border-border pb-4">
-  <p className="screen-kicker">Directory authoring</p>
   <DialogTitle className="text-xl tracking-tight">New entry</DialogTitle>
             <DialogDescription>
               under <span className="font-dn">{safeText(parentDN)}</span>
@@ -578,6 +577,7 @@ function DetailsStep({
         <div className="flex items-center gap-2">
           <select
             value={rdnAttr}
+            aria-label="Naming attribute"
             onChange={(e) => onRdnAttr(e.target.value)}
             className="h-9 rounded-md border border-input bg-card px-2 font-dn text-sm shadow-xs focus:outline-none focus:ring-2 focus:ring-ring"
           >
@@ -594,6 +594,7 @@ function DetailsStep({
             value={rdnValue}
             className="font-dn"
             placeholder="the value that names this entry"
+            aria-label={`Value of ${rdnAttr || "the naming attribute"}`}
             onChange={(e) => onRdnValue(e.target.value)}
           />
         </div>

@@ -101,3 +101,31 @@ describe("what a hit is called", () => {
     expect(hitLabel(entry("uid=x1,ou=p,dc=t", { cn: "Ex One", uid: "x1" })).title).toBe("Ex One");
   });
 });
+
+describe("creating from the palette", () => {
+  const withTemplates = (over: Partial<PaletteContext> = {}) =>
+    at({ templateViews: ["users", "groups"], ...over });
+  const fromTemplate = () => ({ ...actions(), onNewFromTemplate: vi.fn() });
+
+  it("offers New user and New group where a template fits, first, and never read-only", () => {
+    const labels = paletteCommands(withTemplates(), fromTemplate()).map((c) => c.label);
+    expect(labels.slice(0, 2)).toEqual(["New user…", "New group…"]);
+    expect(paletteCommands(withTemplates({ readOnly: true }), fromTemplate()).map((c) => c.label)).not.toContain(
+      "New user…",
+    );
+    expect(paletteCommands(at({ templateViews: ["groups"] }), fromTemplate()).map((c) => c.label)).not.toContain(
+      "New user…",
+    );
+  });
+
+  it("answers 'new user' on a person's page with New user, not a child of that person", () => {
+    const a = fromTemplate();
+    const commands = paletteCommands(withTemplates({ view: "browse", dn: "uid=user0001,ou=people,dc=x" }), a);
+    const matched = matchCommands("new user", commands);
+    expect(matched.map((c) => c.label)).toEqual(["New user…"]);
+    matched[0]?.run();
+    expect(a.onNewFromTemplate).toHaveBeenCalledWith("users");
+    // The new-entry command still answers to its own words.
+    expect(matchCommands("new entry", commands).map((c) => c.id)).toContain("new-entry");
+  });
+});

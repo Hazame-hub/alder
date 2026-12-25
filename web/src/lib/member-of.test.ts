@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { EntryView } from "@/lib/api";
-import { joinGroup, looksLikeMember, memberships } from "./member-of";
+import { joinGroup, joinGroupAs, looksLikeMember, memberships } from "./member-of";
 
 function entry(dn: string, attrs: Record<string, string[]>, membershipAttributes?: string[]): EntryView {
   return {
@@ -55,5 +55,18 @@ describe("looksLikeMember and memberships", () => {
         { dn: "cn=c", attribute: "memberUid", value: "x" },
       ]).map((r) => r.dn),
     ).toEqual(["cn=a", "cn=c"]);
+  });
+});
+
+describe("joinGroupAs, for somebody the changeset has yet to create", () => {
+  it("writes the DN or the login the add will give them", () => {
+    const person = { dn: "uid=new,ou=people,dc=x", login: "new" };
+    const g = entry("cn=g,dc=x", { member: ["uid=bob,dc=x"] }, ["member"]);
+    const p = entry("cn=p,dc=x", { memberUid: ["bob"] }, ["memberUid"]);
+    const join = joinGroupAs(person, g);
+    expect(join.ok && join.change.mods).toEqual([{ op: "add", name: "member", values: [{ text: person.dn }] }]);
+    const posix = joinGroupAs(person, p);
+    expect(posix.ok && posix.change.mods).toEqual([{ op: "add", name: "memberUid", values: [{ text: "new" }] }]);
+    expect(joinGroupAs({ dn: person.dn, login: null }, p).ok).toBe(false);
   });
 });

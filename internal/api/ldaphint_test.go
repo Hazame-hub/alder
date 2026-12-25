@@ -49,6 +49,13 @@ func TestLDAPHint(t *testing.T) {
 			want:   "while it is loaded",
 		},
 		{
+			// 389 DS refuses a password change over plaintext with code 13.
+			name:   "confidentiality required names the cure",
+			code:   13,
+			record: rec(t, "uid=someone,ou=people,dc=alder,dc=test", directory.ChangeSetPassword),
+			want:   "LDAPS or StartTLS",
+		},
+		{
 			name:   "deleting another configuration entry gets the general reason",
 			code:   53,
 			record: rec(t, "olcDatabase={1}mdb,cn=config", directory.ChangeDelete),

@@ -57,7 +57,6 @@ export function OverviewPanel({
     <div className="overview-screen mx-auto max-w-6xl space-y-6 px-6 py-8">
       <header className="overview-hero flex flex-wrap items-end justify-between gap-6">
         <div className="space-y-2">
-          <p className="screen-kicker">Workspace overview</p>
           <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">
             {info.host}:{info.port}
           </h2>
@@ -87,7 +86,7 @@ export function OverviewPanel({
           nothing wrong, which is the only honest way to render "fine".
         */}
         <div className="hidden text-right text-xs text-muted-foreground sm:block">
-          {info.readOnly ? "read-only session" : "read and write session"}
+          {info.readOnly ? "read-only session" : "writes allowed by Alder; the directory may still refuse or refer them"}
         </div>
       </header>
 

@@ -9,7 +9,7 @@ import {
   sessionMismatch,
 } from "@/lib/saved-plan";
 
-// What alder plan --out writes (internal/cli/savedplan.go): exact changes,
+// What alder plan --output writes (internal/cli/savedplan.go): exact changes,
 // each modification and deletion with the state it expects, and no baseline.
 function file(overrides: Record<string, unknown> = {}) {
   return {
@@ -60,7 +60,7 @@ function refusal(o: Record<string, unknown>): string {
 }
 
 describe("parseSavedPlan", () => {
-  it("reads what alder plan --out writes", () => {
+  it("reads what alder plan --output writes", () => {
     const r = read();
     expect(r.ok).toBe(true);
     if (!r.ok) return;

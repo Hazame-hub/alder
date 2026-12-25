@@ -167,6 +167,12 @@ export function ChangeDialog({
   const outcomeUnknown = applyError?.code === "write_outcome_unknown";
   const canApply =
     review?.state === "apply" && !apply.isPending && !replanning && !stale && !outcomeUnknown;
+  // A rename the plan already says cannot happen (the new name is taken, the
+  // new parent is missing) is not worth queueing either: Apply is disabled for
+  // it, and Add to changeset staged it anyway, to be refused later. An add
+  // stays stageable, because the usual fix for its conflict -- a missing
+  // parent -- is to stage the parent in front of it.
+  const renameConflict = change?.type === "modrdn" && review?.state === "blocked";
 
   return (
     <Dialog
@@ -394,8 +400,10 @@ export function ChangeDialog({
               <Button
                 variant="outline"
                 disabled={
-                  !review || review.state === "nothing" || apply.isPending || replanning || outcomeUnknown
+                  !review || review.state === "nothing" || apply.isPending || replanning || outcomeUnknown ||
+                  renameConflict
                 }
+                title={renameConflict ? "The plan found a conflict for this rename; staging it would only stage a refusal." : undefined}
                 onClick={() => {
                   changeset.add(change as ChangeRequest, preview?.summary ?? item?.dn ?? "change");
                   close();

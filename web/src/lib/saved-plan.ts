@@ -2,7 +2,7 @@ import type { ChangeRequest, SessionInfo } from "@/lib/api";
 import { safeText } from "@/lib/display";
 
 /**
- * A saved plan, as the interface reads one: the file `alder plan --out`
+ * A saved plan, as the interface reads one: the file `alder plan --output`
  * writes (docs/proposals/saved-plans.md), loaded next to a recovery bundle.
  *
  * It carries no baseline, only exact changes with the state each expects to

@@ -38,6 +38,15 @@ export type JoinPlan = { ok: true; change: ChangeRequest; attributes: string[] }
  * by both servers, so a value already there is left out.
  */
 export function joinGroup(person: EntryView, group: EntryView): JoinPlan {
+  return joinGroupAs({ dn: person.dn, login: loginFor(person) }, group);
+}
+
+/**
+ * joinGroup for somebody who need not exist yet: a new user from a template is
+ * put in its groups by changes staged after its add, so all there is of it is
+ * the DN and the uid the add will give it.
+ */
+export function joinGroupAs(person: { dn: string; login: string | null }, group: EntryView): JoinPlan {
   const tool = membershipToolAttributes(group.membershipAttributes)[0];
   if (!tool) {
     return {
@@ -46,7 +55,7 @@ export function joinGroup(person: EntryView, group: EntryView): JoinPlan {
     };
   }
   const mods: ChangeMod[] = [];
-  const login = loginFor(person);
+  const login = person.login;
   if (isDnMembership(tool)) {
     const held = new Set(valuesOf(group, tool).map(memberKey));
     if (!held.has(memberKey(person.dn))) mods.push({ op: "add", name: tool, values: [{ text: person.dn }] });

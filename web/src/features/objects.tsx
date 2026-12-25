@@ -58,6 +58,49 @@ import { narrowRows, serverNarrowFilter } from "@/lib/narrow";
 const alwaysFetch = ["objectClass", "nsAccountLock", "pwdAccountLockedTime"];
 
 /**
+ * The Groups page's member count.
+ *
+ * "How big is this group" is the first thing asked of a list of groups, and
+ * no attribute answers it. So the values are fetched with the page, counted
+ * here, and dropped again: kept, they would make the filter box match every
+ * group a person is in, which is not what typing a group's name asks.
+ */
+const memberAttrs = ["member", "uniqueMember", "memberUid"];
+export const membersColumn: ObjectViewColumn = {
+  // Underscores are not legal in an attribute name, so this cannot collide.
+  attribute: "__members",
+  label: "Members",
+  desc: "Values of member, uniqueMember and memberUid, counted on this page.",
+};
+
+function counted(viewId: ObjectViewId, entries: SearchResultEntry[] | undefined): SearchResultEntry[] {
+  return viewId === "groups" ? withMemberCount(entries ?? []) : (entries ?? []);
+}
+
+export function withMemberCount(entries: SearchResultEntry[]): SearchResultEntry[] {
+  const wanted = new Set(memberAttrs.map((a) => a.toLowerCase()));
+  return entries.map((e) => {
+    let count = 0;
+    const rest = (e.attributes ?? []).filter((a) => {
+      if (!wanted.has((a.name.split(";")[0] ?? a.name).toLowerCase())) return true;
+      count += a.values.length;
+      return false;
+    });
+    return {
+      ...e,
+      attributes: [
+        ...rest,
+        {
+          name: membersColumn.attribute,
+          kind: { name: membersColumn.attribute, kind: "integer", known: false },
+          values: [{ text: String(count) }],
+        },
+      ],
+    };
+  });
+}
+
+/**
  * The page a view loads when the URL does not say.
  *
  * It used to be the only answer, with no control anywhere — and once the export
@@ -156,7 +199,7 @@ export function ObjectListPanel({
           // Whatever the columns need. A column chosen after the search ran
           // would otherwise show a dash for every row, which reads as "this
           // directory has no such value" rather than "nobody asked for it".
-          attributes: [...alwaysFetch, ...attributeNames],
+          attributes: [...alwaysFetch, ...(viewId === "groups" ? memberAttrs : []), ...attributeNames],
         },
       }),
     );
@@ -171,7 +214,7 @@ export function ObjectListPanel({
     placeholderData: (previous, query) =>
       query?.queryKey[1] === viewId && query?.queryKey[2] === base ? previous : undefined,
   });
-  const loaded = useMemo(() => results.data?.entries ?? [], [results.data]);
+  const loaded = useMemo(() => counted(viewId, results.data?.entries), [results.data, viewId]);
   const truncated = results.data?.truncated ?? false;
 
   /*
@@ -197,8 +240,8 @@ export function ObjectListPanel({
   });
   const byServer = serverFilter !== null && narrowed.data !== undefined;
   const rows = useMemo(
-    () => (byServer ? (narrowed.data?.entries ?? []) : narrowRows(loaded, narrow)),
-    [byServer, narrowed.data, loaded, narrow],
+    () => (byServer ? counted(viewId, narrowed.data?.entries) : narrowRows(loaded, narrow)),
+    [byServer, narrowed.data, loaded, narrow, viewId],
   );
   const searchingServer =
     truncated && narrow.trim() !== "" && (needle !== narrow.trim() || narrowed.isFetching);
@@ -256,7 +299,6 @@ export function ObjectListPanel({
   return (
     <div className="screen-shell flex h-full min-h-0 flex-col">
       <header className="shrink-0 border-b border-border px-5 py-4">
-        <p className="screen-kicker mb-1">Directory view</p>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h2 className="text-xl font-semibold tracking-tight">{view.label}</h2>
           {view.description ? (
@@ -335,6 +377,7 @@ export function ObjectListPanel({
               <NewFromTemplateButton
                 view={viewId}
                 defaultParent={base}
+                onReviewChangeset={onReviewChangeset}
                 onCreated={(dn) => {
                   void results.refetch();
                   onOpenEntry(dn);
@@ -428,7 +471,7 @@ export function ObjectListPanel({
             ) : null}
             <div className="min-h-0 flex-1 overflow-hidden">
               <EntryTable
-                columns={columns}
+                columns={viewId === "groups" ? [...columns, membersColumn] : columns}
                 entries={rows}
                 truncated={activeTruncated}
                 readOnly={readOnly}

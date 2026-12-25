@@ -160,6 +160,9 @@ describe("locking an account", () => {
     const text = textOf(renderToStaticMarkup(<NoLockNote report={report} />));
     expect(text).toContain("Alder offers no lock for this account");
     expect(text).toContain("only on an account a policy applies to");
+    // The server's clause, made a sentence, and the next step after it.
+    expect(text).toContain("The password policy overlay enforces");
+    expect(text).toContain("pwdPolicySubentry");
   });
 
   it("points at the unlock when the account is already locked", () => {

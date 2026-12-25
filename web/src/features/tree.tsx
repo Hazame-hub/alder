@@ -364,12 +364,16 @@ function TreeItem({
       onClick={(e) => {
         // Items nest, so a click on a child would open every ancestor too.
         e.stopPropagation();
-        onSelect(node.dn);
+        // On a touch screen a second tap on the open entry expands or folds
+        // it: the chevron is the only other way to drill down, and a finger
+        // is wider than it.
+        if (isSelected && node.hasChildren && coarsePointer()) onToggle(node.dn);
+        else onSelect(node.dn);
       }}
     >
       <div
         className={cn(
-          "flex cursor-pointer items-center gap-1 rounded-md py-1 pr-2 text-sm transition-colors",
+          "flex cursor-pointer items-center gap-1 rounded-md py-1 pr-2 text-sm transition-colors pointer-coarse:py-0",
           "tree-row",
           isSelected
             ? "bg-primary/12 text-foreground"
@@ -377,12 +381,14 @@ function TreeItem({
         )}
         style={{ paddingLeft: `${depth * 12 + 4}px` }}
       >
-        {/* For the mouse only. The keyboard has Right and Left, and a button
-            here would be a second tab stop on every row. */}
+        {/* For the pointer only. The keyboard has Right and Left, and a button
+            here would be a second tab stop on every row. On a touch screen it
+            is a 36-pixel target (WCAG 2.5.8 asks for 24), not the 16-pixel
+            chevron a mouse needs. */}
         <span
           aria-hidden="true"
           className={cn(
-            "flex size-4 shrink-0 items-center justify-center rounded",
+            "flex size-4 shrink-0 items-center justify-center rounded pointer-coarse:size-9",
             node.hasChildren ? "hover:bg-accent" : "invisible",
           )}
           onClick={(e) => {
@@ -455,16 +461,19 @@ function TreeItem({
           {/* The one place in Alder where a hidden entry can be counted rather
               than merely suspected. Where a server publishes numSubordinates it
               computes the number itself and the access rules do not filter it,
-              so this gap is exactly what the bind may not see. Everywhere else,
+              so this gap is what the bind may not see -- or, on 389 DS, an
+              ldapSubEntry such as the replication keep-alive entry, which is
+              counted but left out of ordinary searches. Everywhere else,
               a directory you cannot fully read just looks like a smaller one. */}
           {lastPage?.hiddenChildren ? (
             <p
-              className="py-1 text-xs italic text-warning-tint-foreground"
+              className="py-1 text-xs italic text-muted-foreground"
               style={{ paddingLeft: `${(depth + 1) * 12 + 26}px` }}
             >
               {lastPage.hiddenChildren}{" "}
-              {lastPage.hiddenChildren === 1 ? "child is" : "children are"}{" "}
-              here that this session may not see
+              {lastPage.hiddenChildren === 1 ? "child is" : "children are"} counted but not
+              listed: hidden by access rules, or a server sub-entry such as 389 DS&apos;s
+              replication keep-alive
             </p>
           ) : null}
           {children.isError ? (
@@ -616,4 +625,9 @@ function iconFor(node: TreeNode) {
     return Server;
   }
   return FileText;
+}
+
+/** Whether the primary pointer is a finger, read at the moment of the tap. */
+function coarsePointer(): boolean {
+  return typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
 }

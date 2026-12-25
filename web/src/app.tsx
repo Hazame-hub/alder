@@ -57,6 +57,7 @@ import { SnapshotsPanel } from "@/features/snapshots";
 import { PackagesPanel } from "@/features/packages";
 import { PreflightPanel } from "@/features/preflight";
 import { JumpPalette } from "@/features/palette";
+import { NewFromTemplateHost } from "@/features/template-create";
 import { ChangesetView } from "@/features/changeset";
 import { ObjectListPanel } from "@/features/objects";
 import { ReferenceChip } from "@/features/reference";
@@ -192,6 +193,14 @@ export function App() {
             go({ view: "search", filter, base, scope: "sub", attrs: undefined, cols: undefined })
           }
         />
+
+        {info.readOnly === true ? null : (
+          <NewFromTemplateHost
+            namingContexts={contexts}
+            onCreated={(dn) => openEntry(dn)}
+            onReviewChangeset={() => go({ view: "changeset" })}
+          />
+        )}
 
         <div id="content" tabIndex={-1} className="flex min-h-0 flex-1 outline-none">
           {view === "overview" ? (
@@ -450,15 +459,21 @@ export function JumpButton({ onClick }: { onClick: () => void }) {
       type="button"
       onClick={onClick}
       aria-label="Jump to…"
-      className="ml-auto flex min-w-9 flex-1 items-center gap-2 rounded-md border border-border bg-background/60 px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground sm:max-w-56"
+      // A size container: what it shows follows the room the header leaves
+      // it, not the viewport. With a reference attached the two pills take
+      // most of a 1280-pixel header, and a viewport breakpoint drew the key
+      // hint over the connection pill; measured against its own width the
+      // label and the hint step aside and the icon stays.
+      className="@container ml-auto flex min-w-9 flex-1 items-center overflow-hidden rounded-md border border-border bg-background/60 px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground sm:max-w-56"
     >
-      <SearchIcon className="size-4 shrink-0" />
-      {/* Narrowed to its icon on a phone, where the header has room for
-          little else; the label stays its accessible name. */}
-      <span className="hidden truncate sm:inline">Jump to…</span>
-      <kbd className="ml-auto hidden shrink-0 whitespace-nowrap rounded border border-border px-1.5 py-0.5 font-sans text-[11px] leading-none text-muted-foreground sm:inline">
-        {jumpShortcut()}
-      </kbd>
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <SearchIcon className="size-4 shrink-0" />
+        {/* The label stays the accessible name when only the icon shows. */}
+        <span className="hidden truncate @[6.5rem]:inline">Jump to…</span>
+        <kbd className="ml-auto hidden shrink-0 whitespace-nowrap rounded border border-border px-1.5 py-0.5 font-sans text-[11px] leading-none text-muted-foreground @[10.5rem]:inline">
+          {jumpShortcut()}
+        </kbd>
+      </span>
     </button>
   );
 }

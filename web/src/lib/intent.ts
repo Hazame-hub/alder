@@ -29,3 +29,29 @@ export function useNewEntryRequest(fn: () => void): void {
     };
   }, []);
 }
+
+/**
+ * "New user" or "New group", asked for from the jump palette. The dialog
+ * belongs to a host the app shell mounts once, so the command works from any
+ * page rather than only from the view whose header has the button.
+ */
+const templateListeners = new Set<(view: string) => void>();
+
+export function requestNewFromTemplate(view: string): void {
+  templateListeners.forEach((l) => l(view));
+}
+
+/** Calls `fn` with the view whenever the palette asks for a new entry from a template. */
+export function useNewFromTemplateRequest(fn: (view: string) => void): void {
+  const latest = useRef(fn);
+  useEffect(() => {
+    latest.current = fn;
+  });
+  useEffect(() => {
+    const listener = (view: string) => latest.current(view);
+    templateListeners.add(listener);
+    return () => {
+      templateListeners.delete(listener);
+    };
+  }, []);
+}
