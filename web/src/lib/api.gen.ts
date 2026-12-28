@@ -4224,6 +4224,14 @@ export interface components {
         TemplateRendering: {
             change: components["schemas"]["ChangeRequest"];
             allocated: components["schemas"]["TemplateAllocation"][];
+            /**
+             * @description What the rendering cannot call wrong but the reviewer should know
+             *     before planning: a new posix account whose `gidNumber` no
+             *     posixGroup this session can read holds. Absent when there is
+             *     nothing to say. A value of a DN-syntax attribute that is not a DN
+             *     is refused with 400 instead, as both servers refuse it.
+             */
+            warnings?: string[];
         };
         TemplateAllocation: {
             attribute: string;
@@ -4975,6 +4983,10 @@ export interface components {
          *     apply. `dependency_required` and `referenced_by_schema` (1.10): a schema
          *     change names a definition the schema would not define when it runs, or
          *     removes one the schema still names, reading the set in order.
+         *     `definition_exists`: a schema change adds a definition whose OID, or
+         *     one of whose names, the schema already defines elsewhere -- `cn`
+         *     again, or the OID of `person` -- and does not remove in the same
+         *     change (a replacement deletes the old value and adds the new one).
          *
          *     Schema violations (`action: invalid`), which will not resolve by
          *     waiting: `object_class_undefined`, `attribute_undefined`,
@@ -4994,7 +5006,7 @@ export interface components {
          *     directory to refuse.
          * @enum {string}
          */
-        PlanProblemCode: "entry_missing" | "entry_exists" | "has_children" | "rename_target_exists" | "parent_missing" | "depends_on_earlier" | "expected_state_differs" | "dependency_required" | "referenced_by_schema" | "object_class_undefined" | "attribute_undefined" | "attribute_not_permitted" | "single_value_violation" | "missing_required_attribute" | "empty_value" | "invalid_dn_value" | "invalid_integer_value";
+        PlanProblemCode: "entry_missing" | "entry_exists" | "has_children" | "rename_target_exists" | "parent_missing" | "depends_on_earlier" | "expected_state_differs" | "dependency_required" | "referenced_by_schema" | "definition_exists" | "object_class_undefined" | "attribute_undefined" | "attribute_not_permitted" | "single_value_violation" | "missing_required_attribute" | "empty_value" | "invalid_dn_value" | "invalid_integer_value";
         PlanProblem: {
             code: components["schemas"]["PlanProblemCode"];
             /** @description The attribute or object class concerned, where there is one. */

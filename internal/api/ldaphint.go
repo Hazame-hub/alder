@@ -135,6 +135,14 @@ func ldapHint(code uint16, record directory.ChangeRecord, caps directory.Capabil
 			"shows the syntax each attribute expects."
 
 	case rcUndefinedType:
+		if name := withoutBinaryOption(record); name != "" {
+			// BUG-12 of the 2026-12-24 review. OpenLDAP refuses a value of a
+			// certificate syntax sent without the ;binary transfer option
+			// (RFC 4522) with this code, and the hint below sent people
+			// looking for a misspelling.
+			return "Some servers, OpenLDAP among them, accept a certificate attribute only with the " +
+				";binary transfer option. Send it as " + name + ";binary."
+		}
 		return "The schema defines no attribute of that name on this server. Check the spelling, " +
 			"or add the attribute type to the schema first."
 
@@ -183,4 +191,28 @@ func ldapHint(code uint16, record directory.ChangeRecord, caps directory.Capabil
 	default:
 		return ""
 	}
+}
+
+// binaryTransferAttributes are the attributes of RFC 4523's certificate,
+// certificate list and certificate pair syntaxes, and RFC 4517's supported
+// algorithm, whose values RFC 4522 says are transferred with ;binary.
+var binaryTransferAttributes = map[string]bool{
+	"usercertificate": true, "cacertificate": true, "crosscertificatepair": true,
+	"certificaterevocationlist": true, "authorityrevocationlist": true,
+	"deltarevocationlist": true, "supportedalgorithms": true,
+}
+
+// withoutBinaryOption names the first attribute a change writes that is one of
+// binaryTransferAttributes and carries no ;binary option, or "".
+func withoutBinaryOption(record directory.ChangeRecord) string {
+	for _, name := range record.AffectedAttributes() {
+		base, options, _ := strings.Cut(name, ";")
+		if !binaryTransferAttributes[strings.ToLower(base)] {
+			continue
+		}
+		if !strings.Contains(";"+strings.ToLower(options)+";", ";binary;") {
+			return base
+		}
+	}
+	return ""
 }

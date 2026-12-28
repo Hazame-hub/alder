@@ -22,7 +22,14 @@ func Parse(s string) (Filter, error) {
 		return Filter{}, fmt.Errorf("filter: empty filter")
 	}
 	if p.in[0] != '(' {
-		return Filter{}, fmt.Errorf("filter: must be enclosed in parentheses, e.g. (%s)", p.in)
+		// The wrapped form is offered only when it is itself a filter.
+		// "cn=a*)(uid=*" wrapped is "(cn=a*)(uid=*)", two filters side by
+		// side, and suggesting it sent people to a second error.
+		if _, err := Parse("(" + p.in + ")"); err == nil {
+			return Filter{}, fmt.Errorf("filter: must be enclosed in parentheses, e.g. (%s)", p.in)
+		}
+		return Filter{}, fmt.Errorf("filter: must be enclosed in parentheses, as one filter: " +
+			"combine several with (&...) or (|...)")
 	}
 	f, err := p.parseFilter(0)
 	if err != nil {

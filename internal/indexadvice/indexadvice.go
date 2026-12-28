@@ -543,6 +543,11 @@ func mask(b *strings.Builder, f filter.Filter, depth int) {
 
 // Caveat is what every report carries: the two facts about an index that an
 // operator tends to forget, both already in CONFIG-SNAPSHOTS.md.
-const Caveat = "Adding an index is not building it. Neither server indexes existing entries on its own: " +
-	"run a reindex task on 389 Directory Server, or slapindex on OpenLDAP. Until then, searches that " +
-	"use the new index can miss entries. Every index also makes every write to that attribute slower."
+//
+// BUG-16 of the 2026-12-24 review: it used to say neither server indexes the
+// existing entries on its own. OpenLDAP's back-mdb does, in the background,
+// when olcDbIndex is changed through cn=config; 389 DS needs a reindex task.
+const Caveat = "Adding an index is not building it at once. OpenLDAP indexes the existing entries itself, " +
+	"in the background, when the index is added through cn=config; 389 Directory Server does not until a " +
+	"reindex task is run. Until the index is built, searches that use it can miss entries. Every index " +
+	"also makes every write to that attribute slower."

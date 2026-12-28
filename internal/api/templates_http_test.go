@@ -8,6 +8,7 @@ import (
 	"github.com/hazame-hub/alder/internal/directory"
 	"github.com/hazame-hub/alder/internal/dn"
 	"github.com/hazame-hub/alder/internal/entrytemplate"
+	"github.com/hazame-hub/alder/internal/schema"
 )
 
 const testTemplate = `
@@ -136,5 +137,47 @@ func TestRenderTemplateRefusesARangeThatIsFull(t *testing.T) {
 		`{"template":"staff","parent":"ou=people,dc=alder,dc=test","values":{"uid":"jdoe","sn":"Doe"}}`))
 	if res.Status != http.StatusConflict || !strings.Contains(res.Body, "every number from 10000 to 20000 is taken") {
 		t.Errorf("status %d: %s", res.Status, res.Body)
+	}
+}
+
+// BUG-13 of the 2026-12-24 review: a posix user whose gidNumber no group
+// holds rendered and planned without a word. It now carries a warning; the
+// directory accepts it, so it is not refused.
+func TestRenderTemplateWarnsOfAPrimaryGroupNobodyHolds(t *testing.T) {
+	rig := templateRig(t)
+	body := `{"template":"staff","parent":"ou=people,dc=alder,dc=test","values":{"uid":"jdoe","sn":"Doe"}}`
+	res := rig.do(t, http.MethodPost, "/api/v1/templates/render", strings.NewReader(body))
+	if res.Status != http.StatusOK {
+		t.Fatalf("status %d: %s", res.Status, res.Body)
+	}
+	got := decode[TemplateRendering](t, res)
+	if got.Warnings == nil || len(*got.Warnings) != 1 || !strings.Contains((*got.Warnings)[0], "gidNumber 5000") {
+		t.Fatalf("warnings = %v, want the primary group nobody holds", got.Warnings)
+	}
+
+	// The fake answers every other search with what it holds: a group found.
+	group := directory.NewEntry(dn.MustParse("cn=staff,ou=groups,dc=alder,dc=test"))
+	group.Set("objectClass", [][]byte{[]byte("posixGroup")})
+	group.Set("gidNumber", [][]byte{[]byte("5000")})
+	rig.fake.entries = append(rig.fake.entries, group)
+	res = rig.do(t, http.MethodPost, "/api/v1/templates/render", strings.NewReader(body))
+	if got := decode[TemplateRendering](t, res); got.Warnings != nil {
+		t.Errorf("warnings = %v with the group there", *got.Warnings)
+	}
+}
+
+func TestATemplateValueForADNAttributeMustBeADN(t *testing.T) {
+	sch := schema.Load("cn=subschema", map[string][]string{
+		schema.AttrAttributeTypes: {
+			"( 2.5.4.31 NAME 'member' SYNTAX 1.3.6.1.4.1.1466.115.121.1.12 )",
+			"( 2.5.4.3 NAME 'cn' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )",
+		},
+	})
+	if msg := notADN(sch, []entrytemplate.Value{{Name: "cn", Values: []string{"not a dn"}},
+		{Name: "member", Values: []string{"uid=a,dc=alder,dc=test"}}}); msg != "" {
+		t.Errorf("good values refused: %s", msg)
+	}
+	if msg := notADN(sch, []entrytemplate.Value{{Name: "member", Values: []string{"not a dn"}}}); !strings.Contains(msg, "member") {
+		t.Errorf("a member that is not a DN: %q", msg)
 	}
 }

@@ -127,6 +127,20 @@ func TestLDAPHint(t *testing.T) {
 			caps:   configCaps,
 			want:   "add the attribute type to the schema",
 		},
+		{
+			name:   "a certificate without ;binary names the option, not a misspelling",
+			code:   17,
+			record: rec(t, "uid=bob,ou=people,dc=alder,dc=test", directory.ChangeModify, "userCertificate"),
+			caps:   configCaps,
+			want:   "Send it as userCertificate;binary",
+		},
+		{
+			name:   "a certificate with ;binary is the ordinary hint",
+			code:   17,
+			record: rec(t, "uid=bob,ou=people,dc=alder,dc=test", directory.ChangeModify, "userCertificate;binary"),
+			caps:   configCaps,
+			want:   "add the attribute type to the schema",
+		},
 	}
 
 	for _, tc := range tests {

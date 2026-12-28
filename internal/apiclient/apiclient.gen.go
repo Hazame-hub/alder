@@ -1281,6 +1281,7 @@ func (e PlanLdifMode) Valid() bool {
 const (
 	PlanProblemAttributeNotPermitted    PlanProblemCode = "attribute_not_permitted"
 	PlanProblemAttributeUndefined       PlanProblemCode = "attribute_undefined"
+	PlanProblemDefinitionExists         PlanProblemCode = "definition_exists"
 	PlanProblemDependencyRequired       PlanProblemCode = "dependency_required"
 	PlanProblemDependsOnEarlier         PlanProblemCode = "depends_on_earlier"
 	PlanProblemEmptyValue               PlanProblemCode = "empty_value"
@@ -1304,6 +1305,8 @@ func (e PlanProblemCode) Valid() bool {
 	case PlanProblemAttributeNotPermitted:
 		return true
 	case PlanProblemAttributeUndefined:
+		return true
+	case PlanProblemDefinitionExists:
 		return true
 	case PlanProblemDependencyRequired:
 		return true
@@ -5152,6 +5155,10 @@ type PlanProblem struct {
 	// apply. `dependency_required` and `referenced_by_schema` (1.10): a schema
 	// change names a definition the schema would not define when it runs, or
 	// removes one the schema still names, reading the set in order.
+	// `definition_exists`: a schema change adds a definition whose OID, or
+	// one of whose names, the schema already defines elsewhere -- `cn`
+	// again, or the OID of `person` -- and does not remove in the same
+	// change (a replacement deletes the old value and adds the new one).
 	//
 	// Schema violations (`action: invalid`), which will not resolve by
 	// waiting: `object_class_undefined`, `attribute_undefined`,
@@ -5189,6 +5196,10 @@ type PlanProblem struct {
 // apply. `dependency_required` and `referenced_by_schema` (1.10): a schema
 // change names a definition the schema would not define when it runs, or
 // removes one the schema still names, reading the set in order.
+// `definition_exists`: a schema change adds a definition whose OID, or
+// one of whose names, the schema already defines elsewhere -- `cn`
+// again, or the OID of `person` -- and does not remove in the same
+// change (a replacement deletes the old value and adds the new one).
 //
 // Schema violations (`action: invalid`), which will not resolve by
 // waiting: `object_class_undefined`, `attribute_undefined`,
@@ -6947,6 +6958,13 @@ type TemplateRenderRequest struct {
 type TemplateRendering struct {
 	Allocated []TemplateAllocation `json:"allocated"`
 	Change    ChangeRequest        `json:"change"`
+
+	// Warnings What the rendering cannot call wrong but the reviewer should know
+	// before planning: a new posix account whose `gidNumber` no
+	// posixGroup this session can read holds. Absent when there is
+	// nothing to say. A value of a DN-syntax attribute that is not a DN
+	// is refused with 400 instead, as both servers refuse it.
+	Warnings *[]string `json:"warnings,omitempty"`
 }
 
 // TreeNode defines model for TreeNode.

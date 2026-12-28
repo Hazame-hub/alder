@@ -31,6 +31,11 @@ const (
 	// ProblemReferencedBySchema: a definition is removed while the live schema,
 	// less what the set removes, still names it.
 	ProblemReferencedBySchema ProblemCode = "referenced_by_schema"
+	// ProblemDefinitionExists: a definition is added whose OID, or one of
+	// whose names, the schema already defines and the set does not remove
+	// first (BUG-10 of the 2026-12-24 review: redefining 2.5.4.3, reusing
+	// the name cn, or the OID of person was planned as an ordinary modify).
+	ProblemDefinitionExists ProblemCode = "definition_exists"
 )
 
 // SchemaLocator reports whether an attribute of an entry holds schema
@@ -209,6 +214,17 @@ func (s *schemaDeps) check(p *Plan, i int) {
 		}
 	}
 	if code == "" {
+		for _, d := range adds {
+			if readded[string(d.kind)+":"+strings.ToLower(d.oid)] && removedHere(deletes, d) {
+				continue
+			}
+			if what := state.defined(d, deletes, inPlace(sch, item.Record.DN)); what != "" {
+				code, attribute = ProblemDefinitionExists, what
+				break
+			}
+		}
+	}
+	if code == "" {
 		for _, d := range deletes {
 			if readded[string(d.kind)+":"+strings.ToLower(d.oid)] {
 				continue
@@ -221,8 +237,12 @@ func (s *schemaDeps) check(p *Plan, i int) {
 	}
 	if code != "" {
 		reason := "This schema change names " + attribute + ", which the schema would not define when it runs."
-		if code == ProblemReferencedBySchema {
+		switch code {
+		case ProblemReferencedBySchema:
 			reason = "This schema change removes a definition that " + attribute + " still names."
+		case ProblemDefinitionExists:
+			reason = "This schema change adds a definition that collides with " + attribute +
+				", which the schema already defines. Replace that definition, or choose another OID and name."
 		}
 		action := item.Action
 		*item = refuse(*item, ActionConflict, code, attribute, reason)
@@ -299,4 +319,110 @@ func referrer(sch *schema.Schema, state *schemaState, d schemaDef, deletes []sch
 		}
 	}
 	return ""
+}
+
+// removedHere reports that the same change deletes a definition with d's OID,
+// which is how a definition is replaced.
+func removedHere(deletes []schemaDef, d schemaDef) bool {
+	for _, x := range deletes {
+		if x.kind == d.kind && strings.EqualFold(x.oid, d.oid) {
+			return true
+		}
+	}
+	return false
+}
+
+// defined names what an added definition collides with: a definition of
+// either kind with its OID (an OID names one thing in the whole schema), or
+// one of the same kind with one of its names under another OID -- in the live
+// schema, less what the set removes, or added earlier in the set. "" when
+// nothing does.
+//
+// replacesInPlace says the change is written to the subschema subentry
+// itself, where an add of a definition with an existing OID and the same
+// names replaces it (directory.BuildSchemaChange sends a replacement that
+// way there); such an add is not a collision.
+func (s *schemaState) defined(d schemaDef, deletes []schemaDef, replacesInPlace bool) string {
+	gone := func(kind directory.SchemaDefKind, oid string) bool {
+		key := strings.ToLower(oid)
+		if s.removed[kind][key] {
+			return true
+		}
+		for _, x := range deletes {
+			if x.kind == kind && strings.EqualFold(x.oid, oid) {
+				return true
+			}
+		}
+		return false
+	}
+	oid := strings.ToLower(d.oid)
+	for _, kind := range []directory.SchemaDefKind{directory.SchemaDefAttributeType, directory.SchemaDefObjectClass} {
+		if _, ok := s.added[kind][oid]; ok {
+			return d.oid
+		}
+	}
+	if s.sch != nil {
+		// An add that replaces the definition in place: same kind, OID and names.
+		replaces := func(kind directory.SchemaDefKind, names []string) bool {
+			return replacesInPlace && d.kind == kind && sameNameSet(names, d.names)
+		}
+		if at := s.sch.AttributeType(d.oid); at != nil && strings.EqualFold(at.OID, d.oid) &&
+			!gone(directory.SchemaDefAttributeType, at.OID) && !replaces(directory.SchemaDefAttributeType, at.Names) {
+			return d.oid + " (" + at.Name() + ")"
+		}
+		if oc := s.sch.ObjectClass(d.oid); oc != nil && strings.EqualFold(oc.OID, d.oid) &&
+			!gone(directory.SchemaDefObjectClass, oc.OID) && !replaces(directory.SchemaDefObjectClass, oc.Names) {
+			return d.oid + " (" + oc.Name() + ")"
+		}
+	}
+	for _, n := range d.names {
+		if other, ok := s.added[d.kind][strings.ToLower(n)]; ok && other != oid {
+			return n
+		}
+		if s.sch == nil {
+			continue
+		}
+		switch d.kind {
+		case directory.SchemaDefAttributeType:
+			if at := s.sch.AttributeType(n); at != nil && !strings.EqualFold(at.OID, d.oid) &&
+				!gone(directory.SchemaDefAttributeType, at.OID) {
+				return n
+			}
+		case directory.SchemaDefObjectClass:
+			if oc := s.sch.ObjectClass(n); oc != nil && !strings.EqualFold(oc.OID, d.oid) &&
+				!gone(directory.SchemaDefObjectClass, oc.OID) {
+				return n
+			}
+		}
+	}
+	return ""
+}
+
+// inPlace reports that a schema change targets the subschema subentry the
+// schema was read from.
+func inPlace(sch *schema.Schema, target dn.DN) bool {
+	if sch == nil || sch.DN == "" {
+		return false
+	}
+	d, err := dn.Parse(sch.DN)
+	return err == nil && d.Key() == target.Key()
+}
+
+// sameNameSet compares two lists of names without regard to case or order.
+func sameNameSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	seen := map[string]int{}
+	for _, n := range a {
+		seen[strings.ToLower(n)]++
+	}
+	for _, n := range b {
+		k := strings.ToLower(n)
+		if seen[k] == 0 {
+			return false
+		}
+		seen[k]--
+	}
+	return true
 }

@@ -936,8 +936,9 @@ any size, and `--log -` reads it from standard input.
   and client addresses are not read.
 - **It adds nothing.** Stage a suggestion like any other change, or from the
   indexes panel in the web interface, which also takes a log of up to 15 MiB.
-  Adding an index is not building it: run a `reindex` task on 389 DS, or
-  `slapindex` on OpenLDAP, afterwards.
+  Adding an index is not building it at once: OpenLDAP indexes the existing
+  entries in the background when the index is added through `cn=config`, and
+  389 DS needs a `reindex` task afterwards.
 
 `--json` prints the report. Exit status: 0 nothing suggested, 1 at least one
 suggestion, 2 some counted searches were under no backend in the snapshot.

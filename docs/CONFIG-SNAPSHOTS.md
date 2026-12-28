@@ -476,9 +476,10 @@ Two removals are refused rather than attempted:
 The settings themselves stay read-only on both servers. Replacing `olcDbIndex`
 rewrites every index on the database at once and leaves the ones it did not
 mean to touch stale on disk until a reindex; the object is what Alder acts on,
-and the setting is there so the difference can be read. Neither server reindexes
-on its own when an index is added, which is a `reindex` task on 389 DS and
-`slapindex` on OpenLDAP, and is outside what Alder does.
+and the setting is there so the difference can be read. An index added through
+`cn=config` is built from the existing entries by OpenLDAP itself, in the
+background; 389 DS builds it only when a `reindex` task runs, which is outside
+what Alder does. Until it is built, searches that use it can miss entries.
 
 ### Which index to add (1.41)
 

@@ -88,6 +88,8 @@ const PROBLEM: Record<PlanProblemCode, string> = {
     "a schema definition it names would not be defined when it runs",
   referenced_by_schema:
     "the schema would still refer to the definition it removes",
+  definition_exists:
+    "the schema already defines that OID or name, and the change does not replace it",
   object_class_undefined: "an object class is not defined by the schema",
   attribute_undefined: "an attribute is not defined by the schema",
   attribute_not_permitted: "no object class on the entry permits the attribute",

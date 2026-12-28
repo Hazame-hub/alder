@@ -7772,3 +7772,41 @@ narrowed; neither is closed, and `docs/PLAN.md` lists what remains.
   control gets (`TestTheGuardsWithoutTheAssertionControl`): an edit between
   check and write refuses each with 16 and leaves the edit standing; nothing
   in the way, each has exactly the reviewed effect.
+
+### 2026-12-28 — the first review's open bugs 10, 12, 13, 15 and 16
+
+The 2026-12-25 final review left BUG-10, 15 and 16 open and BUG-12 and 13
+partly fixed (2026-12-24 review numbering). Each fix below needed no product
+decision; what was left is said with why.
+
+- **BUG-10, a schema add colliding with a defined OID or name.** A new
+  problem code, `definition_exists` (a conflict): an added definition whose
+  OID the schema defines for anything, or one of whose names it defines for
+  the same kind under another OID, unless the same change deletes it (a
+  replacement) or the set removed it earlier. Written to the subschema
+  subentry itself, an add with the same OID and names is how
+  `BuildSchemaChange` replaces a definition in place, and goes through; the
+  review's repro, the same add to `cn={4}alder,cn=schema,cn=config`, is a
+  conflict. Judged on the schema's structure, not on the vendor.
+- **BUG-12, a certificate without `;binary`.** The 17 a server answers for
+  `userCertificate` and the other RFC 4523 attributes sent without the
+  option now says to send `name;binary`, not "check the spelling". Left: the
+  plan stays silent and the editor does not add the option. One target
+  (OpenLDAP) requires it and the other accepts both, and nothing a server
+  announces says which, so a plan rule would either withhold a change 389 DS
+  accepts or branch on the vendor.
+- **BUG-13, template values.** A value of a DN-syntax attribute that does
+  not parse as a DN is refused at render (400), as both servers refuse it. A
+  posix account whose `gidNumber` no posixGroup this session can read holds
+  renders with `warnings` in the response: the directory accepts it, and a
+  group created afterwards is legitimate. Left: the interface does not show
+  `warnings` yet (the web screens are another change's), and nothing checks
+  that the uid is free elsewhere, which stays the directory's job.
+- **BUG-15, the filter suggestion.** "e.g. (…)" is offered only when the
+  wrapped input parses; `cn=a*)(uid=*` is told to combine filters with
+  `(&...)` or `(|...)` instead.
+- **BUG-16, the index caveat.** It said neither server indexes existing
+  entries on its own. OpenLDAP builds an index added through `cn=config`
+  from the existing entries itself, in the background; 389 DS needs a
+  reindex task. The caveat, `alder indexes advise --help`, CLI.md and
+  CONFIG-SNAPSHOTS.md now say so.

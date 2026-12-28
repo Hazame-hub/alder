@@ -332,3 +332,33 @@ func TestTheGuardsWithoutTheAssertionControl(t *testing.T) {
 		})
 	})
 }
+
+// BUG-10 of the 2026-12-24 review: a schema add reusing a defined name, or
+// redefining a core OID in a configuration entry, was planned as an ordinary
+// modify. Planned only; nothing is written.
+func TestASchemaAddCollidingWithADefinitionIsAConflict(t *testing.T) {
+	for _, s := range servers {
+		t.Run(s.name, func(t *testing.T) {
+			connectForSchema(t, s) // skips, as every schema test does, without the harness
+			client, base := alderSession(t, s, true)
+			target, attr := "cn={0}core,cn=schema,cn=config", "olcAttributeTypes"
+			if res := get(t, client, base+"/entry?dn="+url.QueryEscape(target)); res.status != http.StatusOK {
+				target, attr = "cn=schema", "attributeTypes"
+			}
+			adds := []string{"( 1.3.6.1.4.1.99999.77.1 NAME 'cn' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )"}
+			if attr == "olcAttributeTypes" {
+				adds = append(adds, "( 2.5.4.3 NAME 'cn' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )")
+			}
+			for _, def := range adds {
+				change := fmt.Sprintf(`{"dn":%q,"type":"modify","mods":[{"op":"add","name":%q,"values":[{"text":%q}]}]}`,
+					target, attr, def)
+				p := planOver(t, client, base, change)
+				item := p.Items[0]
+				if item.Action != api.PlanActionConflict || item.Problem == nil ||
+					item.Problem.Code != api.PlanProblemDefinitionExists {
+					t.Errorf("%s in %s: %s %+v, want conflict definition_exists", def, target, item.Action, item.Problem)
+				}
+			}
+		})
+	}
+}
