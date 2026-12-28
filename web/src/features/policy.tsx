@@ -194,9 +194,18 @@ function SettingList({ settings }: { settings: PolicySetting[] }) {
               made the accessible name the raw attribute rather than the
               words. */}
           <span>{safeText(s.label) || <code className="font-mono">{safeText(s.key)}</code>}</span>
-          <span className="font-medium [overflow-wrap:anywhere]">{safeText(s.values.join(", "))}</span>
-          {s.detail ? <span className="text-muted-foreground">({safeText(s.detail)})</span> : null}
-          {s.label ? <code className="font-mono text-[11px] text-muted-foreground">{safeText(s.key)}</code> : null}
+          {/* The server's reading first where it gave one -- a lock time as
+              a date, not 20261225101112Z -- and the stored value after the
+              attribute name, small, for anyone matching it to an LDIF. */}
+          <span className="font-medium [overflow-wrap:anywhere]">{safeText(s.detail || s.values.join(", "))}</span>
+          {s.label ? (
+            <code className="font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
+              {safeText(s.key)}
+              {s.detail ? `: ${safeText(s.values.join(", "))}` : null}
+            </code>
+          ) : s.detail ? (
+            <code className="font-mono text-[11px] text-muted-foreground">{safeText(s.values.join(", "))}</code>
+          ) : null}
         </li>
       ))}
     </ul>
