@@ -298,7 +298,9 @@ project format's, and [`examples/project/`](../examples/project/) a project
 with the GitHub Actions and GitLab CI that check it, and an optional job that
 applies a saved plan once someone approves it. The web interface opens the
 same folder with *Open project* on the Import screen, and plans it against
-the directory you are connected to.
+the directory you are connected to. A changeset checked in the web interface
+can be saved the same way with *Save plan*, and applied later with
+`alder apply --plan` or *Load plan*.
 
 ## 9. Point it at your own directory
 

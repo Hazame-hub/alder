@@ -38,6 +38,7 @@ import { DownloadButton } from "@/components/ldif-block";
 import { assessmentLine, bundleText, overallRecovery, recoveryFilename } from "@/lib/recovery";
 import { RecoveryLoader } from "@/features/recovery-loader";
 import { SavedPlanHeading, SavedPlanLoader } from "@/features/saved-plan-loader";
+import { SavePlanButton } from "@/features/save-plan";
 import { savedPlanRefusal, sessionMismatch } from "@/lib/saved-plan";
 import { ProjectHeading } from "@/features/project";
 import { BulkEditHeading } from "@/features/bulk-edit";
@@ -415,6 +416,7 @@ export function ChangesetView({
       ) : null}
 
       {current ? <PlanSummary plan={current} whole={origin?.kind === "saved-plan"} /> : null}
+      {current && origin?.kind !== "saved-plan" ? <SavePlanButton plan={current} staged={body.changes} /> : null}
       {wholePlan ? <p className="mb-4 text-xs text-warning-tint-foreground">{wholePlan}</p> : null}
       {needsPlan && !current ? (
         <p className="mb-4 text-xs text-warning-tint-foreground">

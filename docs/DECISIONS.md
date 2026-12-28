@@ -7810,3 +7810,38 @@ decision; what was left is said with why.
   from the existing entries itself, in the background; 389 DS needs a
   reindex task. The caveat, `alder indexes advise --help`, CLI.md and
   CONFIG-SNAPSHOTS.md now say so.
+
+### 2026-12-28 — "Save plan" in the changeset review
+
+The 2026-12-25 final review: a saved plan could be loaded in the web
+interface (2026-10-16) but only the command line could make one. The
+changeset review now has **Save plan** beside a checked plan, and it writes
+the file `alder plan --output` writes, which `alder apply --plan` and *Load
+plan* read.
+
+- **No new API.** The command line's writer (`writeSaved`) runs over the
+  API it already had: the plan's records without their baselines; a
+  modification expecting the attributes it touches as `GET /entry` reads them
+  now, by the name the entry returns; a deletion expecting the whole entry,
+  exhaustively; a rename expecting the identity attribute, the naming values
+  and the count below it; then the saved changes planned once more with
+  `POST /plan`, and the file offered only when every change applies and the
+  plan matches the one shown (action, membership, count below). It lives in
+  `web/src/lib/save-plan.ts`, in its own component, next to the reader.
+  Putting the writer behind a server endpoint would have moved a second copy
+  of the format into `internal/api` for no gain; the command line's reader
+  reads the page's file (checked in a throwaway test against
+  `decodeSavedPlan` when this was written).
+- **The same refusals.** Not saved: a plan with a conflict or an invalid
+  change (a saved plan is applied whole or not at all), a password change
+  (a saved plan never holds a password, and the page cannot supply it at
+  apply: the command line can, with the password left out), a change that
+  carries its own expectation, a withheld value, a sensitive attribute a
+  modification would have to expect, a rename whose entry has no readable
+  identity. The message says why, and nothing is downloaded.
+- **What the file binds.** `host:port`, the bind DN and the configuration
+  identity of the session, as the command line binds them; `input` is
+  `changes`, with the SHA-256 of the staged changes as JSON, informational as
+  it is for `alder plan`. `alderVersion` is the server's `/source` version.
+- Hidden while the basket is exactly a loaded saved plan: that file is
+  already the saved plan, and re-saving it would drop its expectations.
