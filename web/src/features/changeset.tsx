@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -19,6 +19,7 @@ import { api, ApiFailure, unwrap } from "@/lib/api";
 import type { ChangeOutcome, ChangeRequest, ChangesetResult, Plan } from "@/lib/api";
 import { changeset, useChangeset, useChangesetOrigin } from "@/lib/changeset";
 import { changesFromPlan } from "@/lib/plan";
+import { focusAfterMove, focusAfterRemove, type FocusTarget } from "@/lib/changeset-focus";
 import {
   appliedIds,
   heldBy,
@@ -95,6 +96,53 @@ export function ChangesetView({
   // plan is made as soon as the staged changes have rendered.
   // An undo of several changes stages them and comes here asking for the plan.
   const [pendingCheck, setPendingCheck] = useState(() => changeset.takeCheckRequest());
+
+  // Moving or removing a row takes the pressed button away from under the
+  // keyboard (a removed row, or an arrow that turns disabled at either end),
+  // and focus would fall to <body>. The control that takes over is picked
+  // when the button is pressed and focused once the list has redrawn; the
+  // new order or the removal is read out by a polite live region.
+  const [pendingFocus, setPendingFocus] = useState<FocusTarget | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!pendingFocus) return;
+    setPendingFocus(null);
+    if (pendingFocus.kind === "heading") {
+      headingRef.current?.focus();
+      return;
+    }
+    const el = document.querySelector<HTMLElement>(
+      `[data-staged-row="${CSS.escape(pendingFocus.id)}"] [data-row-control="${pendingFocus.control}"]`,
+    );
+    if (el) el.focus();
+    else headingRef.current?.focus();
+  }, [pendingFocus, staged]);
+  const announce = (text: string) =>
+    // The same sentence twice in a row is a change a screen reader notices
+    // only if the text differs, so the repeat carries an invisible space.
+    setAnnouncement((prev) => (prev === text ? `${text}\u00a0` : text));
+  const moveRow = (id: string, index: number, delta: number) => {
+    const next = focusAfterMove(id, index, delta, staged.length);
+    if (!next) return;
+    changeset.move(id, delta);
+    setPendingFocus(next.target);
+    announce(next.announce);
+  };
+  const removeRow = (id: string, index: number) => {
+    const next = focusAfterRemove(
+      staged.map((s) => s.id),
+      index,
+    );
+    changeset.remove(id);
+    setPendingFocus(next.target);
+    announce(next.announce);
+  };
+  const liveRegion = (
+    <div role="status" aria-live="polite" className="sr-only">
+      {announcement}
+    </div>
+  );
 
   const body = { changes: staged.map((s) => s.change) };
 
@@ -253,13 +301,17 @@ export function ChangesetView({
 
   if (staged.length === 0) {
     return (
+      <>
+      {liveRegion}
       <div className="mx-auto max-w-2xl px-6 py-16">
         {resultPanel}
         <RecoveryLoader canStage onStaged={() => setPendingCheck(true)} />
         <SavedPlanLoader onStaged={() => setPendingCheck(true)} />
         <div className="rounded-lg border border-dashed p-10 text-center">
           <ListChecks className="mx-auto mb-3 size-8 text-muted-foreground" />
-          <h2 className="text-base font-medium">The changeset is empty</h2>
+          <h2 ref={headingRef} tabIndex={-1} className="text-base font-medium outline-none">
+            The changeset is empty
+          </h2>
           <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
             Every change dialog has an <strong>Add to changeset</strong> button
             next to Apply. A table's selection can stage its deletions, and a
@@ -275,14 +327,17 @@ export function ChangesetView({
           </p>
         </div>
       </div>
+      </>
     );
   }
 
   return (
+      <>
+      {liveRegion}
       <div className="screen-shell mx-auto max-w-6xl px-6 py-8">
         <div className="mb-4 flex items-baseline justify-between gap-4">
         <div>
-          <h2 className="text-lg font-medium">
+          <h2 ref={headingRef} tabIndex={-1} className="text-lg font-medium outline-none">
             {staged.length} staged change{staged.length === 1 ? "" : "s"}
           </h2>
           <p className="text-sm text-muted-foreground">
@@ -315,6 +370,7 @@ export function ChangesetView({
         {staged.map((item, i) => (
           <li
             key={item.id}
+            data-staged-row={item.id}
             className="flex items-center gap-3 rounded-md border bg-card px-3 py-2"
           >
             <span className="w-5 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
@@ -333,7 +389,8 @@ export function ChangesetView({
                 size="icon"
                 disabled={i === 0}
                 title="Move earlier"
-                onClick={() => changeset.move(item.id, -1)}
+                data-row-control="earlier"
+                onClick={() => moveRow(item.id, i, -1)}
               >
                 <ArrowUp />
               </Button>
@@ -342,7 +399,8 @@ export function ChangesetView({
                 size="icon"
                 disabled={i === staged.length - 1}
                 title="Move later"
-                onClick={() => changeset.move(item.id, 1)}
+                data-row-control="later"
+                onClick={() => moveRow(item.id, i, 1)}
               >
                 <ArrowDown />
               </Button>
@@ -350,7 +408,8 @@ export function ChangesetView({
                 variant="ghost"
                 size="icon"
                 title="Remove from the changeset"
-                onClick={() => changeset.remove(item.id)}
+                data-row-control="remove"
+                onClick={() => removeRow(item.id, i)}
               >
                 <X />
               </Button>
@@ -560,6 +619,7 @@ export function ChangesetView({
         </Button>
       </div>
     </div>
+    </>
   );
 }
 
