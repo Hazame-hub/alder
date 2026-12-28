@@ -335,6 +335,8 @@ function EntryHeader({
 }) {
   const [renaming, setRenaming] = useState(false);
   const [deleteChange, setDeleteChange] = useState<ChangeRequest | null>(null);
+  // Bumped by the Delete dialog's "Delete with contents…" to open that dialog.
+  const [subtreeRequests, setSubtreeRequests] = useState(0);
   const [adding, setAdding] = useState(false);
   // The jump palette's "New entry" command.
   useNewEntryRequest(() => setAdding(true));
@@ -511,6 +513,7 @@ function EntryHeader({
                     dn={entry.dn}
                     info={session}
                     onReviewChangeset={onReviewChangeset}
+                    openRequests={subtreeRequests}
                   />
                 ) : null}
               </ActionMenuGroup>
@@ -624,6 +627,11 @@ function EntryHeader({
         title="Delete this entry"
         destructive
         onApplied={() => onDeleted(parentOf(entry.dn))}
+        onDeleteWithContents={
+          entry.hasChildren && onReviewChangeset && configHere !== "root"
+            ? () => setSubtreeRequests((n) => n + 1)
+            : undefined
+        }
       />
     </div>
   );

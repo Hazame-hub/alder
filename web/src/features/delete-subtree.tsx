@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Loader2, Trash2 } from "lucide-react";
 import { api, unwrap } from "@/lib/api";
@@ -51,10 +51,16 @@ export function DeleteSubtreeButton({
   dn,
   info,
   onReviewChangeset,
+  openRequests = 0,
 }: {
   dn: string;
   info: SessionInfo;
   onReviewChangeset: () => void;
+  /**
+   * Bumped by another control to open this dialog: the plain Delete dialog,
+   * when the plan says the entry has children, points here.
+   */
+  openRequests?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [stage, setStage] = useState<Stage>({ kind: "counting" });
@@ -124,6 +130,13 @@ export function DeleteSubtreeButton({
     setOpen(true);
     count.mutate();
   };
+  const { mutate: countNow } = count;
+  useEffect(() => {
+    if (openRequests === 0) return;
+    setStage({ kind: "counting" });
+    setOpen(true);
+    countNow();
+  }, [openRequests, countNow]);
 
   return (
     <>

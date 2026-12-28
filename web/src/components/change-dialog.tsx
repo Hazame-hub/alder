@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CircleCheck, ListChecks, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
+import { AlertTriangle, CircleCheck, ListChecks, Loader2, RefreshCw, ShieldAlert, Trash2 } from "lucide-react";
 import { api, ApiFailure, unwrap } from "@/lib/api";
 import type { ApplyResult, ChangeRequest } from "@/lib/api";
 import { reviewSingleChange } from "@/lib/single-plan";
@@ -61,6 +61,7 @@ export function ChangeDialog({
   title,
   destructive,
   aside,
+  onDeleteWithContents,
 }: {
   change: ChangeRequest | null;
   open: boolean;
@@ -71,6 +72,12 @@ export function ChangeDialog({
   destructive?: boolean;
   /** Shown above the plan: what this change is part of, when that matters. */
   aside?: ReactNode;
+  /**
+   * For a delete the plan refuses because the entry has children: the way to
+   * the action that deletes them too. Offered in place of staging a change
+   * the plan already knows will be refused.
+   */
+  onDeleteWithContents?: () => void;
 }) {
   const queryClient = useQueryClient();
   // null until the operator touches the box, so the default follows the change
@@ -174,6 +181,11 @@ export function ChangeDialog({
   // stays stageable, because the usual fix for its conflict -- a missing
   // parent -- is to stage the parent in front of it.
   const renameConflict = change?.type === "modrdn" && review?.state === "blocked";
+  // A delete of an entry with children is refused by the directory, and the
+  // plan says so. Staging it only queued that refusal; the action that does
+  // what was meant is Delete with contents.
+  const hasChildren =
+    change?.type === "delete" && review?.state === "blocked" && item?.problem?.code === "has_children";
 
   return (
     <Dialog
@@ -270,6 +282,27 @@ export function ChangeDialog({
                     <div>
                       <div className="font-medium">This change would not apply as things stand.</div>
                       {item.reason ? <p className="text-warning-tint-foreground/90">{item.reason}</p> : null}
+                      {hasChildren ? (
+                        <p className="mt-1 text-warning-tint-foreground/90">
+                          {onDeleteWithContents
+                            ? "To delete it with everything under it, use Delete with contents, which stages every entry below it, deepest first."
+                            : "To delete it with everything under it, use More → Delete with contents on the entry."}
+                        </p>
+                      ) : null}
+                      {hasChildren && onDeleteWithContents ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="mt-2 text-destructive hover:bg-destructive/10"
+                          onClick={() => {
+                            close();
+                            onDeleteWithContents();
+                          }}
+                        >
+                          <Trash2 />
+                          Delete with contents…
+                        </Button>
+                      ) : null}
                     </div>
                   </div>
                 ) : null}
@@ -406,9 +439,15 @@ export function ChangeDialog({
                 variant="outline"
                 disabled={
                   !review || review.state === "nothing" || apply.isPending || replanning || outcomeUnknown ||
-                  renameConflict
+                  renameConflict || hasChildren
                 }
-                title={renameConflict ? "The plan found a conflict for this rename; staging it would only stage a refusal." : undefined}
+                title={
+                  renameConflict
+                    ? "The plan found a conflict for this rename; staging it would only stage a refusal."
+                    : hasChildren
+                      ? "The entry has children, so the directory would refuse this delete; staging it would only stage a refusal."
+                      : undefined
+                }
                 onClick={() => {
                   changeset.add(change as ChangeRequest, stagedLabel(change as ChangeRequest, preview?.summary, item?.dn));
                   close();
