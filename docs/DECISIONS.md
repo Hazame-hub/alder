@@ -7735,3 +7735,40 @@ deleted all 20 leaves and stopped at the container with a bare
 
 The 409's detail now says "1 entry ... has" or "N entries ... have" rather
 than "entry(ies)".
+
+### 2026-12-28 — without the Assertion control: a precheck before a delete, a guarded add of values
+
+The 2026-12-25 final review left two writes unguarded on a server without the
+Assertion control (389 DS 3.1.2 in the harness): a delete still won over an
+edit landed in the moment after its check (7 of 10 racing trials), and an
+add of a value to an attribute that held some was sent as it was. Both are
+narrowed; neither is closed, and `docs/PLAN.md` lists what remains.
+
+- **A delete is preceded by a no-op modify.** Right before it, one modify
+  deletes every value of every attribute it can name and adds each straight
+  back: the attributes a self-checking deletion may name (a known equality
+  rule, no options, no secret, not objectClass), minus the naming attributes
+  (some servers refuse to delete a naming value even to put it back) and the
+  DN-valued ones (see below), fewest values first, at most 256 values. It
+  changes nothing but the modification time of an entry deleted the next
+  moment. Refused with `noSuchAttribute` or `noSuchObject`, it is the stale
+  write the delete would have been: the delete is not sent, and the refusal
+  is reported as `plan_stale` the usual way, after the baseline is checked
+  again. Refused for anything else -- a bind that may delete and not modify,
+  typically -- it proves nothing and the delete is sent as before, so no
+  delete that worked stops working. The reviewed LDIF is unchanged: the
+  precheck is a precondition, like the assertion.
+- **An add of values to an attribute holding up to 16 is self-checking.**
+  The held values are deleted and added back with the new ones, in the same
+  modify: it fails if any of them was removed or changed, and otherwise leaves
+  exactly what the add alone would. Past 16 values the request grows for
+  little: an add never overwrites a concurrent edit, it only lands beside it.
+- **DN-valued attributes are left out of both.** On 389 DS a delete and
+  re-add of `member` values makes the memberOf plugin rewrite every member
+  entry -- writes on entries nobody reviewed. The existing replacement guard
+  still names them, as it did: a replacement of members changes those
+  entries anyway.
+- Exercised on both servers by asking for the forms a server without the
+  control gets (`TestTheGuardsWithoutTheAssertionControl`): an edit between
+  check and write refuses each with 16 and leaves the edit standing; nothing
+  in the way, each has exactly the reviewed effect.

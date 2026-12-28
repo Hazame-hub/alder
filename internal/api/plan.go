@@ -979,7 +979,7 @@ func (s *Server) checkPlannedChanges(
 			v := &verifiedRead{entry: live, attrs: read, guard: plan.Guard{Record: records[i]}}
 			if guarded {
 				guardSchema := sch
-				if guardSchema == nil && records[i].Type == directory.ChangeModify {
+				if guardSchema == nil && (records[i].Type == directory.ChangeModify || records[i].Type == directory.ChangeDelete) {
 					// Cached by the driver; only an expectation needed it
 					// before, and a self-checking modify needs it to know
 					// which values can be deleted by value.

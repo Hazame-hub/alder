@@ -312,12 +312,21 @@ directory, which evaluates it in the same operation:
   attribute — is preceded, in the same modify, by a deletion of exactly those
   values. If somebody else has removed or changed any of them, the deletion
   fails with `noSuchAttribute` and nothing is written. If they are all there,
-  the entry ends exactly as the reviewed change alone would leave it. A delete
-  or a rename is refused by the directory once the entry is gone or moved
-  (`noSuchObject`), and an add is refused when the entry exists. A delete's
-  baseline binds every user attribute of the entry, so an edit landed after
-  the plan makes it stale at the check; what that cannot see is an edit
-  landing in the moment between the check and the delete.
+  the entry ends exactly as the reviewed change alone would leave it. Since
+  2026-12-28 an **add of values to an attribute that already holds up to 16**
+  is sent the same way: the held values deleted and added back with the new
+  ones, which fails if any of them is gone and otherwise leaves exactly what
+  the add alone would. A **delete** is preceded, right before it, by a modify
+  that deletes every value it can name and adds it straight back (up to 256
+  values, no naming or DN-valued attribute, no secret): it changes nothing
+  but the entry's modification time, and an edit that removed or changed any
+  of those values refuses it with `noSuchAttribute`, so the delete is not
+  sent. Refused for another reason -- a bind that may delete and not modify --
+  it proves nothing and the delete goes as before. A delete or a rename is
+  refused by the directory once the entry is gone or moved (`noSuchObject`),
+  and an add is refused when the entry exists. A delete's baseline binds
+  every user attribute of the entry, so an edit landed after the plan makes
+  it stale at the check.
 
 A write the directory refuses that way is answered as the check before it
 would have been: `409 conflict` with `cause: plan_stale`, nothing applied. An
@@ -341,19 +350,28 @@ What is still not seen, on a server without the Assertion control:
 - a value **added** to a multi-valued attribute whose existing values were
   left alone, or a value set on an attribute that was empty, between the check
   and a replacement of that attribute — there is nothing to delete that would
-  fail, so the replacement replaces it, as the reviewed LDIF says;
+  fail, so the replacement replaces it, as the reviewed LDIF says. The same
+  goes for an add of values: another add beside it is not seen, though both
+  land and neither overwrites the other;
+- an add of values to an attribute that held none, to one holding more than
+  16, or to a DN-valued attribute (`member`, `uniqueMember`): it goes as
+  planned. A delete and re-add of members would make 389 DS's memberOf plugin
+  rewrite every member entry, a write on entries nobody reviewed; and an add
+  never overwrites a concurrent edit, it only lands beside it;
 - a replacement of an attribute that is part of the entry's name, has
   options, is a secret, has an equality rule outside the set both servers
   implement for every value (`caseIgnoreMatch`, `distinguishedNameMatch`,
   `integerMatch`, `octetStringMatch` and the like; not certificates), or
   holds more than 256 values — those go out as planned;
-- an edit to an entry landing between the check and a **delete** or a
-  **rename** of it. Since 2026-12-25 a delete's baseline binds the whole entry,
-  so an edit made any time before the check refuses it; one made in the
-  milliseconds after can still be deleted with the entry. Measured on the
-  harness 389 DS before that change, two applies racing a modify against a
-  delete of the same entry both succeeded in 8 of 10 trials. A rename's
-  baseline binds only the entry's existence, as before;
+- an edit to an entry landing between the precheck and its **delete**, a
+  round trip apart, or an edit the precheck cannot name: one to a DN-valued
+  or naming attribute, to a secret, to an attribute past the 256 values it
+  names, or one that only adds a value. Measured on the harness 389 DS before
+  2026-12-25, two applies racing a modify against a delete of the same entry
+  both succeeded in 8 of 10 trials; the 2026-12-25 final review measured 7 of
+  10 with the whole-entry baseline. A **rename**'s baseline binds only the
+  entry's existence, and an edit landing between its check and the rename is
+  not seen;
 - an entry of the schema or the configuration, which is never guarded on
   either kind of server.
 

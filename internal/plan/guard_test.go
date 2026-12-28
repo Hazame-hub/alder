@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -197,7 +198,7 @@ func TestGuardSendsAsPlannedWhatItCannotCheck(t *testing.T) {
 func TestGuardChecksOnlyTheFirstModificationOfAnAttribute(t *testing.T) {
 	live := guardEntry(t, map[string][]string{"title": {"Engineer"}})
 	g := GuardFor(modify(t,
-		directory.Mod{Op: directory.ModAdd, Name: "title", Values: vals("Mentor")},
+		directory.Mod{Op: directory.ModDelete, Name: "title", Values: vals("Engineer")},
 		directory.Mod{Op: directory.ModReplace, Name: "title", Values: vals("Lead")},
 	), live, guardSchema(t), false)
 	if g.Guarded() {
@@ -275,6 +276,8 @@ func TestASelfCheckingModifyHasTheReviewedEffectOrNone(t *testing.T) {
 		modify(t,
 			directory.Mod{Op: directory.ModReplace, Name: "displayName", Values: vals("Grace")},
 			directory.Mod{Op: directory.ModDelete, Name: "title", Values: vals("Mentor")}),
+		modify(t, directory.Mod{Op: directory.ModAdd, Name: "title", Values: vals("Lead")}),
+		modify(t, directory.Mod{Op: directory.ModAdd, Name: "title", Values: vals("Lead", "Coach")}),
 	}
 	moved := []map[string][]string{
 		{"title": {"Engineer", "Architect"}, "displayName": {"Ada"}},
@@ -305,5 +308,88 @@ func TestASelfCheckingModifyHasTheReviewedEffectOrNone(t *testing.T) {
 				t.Errorf("record %d against %v: written, leaving %v", i, entry, after)
 			}
 		}
+	}
+}
+
+// The 2026-12-25 final review: on 389 DS, an add of a value to an attribute
+// that holds some was sent as it was, so an edit removing one of those values
+// between the check and the write went unseen. It is now preceded by a
+// deletion of exactly the checked values, which are added back with the new
+// one -- except where that would be too many values, or a DN-valued
+// attribute, whose delete and re-add a referential plugin acts on.
+func TestGuardMakesAnAddToAHeldAttributeSelfChecking(t *testing.T) {
+	sch := schema.Load("cn=subschema", map[string][]string{
+		schema.AttrAttributeTypes: {
+			"( 2.5.4.12 NAME 'title' EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )",
+			"( 2.5.4.31 NAME 'member' EQUALITY distinguishedNameMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.12 )",
+		},
+	})
+	live := guardEntry(t, map[string][]string{"title": {"Engineer"}, "member": {"cn=a,dc=x"}})
+	g := GuardFor(modify(t, directory.Mod{Op: directory.ModAdd, Name: "title", Values: vals("Lead")}), live, sch, false)
+	want := []directory.Mod{
+		{Op: directory.ModDelete, Name: "title", Values: vals("Engineer")},
+		{Op: directory.ModAdd, Name: "title", Values: vals("Engineer", "Lead")},
+	}
+	if !g.SelfChecking || !reflect.DeepEqual(g.Record.Mods, want) {
+		t.Errorf("guard = %+v, want mods %+v", g, want)
+	}
+	if g := GuardFor(modify(t, directory.Mod{Op: directory.ModAdd, Name: "member", Values: vals("cn=b,dc=x")}),
+		live, sch, false); g.Guarded() {
+		t.Errorf("an add of a member was guarded as %+v", g)
+	}
+	many := make([]string, selfCheckingAddLimit+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("t%d", i)
+	}
+	if g := GuardFor(modify(t, directory.Mod{Op: directory.ModAdd, Name: "title", Values: vals("Lead")}),
+		guardEntry(t, map[string][]string{"title": many}), sch, false); g.Guarded() {
+		t.Errorf("an add beside %d values was guarded as %+v", len(many), g)
+	}
+}
+
+// A delete on a server without the Assertion control is preceded by a modify
+// that deletes every value it can name and adds it straight back: nothing,
+// against the entry it was checked against, and a refusal against one an
+// edit has changed since.
+func TestGuardPrecedesADeleteWithANoOpThatChecksTheEntry(t *testing.T) {
+	sch := guardSchema(t)
+	live := guardEntry(t, map[string][]string{
+		"cn": {"ada"}, "title": {"Engineer", "Mentor"}, "displayName": {"Ada"},
+		"userPassword": {"secret"}, "objectClass": {"top", "person"},
+	})
+	record := directory.ChangeRecord{DN: live.DN, Type: directory.ChangeDelete}
+	live.Set("entryCSN", vals("x"))
+	if g := GuardFor(record, live, sch, true); g.Assertion == "" || g.Precheck != nil {
+		t.Errorf("guard = %+v, want the assertion alone", g)
+	}
+	live.Set("entryCSN", nil)
+	g := GuardFor(record, live, sch, false)
+	if g.Precheck == nil || !g.Guarded() || !reflect.DeepEqual(g.Record, record) {
+		t.Fatalf("guard = %+v, want the delete as planned behind a precheck", g)
+	}
+	want := []directory.Mod{
+		{Op: directory.ModDelete, Name: "displayName", Values: vals("Ada")},
+		{Op: directory.ModAdd, Name: "displayName", Values: vals("Ada")},
+		{Op: directory.ModDelete, Name: "title", Values: vals("Engineer", "Mentor")},
+		{Op: directory.ModAdd, Name: "title", Values: vals("Engineer", "Mentor")},
+	}
+	if g.Precheck.Type != directory.ChangeModify || !reflect.DeepEqual(g.Precheck.Mods, want) {
+		t.Fatalf("precheck = %+v, want %+v (no naming value, no secret, no objectClass)", g.Precheck, want)
+	}
+	checked := map[string][]string{"title": {"Engineer", "Mentor"}, "displayName": {"Ada"}}
+	if after, ok := applyMods(checked, g.Precheck.Mods); !ok || !reflect.DeepEqual(after, checked) {
+		t.Errorf("the precheck against the checked entry: %v (%t), want no change", after, ok)
+	}
+	for _, edited := range []map[string][]string{
+		{"title": {"Engineer"}, "displayName": {"Ada"}},
+		{"title": {"Engineer", "Mentor"}, "displayName": {"Grace"}},
+		{"title": {"Engineer", "Mentor"}},
+	} {
+		if _, ok := applyMods(edited, g.Precheck.Mods); ok {
+			t.Errorf("the precheck against %v was accepted", edited)
+		}
+	}
+	if g := GuardFor(record, live, nil, false); g.Guarded() {
+		t.Errorf("no schema, yet guarded as %+v", g)
 	}
 }

@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/hazame-hub/alder/internal/directory"
@@ -64,10 +65,16 @@ type Guard struct {
 	Record directory.ChangeRecord
 	// SelfChecking reports that Record differs from the planned record.
 	SelfChecking bool
+	// Precheck is a modify to send, alone, right before a delete on a server
+	// without the Assertion control: it deletes each verified value it
+	// names and adds it straight back, so it changes nothing, and it fails
+	// with noSuchAttribute when any of them has been removed or changed
+	// since the check. Nil when there is nothing it could name.
+	Precheck *directory.ChangeRecord
 }
 
 // Guarded reports whether the write carries any condition at all.
-func (g Guard) Guarded() bool { return g.Assertion != "" || g.SelfChecking }
+func (g Guard) Guarded() bool { return g.Assertion != "" || g.SelfChecking || g.Precheck != nil }
 
 // GuardFor works out how to send a change whose baseline has just been checked
 // against live, the entry as that check read it. assertion says the server
@@ -95,13 +102,98 @@ func GuardFor(record directory.ChangeRecord, live *directory.Entry, sch *schema.
 			}
 		}
 	}
-	if record.Type == directory.ChangeModify {
+	switch record.Type {
+	case directory.ChangeModify:
 		if mods, changed := selfChecking(record, live, sch); changed {
 			g.Record.Mods = mods
 			g.SelfChecking = true
 		}
+	case directory.ChangeDelete:
+		g.Precheck = deletePrecheck(record, live, sch)
 	}
 	return g
+}
+
+// deletePrecheck is the no-op modify sent right before a delete where there is
+// no Assertion control: every verified value of every attribute it can name,
+// deleted and added back in one atomic modify.
+//
+// A delete cannot be made self-checking the way a modify is -- it has no
+// values to precede -- so without it, an edit landing between the check and
+// the delete was deleted with the entry (the 2026-12-25 final review measured
+// that 7 times in 10 on 389 DS). The modify moves the condition to the last
+// round trip before the delete: an edit that removed or changed any value it
+// names refuses it, and the delete is not sent. What it changes when it
+// succeeds is nothing but the entry's modification time, and the entry is
+// deleted the next moment.
+//
+// It names no attribute that is part of the entry's name (some servers refuse
+// to delete a naming value even to put it back), and no DN-valued one: on 389
+// DS a delete and re-add of member values makes the memberOf plugin rewrite
+// every member entry, a write on entries nobody reviewed. It names at most
+// selfCheckingValueLimit values in all, the fewest-valued attributes first.
+func deletePrecheck(record directory.ChangeRecord, live *directory.Entry, sch *schema.Schema) *directory.ChangeRecord {
+	if sch == nil {
+		return nil
+	}
+	rdn := map[string]bool{}
+	for _, atv := range record.DN.RDN() {
+		rdn[foldAttribute(sch, atv.Type)] = true
+	}
+	type held struct {
+		name   string
+		values [][]byte
+	}
+	var candidates []held
+	seen := map[string]bool{}
+	names := make([]string, 0, len(live.Attributes))
+	for name := range live.Attributes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		values := live.Attributes[name]
+		key := foldAttribute(sch, name)
+		if seen[key] || rdn[key] || len(values) == 0 || !deletableByValue(sch, name) || dnValued(sch, name) {
+			continue
+		}
+		seen[key] = true
+		candidates = append(candidates, held{name: name, values: values})
+	}
+	sort.SliceStable(candidates, func(i, j int) bool { return len(candidates[i].values) < len(candidates[j].values) })
+	var mods []directory.Mod
+	total := 0
+	for _, c := range candidates {
+		if total+len(c.values) > selfCheckingValueLimit {
+			break
+		}
+		total += len(c.values)
+		mods = append(mods,
+			directory.Mod{Op: directory.ModDelete, Name: c.name, Values: c.values},
+			directory.Mod{Op: directory.ModAdd, Name: c.name, Values: c.values})
+	}
+	if len(mods) == 0 {
+		return nil
+	}
+	return &directory.ChangeRecord{DN: record.DN, Type: directory.ChangeModify, Mods: mods}
+}
+
+// selfCheckingAddLimit bounds the values an add to an attribute that holds
+// some is guarded with: each is deleted and added back in the same modify.
+const selfCheckingAddLimit = 16
+
+// dnValued reports an attribute whose values name other entries, by its
+// equality rule: a write to it is what referential plugins act on.
+func dnValued(sch *schema.Schema, name string) bool {
+	at := sch.AttributeType(name)
+	if at == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(sch.EffectiveEquality(at))) {
+	case "distinguishednamematch", "2.5.13.1", "uniquemembermatch", "2.5.13.23":
+		return true
+	}
+	return false
 }
 
 // selfChecking returns a modify's modifications with a deletion of the
@@ -149,9 +241,23 @@ func selfChecking(record directory.ChangeRecord, live *directory.Entry, sch *sch
 				directory.Mod{Op: directory.ModDelete, Name: m.Name, Values: held},
 				directory.Mod{Op: directory.ModReplace, Name: m.Name})
 			changed = true
+		case m.Op == directory.ModAdd && len(held) <= selfCheckingAddLimit && !dnValued(sch, m.Name):
+			// Adding to an attribute that holds values. The add alone fails
+			// only when the new value is already there; the values the check
+			// saw could have been removed or changed since and it would not
+			// notice. Deleting exactly those and adding them back with the
+			// new ones fails if any is gone, and otherwise leaves the
+			// attribute as the add alone would. Not for DN-valued attributes,
+			// whose delete and re-add 389 DS's memberOf plugin turns into a
+			// write on every member entry, and not past a few values.
+			out = append(out,
+				directory.Mod{Op: directory.ModDelete, Name: m.Name, Values: held},
+				directory.Mod{Op: directory.ModAdd, Name: m.Name, Values: append(append([][]byte{}, held...), m.Values...)})
+			changed = true
 		default:
-			// An add or a delete of named values already fails when the value
-			// is, or is no longer, there.
+			// A delete of named values already fails when a value is no
+			// longer there; a larger add, or one to a DN-valued attribute,
+			// goes as planned.
 			out = append(out, m)
 		}
 	}

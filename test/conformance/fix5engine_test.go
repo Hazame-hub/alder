@@ -5,16 +5,20 @@ package conformance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hazame-hub/alder/internal/api"
 	"github.com/hazame-hub/alder/internal/directory"
+	"github.com/hazame-hub/alder/internal/directory/ldapdriver"
 	"github.com/hazame-hub/alder/internal/dn"
+	"github.com/hazame-hub/alder/internal/plan"
 )
 
 // The engine fixes of the 2026-12-25 final review's "Justesse (moteur)" list
@@ -198,5 +202,133 @@ func TestASubtreeDeleteRacedByANewChildStopsNamingIt(t *testing.T) {
 		}
 		t.Logf("%s: %d runs stopped for the new child (leaves deleted before each stop: %v), %d applied whole before it arrived",
 			s.name, stopped, leftBehind, whole)
+	})
+}
+
+// fix5Person adds an inetOrgPerson below fix5Root with a title and a
+// displayName, for the guards to be checked against.
+func fix5Person(t *testing.T, sess directory.Session, name string, titles ...string) dn.DN {
+	t.Helper()
+	d := mustDN(t, "cn="+name+","+fix5Root)
+	mustApply(t, sess, directory.ChangeRecord{DN: d, Type: directory.ChangeAdd, Attrs: []directory.Attribute{
+		{Name: "objectClass", Values: bs("top", "person", "organizationalPerson", "inetOrgPerson")},
+		{Name: "cn", Values: bs(name)},
+		{Name: "sn", Values: bs("Fix5")},
+		{Name: "displayName", Values: bs("Fix 5 " + name)},
+		{Name: "title", Values: bs(titles...)},
+	}})
+	return d
+}
+
+// The self-checking forms a server without the Assertion control gets (389 DS
+// 3.1.2 in the harness), exercised on both servers by asking GuardFor for
+// them as Alder does when the control is absent. The 2026-12-25 final review
+// found two writes there unguarded: a delete, which won over an edit landed
+// in the moment after its check, and an add of a value to an attribute that
+// already held some.
+func TestTheGuardsWithoutTheAssertionControl(t *testing.T) {
+	eachServer(t, func(t *testing.T, s server, sess directory.Session) {
+		fix5Base(t, sess)
+		sch, err := sess.Schema(ctx(t))
+		if err != nil {
+			t.Fatalf("reading the schema: %v", err)
+		}
+		theirs := func(t *testing.T, target dn.DN) {
+			t.Helper()
+			if err := sess.Apply(ctx(t), directory.ChangeRecord{DN: target, Type: directory.ChangeModify,
+				Mods: []directory.Mod{{Op: directory.ModReplace, Name: "title", Values: bs("Theirs")}}}); err != nil {
+				t.Fatalf("the other administrator's change: %v", err)
+			}
+		}
+		code := func(err error) uint16 {
+			var ldapErr *ldapdriver.Error
+			if errors.As(err, &ldapErr) {
+				return ldapErr.Code
+			}
+			return 0
+		}
+		titles := func(t *testing.T, target dn.DN) []string {
+			t.Helper()
+			e, err := sess.Read(ctx(t), target, []string{"title"})
+			if err != nil {
+				t.Fatalf("reading %s: %v", target, err)
+			}
+			got := e.GetStrings("title")
+			sort.Strings(got)
+			return got
+		}
+
+		t.Run("a delete after an edit", func(t *testing.T) {
+			target := fix5Person(t, sess, "del-raced", "Engineer", "Mentor")
+			live, err := sess.Read(ctx(t), target, []string{"*"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := plan.GuardFor(directory.ChangeRecord{DN: target, Type: directory.ChangeDelete}, live, sch, false)
+			if g.Precheck == nil {
+				t.Fatalf("no precheck for a delete: %+v", g)
+			}
+			theirs(t, target)
+			if err := sess.Apply(ctx(t), *g.Precheck); code(err) != 16 {
+				t.Fatalf("the precheck after an edit: %v, want noSuchAttribute (16)", err)
+			}
+			if got := titles(t, target); len(got) != 1 || got[0] != "Theirs" {
+				t.Errorf("title = %v, want the other administrator's edit left standing", got)
+			}
+		})
+		t.Run("a delete nobody raced", func(t *testing.T) {
+			target := fix5Person(t, sess, "del-quiet", "Engineer", "Mentor")
+			live, err := sess.Read(ctx(t), target, []string{"*"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := plan.GuardFor(directory.ChangeRecord{DN: target, Type: directory.ChangeDelete}, live, sch, false)
+			if g.Precheck == nil {
+				t.Fatalf("no precheck for a delete: %+v", g)
+			}
+			if err := sess.Apply(ctx(t), *g.Precheck); err != nil {
+				t.Fatalf("the precheck with nothing in its way: %v", err)
+			}
+			if got := titles(t, target); len(got) != 2 || got[0] != "Engineer" || got[1] != "Mentor" {
+				t.Errorf("the precheck changed title to %v", got)
+			}
+			if err := sess.Apply(ctx(t), g.Record); err != nil {
+				t.Fatalf("the delete after its precheck: %v", err)
+			}
+		})
+		t.Run("an add of a value after an edit", func(t *testing.T) {
+			target := fix5Person(t, sess, "add-raced", "Engineer")
+			live, err := sess.Read(ctx(t), target, []string{"title"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := plan.GuardFor(directory.ChangeRecord{DN: target, Type: directory.ChangeModify,
+				Mods: []directory.Mod{{Op: directory.ModAdd, Name: "title", Values: bs("Lead")}}}, live, sch, false)
+			if !g.SelfChecking {
+				t.Fatalf("an add to a held attribute is not self-checking: %+v", g)
+			}
+			theirs(t, target)
+			if err := sess.Apply(ctx(t), g.Record); code(err) != 16 {
+				t.Fatalf("the guarded add after an edit: %v, want noSuchAttribute (16)", err)
+			}
+			if got := titles(t, target); len(got) != 1 || got[0] != "Theirs" {
+				t.Errorf("title = %v, want the other administrator's edit alone", got)
+			}
+		})
+		t.Run("an add of a value nobody raced", func(t *testing.T) {
+			target := fix5Person(t, sess, "add-quiet", "Engineer")
+			live, err := sess.Read(ctx(t), target, []string{"title"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := plan.GuardFor(directory.ChangeRecord{DN: target, Type: directory.ChangeModify,
+				Mods: []directory.Mod{{Op: directory.ModAdd, Name: "title", Values: bs("Lead")}}}, live, sch, false)
+			if err := sess.Apply(ctx(t), g.Record); err != nil {
+				t.Fatalf("the guarded add with nothing in its way: %v", err)
+			}
+			if got := titles(t, target); len(got) != 2 || got[0] != "Engineer" || got[1] != "Lead" {
+				t.Errorf("title = %v, want exactly the reviewed add: [Engineer Lead]", got)
+			}
+		})
 	})
 }

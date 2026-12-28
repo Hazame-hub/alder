@@ -8,6 +8,7 @@ import (
 
 	"github.com/hazame-hub/alder/internal/directory"
 	"github.com/hazame-hub/alder/internal/directory/ldapdriver"
+	"github.com/hazame-hub/alder/internal/schema"
 )
 
 // The baseline holding when the write lands, not only when it was checked.
@@ -192,5 +193,71 @@ func TestASecondChangeToTheSameEntryIsNotRefusedByTheFirst(t *testing.T) {
 	}
 	if want := []string{"(entryCSN=csn-1)", ""}; fmt.Sprint(rig.fake.assertions) != fmt.Sprint(want) {
 		t.Errorf("assertions = %q, want %q", rig.fake.assertions, want)
+	}
+}
+
+func planAliceDelete(t *testing.T, rig *testRig) ChangeRequest {
+	t.Helper()
+	// Equality rules decide which values can be deleted by value; the shared
+	// test schema has none.
+	rig.fake.sch = schema.Load("cn=subschema", map[string][]string{
+		schema.AttrAttributeTypes: {
+			"( 2.5.4.0 NAME 'objectClass' EQUALITY objectIdentifierMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.38 )",
+			"( 2.5.4.3 NAME 'cn' EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )",
+			"( 0.9.2342.19200300.100.1.1 NAME 'uid' EQUALITY caseIgnoreMatch SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )",
+			"( 0.9.2342.19200300.100.1.3 NAME 'mail' EQUALITY caseIgnoreIA5Match SYNTAX 1.3.6.1.4.1.1466.115.121.1.26 )",
+		},
+	})
+	p := planFor(t, rig, fmt.Sprintf(`{"changes":[{"dn":%q,"type":"delete"}]}`, planAlice))
+	item := p.Items[0]
+	if item.Record == nil || item.Baseline == nil {
+		t.Fatalf("the plan returned nothing to apply: %+v", item)
+	}
+	return withBaseline(*item.Record, *item.Baseline)
+}
+
+// Without the Assertion control a delete is preceded by a modify that deletes
+// and re-adds the values it was checked against. An edit landed after the
+// check refuses that modify, and the delete is never sent.
+func TestADeleteWithoutTheControlIsPrecededByANoOpThatCatchesAnEdit(t *testing.T) {
+	alice := personAt(t, planAlice, []string{"mail", "old@alder.test"})
+	rig := planRig(t, alice)
+	change := planAliceDelete(t, rig)
+	var sent []directory.ChangeRecord
+	rig.fake.onApply = func(ch directory.ChangeRecord) error {
+		sent = append(sent, ch)
+		if ch.Type == directory.ChangeModify {
+			alice.Set("mail", [][]byte{[]byte("someone-else@alder.test")})
+			return &ldapdriver.Error{Code: 16, Message: "no such attribute"}
+		}
+		return nil
+	}
+	wantStale(t, rig.do(t, http.MethodPost, "/api/v1/changes/apply", strings.NewReader(mustJSON(t, change))))
+	if len(sent) != 1 || sent[0].Type != directory.ChangeModify {
+		t.Fatalf("sent %+v, want the precheck alone", sent)
+	}
+	if mods := sent[0].Mods; len(mods) < 2 || mods[0].Op != directory.ModDelete || mods[1].Op != directory.ModAdd {
+		t.Errorf("the precheck is %+v, want a delete and re-add of the checked values", mods)
+	}
+}
+
+// A precheck this bind may not send (it may delete and not modify) proves
+// nothing, and the delete goes as it always went.
+func TestADeleteWhosePrecheckIsNotAllowedStillApplies(t *testing.T) {
+	alice := personAt(t, planAlice, []string{"mail", "old@alder.test"})
+	rig := planRig(t, alice)
+	change := planAliceDelete(t, rig)
+	rig.fake.onApply = func(ch directory.ChangeRecord) error {
+		if ch.Type == directory.ChangeModify {
+			return &ldapdriver.Error{Code: 50, Message: "insufficient access"}
+		}
+		return nil
+	}
+	res := rig.do(t, http.MethodPost, "/api/v1/changes/apply", strings.NewReader(mustJSON(t, change)))
+	if res.Status != http.StatusOK {
+		t.Fatalf("status = %d\nbody: %s", res.Status, res.Body)
+	}
+	if n := len(rig.fake.applied); n != 1 || rig.fake.applied[0].Type != directory.ChangeDelete {
+		t.Errorf("applied %+v, want the delete", rig.fake.applied)
 	}
 }

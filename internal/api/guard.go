@@ -36,7 +36,27 @@ func applyVerified(ctx context.Context, conn directory.Session, record directory
 		}
 		return conn.Apply(ctx, record)
 	}
+	if v.guard.Precheck != nil {
+		// The no-op modify first. Refused because a value it names is gone
+		// or the entry is, it is the stale write the delete would have been,
+		// and the delete is not sent. Refused for any other reason -- this
+		// bind may delete the entry and not modify it -- it proves nothing
+		// either way, and the delete goes as it went before.
+		if err := conn.Apply(ctx, *v.guard.Precheck); err != nil && movedUnderneath(err) {
+			return err
+		}
+	}
 	return conn.Apply(ctx, v.guard.Record)
+}
+
+// movedUnderneath reports the refusals a precheck meets when the entry moved
+// after its check: a value it deletes is no longer there, or the entry is not.
+func movedUnderneath(err error) bool {
+	var ldapErr *ldapdriver.Error
+	if !errors.As(err, &ldapErr) || ldapErr.IsClientSide() {
+		return false
+	}
+	return ldapErr.Code == ldap.LDAPResultNoSuchAttribute || ldapErr.Code == ldap.LDAPResultNoSuchObject
 }
 
 // staleAtWrite reports whether the directory refused a guarded change because
