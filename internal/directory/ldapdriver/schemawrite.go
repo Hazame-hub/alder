@@ -2,6 +2,7 @@ package ldapdriver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -116,7 +117,11 @@ func (s *session) configSchemaTargets(ctx context.Context, caps directory.Capabi
 		// 32))" in a sentence that already says the session cannot read it
 		// is protocol noise. Anything else keeps its reason.
 		reason := ""
-		if !ldap.IsErrorAnyOf(err, ldap.LDAPResultNoSuchObject, ldap.LDAPResultInsufficientAccessRights) {
+		// searchLocked returns this package's *Error, not the library's, so
+		// the library's IsErrorAnyOf never matched here.
+		var de *Error
+		ordinary := errors.As(err, &de) && (de.IsNoSuchObject() || de.IsInsufficientAccess())
+		if !ordinary && !ldap.IsErrorAnyOf(err, ldap.LDAPResultNoSuchObject, ldap.LDAPResultInsufficientAccessRights) {
 			reason = fmt.Sprintf(" (%s)", err)
 		}
 		return directory.SchemaWrite{

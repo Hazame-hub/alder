@@ -1,3 +1,4 @@
+import * as React from "react";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
@@ -275,7 +276,7 @@ export function SchemaEditorDialog({
             <div className="space-y-1.5">
               <Label>Which collection</Label>
               <Select value={targetDn} onValueChange={setTargetDn}>
-                <SelectTrigger>
+                <SelectTrigger aria-label="Which collection">
                   <SelectValue placeholder="Choose one" />
                 </SelectTrigger>
                 <SelectContent>
@@ -344,7 +345,7 @@ export function SchemaEditorDialog({
                             set("classKind", v as DefinitionForm["classKind"])
                           }
                         >
-                          <SelectTrigger>
+                          <SelectTrigger aria-label="Kind">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -382,6 +383,7 @@ export function SchemaEditorDialog({
                       >
                         <div className="flex gap-2">
                           <Input
+                            aria-label="Syntax"
                             value={form.syntax}
                             placeholder={directoryString}
                             onChange={(e) => set("syntax", e.target.value)}
@@ -497,11 +499,23 @@ function Field({
   hint?: string;
   children: React.ReactNode;
 }) {
+  const id = React.useId();
+  const hintId = `${id}-hint`;
+  // A lone Input is tied to the label and hint here. A field holding
+  // anything else names its own control (aria-label on it).
+  const control =
+    React.isValidElement<React.ComponentProps<typeof Input>>(children) && children.type === Input
+      ? React.cloneElement(children, { id, "aria-describedby": hint ? hintId : undefined })
+      : children;
   return (
     <div className="space-y-1.5">
-      <Label>{label}</Label>
-      {children}
-      {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+      <Label htmlFor={control === children ? undefined : id}>{label}</Label>
+      {control}
+      {hint ? (
+        <p id={hintId} className="text-xs text-muted-foreground">
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
 }

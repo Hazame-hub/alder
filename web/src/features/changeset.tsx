@@ -627,7 +627,7 @@ function ResultPanel({
       <div className="flex items-start justify-between gap-3">
         <div
           className={`flex items-center gap-1.5 text-sm font-medium ${
-            failed ? "text-warning-tint-foreground" : "text-success"
+            failed ? "text-warning-tint-foreground" : "text-success-tint-foreground"
           }`}
         >
           {failed ? (

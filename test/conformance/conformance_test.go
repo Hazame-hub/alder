@@ -1513,6 +1513,12 @@ func TestSchemaWriteReportsWhyItIsUnavailable(t *testing.T) {
 		if w.Unavailable == "" {
 			t.Error("schema editing is unavailable and nothing says why")
 		}
+		// The ordinary case -- the configuration tree answers "no such
+		// object" to a data-suffix bind -- is said in words, without the
+		// result code.
+		if strings.Contains(w.Unavailable, "(code ") {
+			t.Errorf("the reason carries a result code: %s", w.Unavailable)
+		}
 	})
 }
 

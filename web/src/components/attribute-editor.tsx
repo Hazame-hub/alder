@@ -186,6 +186,7 @@ export function AttributeEditor({
   pickerBase,
   distinctiveDescs,
   configMark,
+  oneValue,
 }: {
   name: string;
   kind: EntryAttribute["kind"];
@@ -200,8 +201,14 @@ export function AttributeEditor({
   distinctiveDescs?: Set<string>;
   /** What the configuration model says, on a configuration entry. */
   configMark?: ConfigMark;
+  /**
+   * One field however many values the attribute may hold: bulk edit adds or
+   * removes one value at a time. Unlike singleValue it claims nothing about
+   * the schema, so no "single-valued" badge is shown.
+   */
+  oneValue?: boolean;
 }) {
-  const single = kind.singleValue === true;
+  const single = kind.singleValue === true || oneValue === true;
   const asText = multiline(kind, values.map(textValue));
   // A DN-valued attribute gets a picker. Typing a full distinguished name by
   // hand is the step where "add this person to that group" goes wrong.
@@ -261,7 +268,7 @@ export function AttributeEditor({
           )}
           {required ? <span className="ml-0.5 text-destructive">*</span> : null}
         </Label>
-        {single ? <Badge variant="outline">single-valued</Badge> : null}
+        {kind.singleValue === true ? <Badge variant="outline">single-valued</Badge> : null}
         {kind.known === false ? (
           <Badge variant="warning">not in the schema</Badge>
         ) : kind.syntaxLabel ? (

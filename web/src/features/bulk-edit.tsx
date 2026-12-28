@@ -289,7 +289,8 @@ export function BulkEditDialog({
                     <AttributeEditor
                       name={chosen.kind.name}
                       // One field for an add or a removal: see takesOneValue.
-                      kind={takesOneValue(effectiveOp) ? { ...chosen.kind, singleValue: true } : chosen.kind}
+                      kind={chosen.kind}
+                      oneValue={takesOneValue(effectiveOp)}
                       required={false}
                       values={values}
                       onChange={setValues}
