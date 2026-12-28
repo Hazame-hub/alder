@@ -750,13 +750,8 @@ func holds(p apiclient.Plan, n int) error {
 // unsigned plan that nobody asked to be signed. It is returned beside a
 // refusal too, so the refusal's JSON says what the signature amounted to.
 func readSavedPlan(env *Env, path string, trustedPaths []string, minSigners int) (*savedPlan, *verifyEnvelope, error) {
-	switch {
-	case minSigners < 0:
-		return nil, nil, usagef("--min-signers is a number of keys, and cannot be negative")
-	case minSigners > 0 && len(trustedPaths) == 0:
-		return nil, nil, usagef("--min-signers counts signatures by --trusted-keys, and none was given")
-	case minSigners > signing.MaxSignatures:
-		return nil, nil, usagef("--min-signers %d: a signed plan carries at most %d signatures", minSigners, signing.MaxSignatures)
+	if err := checkMinSigners(minSigners, trustedPaths); err != nil {
+		return nil, nil, err
 	}
 	var trusted signing.TrustedKeys
 	if len(trustedPaths) > 0 {
@@ -844,6 +839,27 @@ func readSavedPlan(env *Env, path string, trustedPaths []string, minSigners int)
 // trustedSigners counts the distinct trusted keys whose signatures verified.
 // alder sign will not add a key's signature twice, but a file can be edited
 // to carry one twice, so the count is by key id: one reviewer is never two.
+// checkMinSigners refuses a --min-signers no document could meet, before
+// anything is read: apply --plan and verify share it, so the two-person rule
+// means the same on both.
+func checkMinSigners(minSigners int, trustedPaths []string) error {
+	named := false
+	for _, p := range trustedPaths {
+		if strings.TrimSpace(p) != "" {
+			named = true
+		}
+	}
+	switch {
+	case minSigners < 0:
+		return usagef("--min-signers is a number of keys, and cannot be negative")
+	case minSigners > 0 && !named:
+		return usagef("--min-signers counts signatures by --trusted-keys, and none was given")
+	case minSigners > signing.MaxSignatures:
+		return usagef("--min-signers %d: a signed document carries at most %d signatures", minSigners, signing.MaxSignatures)
+	}
+	return nil
+}
+
 func trustedSigners(r signing.Result) int {
 	seen := map[string]bool{}
 	for _, s := range r.Signers {

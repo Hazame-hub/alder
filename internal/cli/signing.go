@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -44,6 +45,7 @@ type signOptions struct {
 type verifyOptions struct {
 	trusted             []string
 	requireSignedLabels bool
+	minSigners          int
 	json                bool
 }
 
@@ -168,7 +170,10 @@ func keyShowCmd(env *Env) *cobra.Command {
 	}, func(_ context.Context, args []string) error {
 		trusted, err := signing.LoadTrustedKeys([]string{args[0]})
 		if err != nil {
-			return failf("key", "%v", err)
+			// LoadTrustedKeys speaks of "trusted keys", which key show has
+			// nothing to do with: name the file and what is wrong with it.
+			reason := strings.TrimPrefix(err.Error(), "trusted key "+strings.TrimSpace(args[0])+": ")
+			return failf("key", "%s: %s", safe(args[0]), safe(reason))
 		}
 		for _, id := range trusted.IDs() {
 			writef(env.Stdout, "%s\n", id)
@@ -293,9 +298,11 @@ func verifyCmd(env *Env) *cobra.Command {
 			"A signature made by this release also covers its signer label and time. One\n" +
 			"made before 1.44 covers the document only: it still verifies, and the report\n" +
 			"marks its label and time as not signed. --require-signed-labels refuses it.\n\n" +
-			"Exit status: 0 verified, 3 untrusted, unsigned, or (with\n" +
-			"--require-signed-labels) a trusted signature whose label is not signed,\n" +
-			"7 usage error, 8 invalid or unreadable.",
+			"--min-signers N asks for valid signatures by N distinct keys --trusted-keys\n" +
+			"names, as apply --plan does: a two-person rule. Each key counts once.\n\n" +
+			"Exit status: 0 verified, 3 untrusted, unsigned, signed by fewer than\n" +
+			"--min-signers trusted keys, or (with --require-signed-labels) a trusted\n" +
+			"signature whose label is not signed, 7 usage error, 8 invalid or unreadable.",
 		Args: argsBetween(1, 1, "one document file, or - for standard input"),
 	}, func(_ context.Context, args []string) error {
 		return runVerify(env, o, args)
@@ -304,25 +311,33 @@ func verifyCmd(env *Env) *cobra.Command {
 	f.StringArrayVar(&o.trusted, "trusted-keys", nil, "a public key file or a directory of them; repeatable")
 	f.BoolVar(&o.requireSignedLabels, "require-signed-labels", false,
 		"refuse a trusted signature that does not cover its signer label and time (made before 1.44)")
+	f.IntVar(&o.minSigners, "min-signers", 0,
+		"require valid signatures by at least N distinct keys --trusted-keys names")
 	f.BoolVar(&o.json, "json", false, "report the result as JSON on standard output")
-	envflags.Exclude(f, "trusted-keys", "require-signed-labels", "json")
+	envflags.Exclude(f, "trusted-keys", "require-signed-labels", "min-signers", "json")
 	return cmd
 }
 
 func runVerify(env *Env, o verifyOptions, args []string) (err error) {
 	defer func() { err = asJSON(env, o.json, err) }()
-	data, name, err := env.readInput(args[0], "the document", maxRequestBytes)
-	if err != nil {
+	if err := checkMinSigners(o.minSigners, o.trusted); err != nil {
 		return err
 	}
 	trusted, err := signing.LoadTrustedKeys(o.trusted)
 	if err != nil {
 		return failf("key", "%v", err)
 	}
+	if o.minSigners > len(trusted) {
+		return usagef("--min-signers %d, but --trusted-keys names %s: no document could meet it",
+			o.minSigners, plural(len(trusted), "key", "keys"))
+	}
+	data, name, err := env.readInput(args[0], "the document", maxRequestBytes)
+	if err != nil {
+		return err
+	}
 
 	document := bytes.TrimSpace(data)
 	if !signing.IsEnvelope(document) {
-		writef(env.Stderr, "%s carries no signature.\n", name)
 		return notApplicable("unsigned", "%s carries no signature", name)
 	}
 	envelope, derr := signing.Decode(document)
@@ -344,7 +359,9 @@ func runVerify(env *Env, o verifyOptions, args []string) (err error) {
 		// named and did not match: none was named at all.
 		result.Detail = "no --trusted-keys was given, so no signature was checked"
 	}
-	if result.Detail != "" {
+	// The detail is printed only when it is all there is to say: a refusal
+	// below says the same thing in its own line, and twice is noise.
+	if result.Detail != "" && result.Status == signing.Verified {
 		writef(env.Stderr, "  %s\n", safe(result.Detail))
 	}
 	unsignedLabels := 0
@@ -355,15 +372,22 @@ func runVerify(env *Env, o verifyOptions, args []string) (err error) {
 			}
 		}
 	}
+	tooFew := result.Status == signing.Verified && trustedSigners(result) < o.minSigners
 	if o.json {
+		detail := result.Detail
+		if tooFew {
+			// "verified" alone, with exit 3, would leave a script to work out why.
+			detail = fmt.Sprintf("signed by %s --trusted-keys names, and --min-signers asks for %d",
+				plural(trustedSigners(result), "key", "keys"), o.minSigners)
+		}
 		if err := writeJSON(env, verifyEnvelope{Status: string(result.Status), Signers: result.Signers,
-			Detail: result.Detail, Payload: payloadSummary(envelope.Payload)}); err != nil {
+			Detail: detail, Payload: payloadSummary(envelope.Payload)}); err != nil {
 			return err
 		}
 		// The result is the answer and is already written; what follows only
 		// sets the exit status, so no second JSON document.
 		switch {
-		case result.Status == signing.Verified && unsignedLabels > 0:
+		case result.Status == signing.Verified && (unsignedLabels > 0 || tooFew):
 			return &ExitError{Code: ExitNotApplicable}
 		case result.Status == signing.Verified:
 			return nil
@@ -374,6 +398,10 @@ func runVerify(env *Env, o verifyOptions, args []string) (err error) {
 		}
 	}
 	switch {
+	case tooFew:
+		return notApplicable("signatures_too_few",
+			"%s is signed by %s --trusted-keys names, and --min-signers asks for %d",
+			name, plural(trustedSigners(result), "key", "keys"), o.minSigners)
 	case result.Status == signing.Verified && unsignedLabels > 0:
 		return notApplicable("signature_labels_unsigned",
 			"%s: %s made before 1.44, so the signer label and time are not covered, "+

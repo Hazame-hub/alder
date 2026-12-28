@@ -299,3 +299,61 @@ func TestSignOutputFollowsTheTerminal(t *testing.T) {
 	out := filepath.Join(dir, "s.json")
 	expectCode(t, newStub(t).run(t, runOpts{noConnection: true, stdoutTerminal: true}, "sign", doc, "--key", key, "-o", out), ExitOK)
 }
+
+// verify --min-signers is apply --plan's two-person rule, asked offline: a CI
+// step can check that two reviewers signed before anything is applied.
+func TestVerifyMinSignersCountsDistinctTrustedKeys(t *testing.T) {
+	dir := t.TempDir()
+	first, firstPub := generateKey(t, dir, "first")
+	second, secondPub := generateKey(t, dir, "second")
+	doc := writeTemp(t, dir, "package.json", signableDoc)
+	once := filepath.Join(dir, "once.json")
+	twice := filepath.Join(dir, "twice.json")
+	expectCode(t, newStub(t).run(t, runOpts{noConnection: true}, "sign", doc, "--key", first, "--output", once), ExitOK)
+	expectCode(t, newStub(t).run(t, runOpts{noConnection: true}, "sign", once, "--key", second, "--output", twice), ExitOK)
+	verify := func(args ...string) result {
+		return newStub(t).run(t, runOpts{noConnection: true}, append([]string{"verify"}, args...)...)
+	}
+
+	expectCode(t, verify(twice, "--trusted-keys", firstPub, "--trusted-keys", secondPub, "--min-signers", "2"), ExitOK)
+
+	r := verify(once, "--trusted-keys", firstPub, "--trusted-keys", secondPub, "--min-signers", "2")
+	expectCode(t, r, ExitNotApplicable)
+	if !strings.Contains(r.stderr, "signed by 1 key --trusted-keys names, and --min-signers asks for 2") {
+		t.Errorf("stderr: %s", r.stderr)
+	}
+	j := verify(once, "--trusted-keys", firstPub, "--trusted-keys", secondPub, "--min-signers", "2", "--json")
+	expectCode(t, j, ExitNotApplicable)
+	if !strings.Contains(j.stdout, `"detail": "signed by 1 key`) {
+		t.Errorf("--json does not say why: %s", j.stdout)
+	}
+
+	// One key named twice is still one reviewer.
+	expectCode(t, verify(twice, "--trusted-keys", firstPub, "--trusted-keys", firstPub, "--min-signers", "2"), ExitUsage)
+	expectCode(t, verify(twice, "--min-signers", "2"), ExitUsage)
+	expectCode(t, verify(twice, "--trusted-keys", firstPub, "--min-signers", "-1"), ExitUsage)
+}
+
+// p-6: a refusal is said once, not as a report line and again as the error.
+func TestVerifySaysARefusalOnce(t *testing.T) {
+	dir := t.TempDir()
+	_, public := generateKey(t, dir, "mine")
+	doc := writeTemp(t, dir, "snapshot.json", signableDoc)
+	r := newStub(t).run(t, runOpts{noConnection: true}, "verify", doc, "--trusted-keys", public)
+	expectCode(t, r, ExitNotApplicable)
+	if n := strings.Count(r.stderr, "carries no signature"); n != 1 {
+		t.Errorf("said %d times:\n%s", n, r.stderr)
+	}
+}
+
+// p-7: key show names the mix-up, not trust and PEM block types.
+func TestKeyShowSaysAPrivateKeyIsThePrivateHalf(t *testing.T) {
+	dir := t.TempDir()
+	private, _ := generateKey(t, dir, "mine")
+	r := newStub(t).run(t, runOpts{noConnection: true}, "key", "show", private)
+	expectCode(t, r, ExitFailed)
+	if strings.Contains(r.stderr, "trusted key") || strings.Contains(r.stderr, "PEM block") ||
+		!strings.Contains(r.stderr, "private key") {
+		t.Errorf("stderr: %s", r.stderr)
+	}
+}

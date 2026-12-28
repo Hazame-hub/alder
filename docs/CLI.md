@@ -849,8 +849,11 @@ connection flags.
   a directory of `.pem` files, and repeats. `--json` prints the result and what
   the document claims to be, never its contents. A trusted signature made
   before 1.44 is marked `(label and time not signed: an older signature)`;
-  `--require-signed-labels` refuses it (exit 3). See
-  [SIGNING.md](SIGNING.md).
+  `--require-signed-labels` refuses it (exit 3). `--min-signers N` asks
+  for valid signatures by N distinct keys `--trusted-keys` names, as `apply
+  --plan` does, and exits 3 (`signatures_too_few`) with fewer; asking for
+  more keys than are named, or giving it without `--trusted-keys`, is a
+  usage error (7). See [SIGNING.md](SIGNING.md).
 
 A server started with `alder serve --trusted-keys` reports what a document's
 signature amounted to wherever it reads one, and `--require-signature` makes it
