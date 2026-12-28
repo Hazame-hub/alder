@@ -738,7 +738,13 @@ func applyReviewed(ctx context.Context, env *Env, r *remote, p apiclient.Plan, r
 			"have been written: plan again to see the directory as it is now", why.Message)
 	}
 	if res.StatusCode() != http.StatusOK {
-		return r.refusal(ctx, "applying the plan", res.HTTPResponse, res.Body)
+		refused := r.refusal(ctx, "applying the plan", res.HTTPResponse, res.Body)
+		if strings.Contains(refused.Message, "a value was withheld") {
+			// The documented limit, met: say the way round it where it bites.
+			refused.Message += "\n  A desired-state record is applied from the plan, which never carries a password. " +
+				"Apply a record that sets one with --mode changes (docs/CLI.md, Limitations). Nothing was written."
+		}
+		return refused
 	}
 	if res.JSON200 == nil {
 		return failf("outcome_unknown", "Alder's answer to the apply is not a result; plan again to see the directory as it is now")
