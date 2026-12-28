@@ -2229,7 +2229,7 @@ to contradict the plan — add an entry.
 - **Exit codes are a small stable table.** 0 done or no differences, 1 differences,
   2 incomplete (winning over 1), 3 not applicable as written, 4 the plan no longer
   holds (`plan_stale` or `plan_mismatch`), 5 not confirmed, 6 stopped partway,
-  7 usage, 8 anything else. Differences are not a failure, and a partial
+  7 usage (a malformed input among it, since 2026-12-28), 8 anything else. Differences are not a failure, and a partial
   comparison is never reported as "no differences".
 - **Apply always plans, and applies that plan.** What is sent is the web
   interface's rule from `web/src/lib/plan.ts`, ported and tested case for case: an
@@ -7670,3 +7670,37 @@ every one `not_a_dn`, and a delete's plan impact did not count them.
   drops the old one, counts the posixGroups naming the login; a move does not.
   One `(memberUid=*)` probe per naming context first, so a directory without
   posixGroups pays one search and no per-entry reads.
+
+### 2026-12-28 — malformed input exits 7; Ctrl+C at a password prompt exits 5
+
+From the CLI review of 2026-12-25 (p-12, m-6). Two outcomes moved out of 8,
+"anything else", into the number that already described them. Exit codes are
+covered by the 1.x promise (COMPATIBILITY.md, section 3), so this is recorded
+as a change to it, not slipped in as a fix.
+
+- **An input that does not parse exits 7.** `get 'bad dn'`, `search '(bad'`,
+  an LDIF that does not parse, a file that is not the JSON document it
+  should be (a snapshot, change requests, a package, a preflight artifact, a
+  replication or configuration document) exited 8, beside "the server could
+  not be reached". The fix for both is different: one is in what was typed,
+  the other is to try again. 7 already said "the command line was wrong";
+  what it names is part of it. The client's own checks use `malformedf`;
+  Alder's refusals of the same kind -- `bad_request`, `ldif_mode_mismatch`,
+  `snapshot_invalid`, `package_invalid`, `recovery_invalid` -- are mapped in
+  `refusal`. Nothing was written in any of them.
+- **Not moved:** a file that cannot be read (8: the path may be right and
+  the disk wrong), a document that parses but fails its checksum or comes
+  from a newer format (8: it is well formed, something else is wrong), a
+  signature that does not verify (8, as SIGNING.md says), and a project that
+  is not valid (3: `project validate` answers that question, and 3 is its
+  documented answer, YAML syntax included).
+- **Ctrl+C, SIGTERM or `--timeout` at a password prompt exits 5.** It exited
+  8 (`interrupted`), while the same key at apply's question exits 5. At the
+  prompt nothing has been sent with the password and nothing written, which
+  is exactly what 5 says; the `Local` code stays `interrupted` (or
+  `timeout`). Ctrl+C anywhere else still exits 8.
+- **Why not leave it for 2.0.** The promise exists so a script's branches
+  keep meaning what they meant. A script that branches on 8 to retry would
+  retry a typo forever; on 7, it stops. The numbers move toward what the
+  table already says, in the release that has not shipped yet (1.44), and
+  COMPATIBILITY.md lists both under 1.44.

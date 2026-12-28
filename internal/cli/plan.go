@@ -339,13 +339,13 @@ func (in *planInput) load(env *Env, o planOptions, args []string) error {
 	dec.DisallowUnknownFields()
 	var changes []apiclient.ChangeRequest
 	if err := dec.Decode(&changes); err != nil {
-		return failf("changes_invalid", "%s is not a JSON array of change requests: %v", name, err)
+		return malformedf("changes_invalid", "%s is not a JSON array of change requests: %v", name, err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return failf("changes_invalid", "%s holds more than one JSON document", name)
+		return malformedf("changes_invalid", "%s holds more than one JSON document", name)
 	}
 	if len(changes) == 0 {
-		return failf("changes_invalid", "%s holds no change requests", name)
+		return malformedf("changes_invalid", "%s holds no change requests", name)
 	}
 	in.staged = changes
 	in.kind, in.digest = "changes", inputDigest(data)

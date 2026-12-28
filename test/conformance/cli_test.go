@@ -233,7 +233,7 @@ func TestCLISnapshotDiffPlanApply(t *testing.T) {
 		// A file that is not a snapshot, and one edited after capture.
 		notJSON := filepath.Join(dir, "broken.json")
 		_ = os.WriteFile(notJSON, []byte("dn: "+cliOU+"\n"), 0o600)
-		wantExit(t, run(cliOpts{}, "diff", notJSON, "@live"), cli.ExitFailed, "diff of a file that is not JSON")
+		wantExit(t, run(cliOpts{}, "diff", notJSON, "@live"), cli.ExitUsage, "diff of a file that is not JSON")
 		tampered := filepath.Join(dir, "tampered.json")
 		_ = os.WriteFile(tampered, bytes.Replace(data, []byte(`"Before"`), []byte(`"Tampered"`), 1), 0o600)
 		r = run(cliOpts{}, "diff", tampered, "@live", "--json")

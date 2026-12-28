@@ -211,7 +211,7 @@ func TestAFileThatIsNotOneJSONObjectIsNeverSent(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newStub(t)
 			r := s.run(t, runOpts{}, "diff", writeTemp(t, dir, "x.json", content), "@live")
-			expectCode(t, r, ExitFailed)
+			expectCode(t, r, ExitUsage)
 			if len(s.called("POST /api/v1/diff")) != 0 || len(s.called("POST /api/v1/session")) != 0 {
 				t.Error("the file was sent")
 			}

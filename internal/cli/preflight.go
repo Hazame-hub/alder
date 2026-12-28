@@ -73,7 +73,7 @@ func runPreflight(ctx context.Context, env *Env, conn *connection, o preflightOp
 	}
 	document := bytes.TrimSpace(data)
 	if len(document) == 0 || document[0] != '{' || !json.Valid(document) {
-		return failf("artifact_not_json", "%s is not a JSON document, so it is not an Alder change package or snapshot", name)
+		return malformedf("artifact_not_json", "%s is not a JSON document, so it is not an Alder change package or snapshot", name)
 	}
 
 	ctx, cancel := conn.bound(ctx)

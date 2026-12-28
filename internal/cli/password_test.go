@@ -137,7 +137,7 @@ func TestAPasswordGivenNowhereIsAskedForAtATerminal(t *testing.T) {
 		{"nothing typed", &asker{answer: ""}, ExitUsage, "alder: the password typed at the terminal is empty\n"},
 		{"a terminal that cannot hide what is typed", &asker{err: errCannotAsk}, ExitUsage,
 			"this terminal cannot read a password without showing it"},
-		{"interrupted", &asker{err: failf("interrupted", "interrupted while asking for the password")}, ExitFailed,
+		{"interrupted", &asker{err: interruptedAtPrompt(canceledContext())}, ExitNotConfirmed,
 			"interrupted while asking for the password"},
 	}
 	for _, tc := range refused {
@@ -220,4 +220,10 @@ func TestReadPasswordLine(t *testing.T) {
 	if _, err := readPasswordLine(iotest.ErrReader(boom)); !errors.Is(err, boom) {
 		t.Errorf("err = %v", err)
 	}
+}
+
+func canceledContext() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
 }

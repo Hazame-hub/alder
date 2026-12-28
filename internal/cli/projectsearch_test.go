@@ -197,13 +197,14 @@ func TestProjectSearchMatchingNothingSucceeds(t *testing.T) {
 		t.Errorf("stdout %q, stderr:\n%s", r.stdout, r.stderr)
 	}
 
-	// The same refusal when something does match is the directory's, and fails.
+	// The same refusal when something does match is a refusal of what was
+	// sent, and fails as malformed input does.
 	s = newStub(t)
 	exportStub(s, http.StatusBadRequest, `{"error":"bad_request","message":"no"}`)
 	s.reply("POST /api/v1/search", http.StatusOK, `{"entries":[{"dn":"uid=a"}],"truncated":false}`)
 	dir = searchProject(t, s)
 	r = s.run(t, projectRun, "project", "search", "--project", dir, "people/locked", "--env", "dev")
-	expectCode(t, r, ExitFailed)
+	expectCode(t, r, ExitUsage)
 }
 
 func TestProjectSearchJSONIsTheEntriesAsOneArray(t *testing.T) {

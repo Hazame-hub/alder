@@ -129,7 +129,7 @@ func TestPreflightRefusesWhatIsNotJSONBeforeSendingIt(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	})
 	r := s.run(t, runOpts{}, "preflight", file)
-	expectCode(t, r, ExitFailed)
+	expectCode(t, r, ExitUsage)
 	if sent {
 		t.Fatal("a document that is not JSON was sent")
 	}

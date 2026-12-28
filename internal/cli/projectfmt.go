@@ -101,7 +101,7 @@ func runProjectFmt(env *Env, path string, check, jsonMode bool) (err error) {
 			}
 			formatted, err := ldif.Format(raw)
 			if err != nil {
-				return failf("format", "cannot format %s: %s", safe(shown), safe(err.Error()))
+				return malformedf("format", "cannot format %s: %s", safe(shown), safe(err.Error()))
 			}
 			if !bytes.Equal(raw, formatted) {
 				changed = append(changed, fmtFile{shown: shown, real: real, formatted: formatted, mode: info.Mode().Perm()})

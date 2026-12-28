@@ -121,6 +121,13 @@ func usagef(format string, a ...any) *ExitError {
 	return &ExitError{Code: ExitUsage, Local: "usage", Message: fmt.Sprintf(format, a...)}
 }
 
+// malformedf is an input the command was given that does not parse: a file
+// that is not the JSON or LDIF it should be. It exits 7, as a wrong command
+// line does, and as Alder's own refusal of a malformed input does.
+func malformedf(local, format string, a ...any) *ExitError {
+	return &ExitError{Code: ExitUsage, Local: local, Message: fmt.Sprintf(format, a...)}
+}
+
 func failf(local, format string, a ...any) *ExitError {
 	return &ExitError{Code: ExitFailed, Local: local, Message: fmt.Sprintf(format, a...)}
 }

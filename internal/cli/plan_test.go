@@ -96,7 +96,7 @@ func TestMalformedInputIsAlderRefusalKeptWhole(t *testing.T) {
 	s.reply("POST /api/v1/plan", http.StatusBadRequest, refusal)
 	ldifFile := writeTemp(t, t.TempDir(), "a.ldif", "dn: uid=a\nnonsense\n")
 	r := s.run(t, runOpts{}, "plan", ldifFile)
-	expectCode(t, r, ExitFailed)
+	expectCode(t, r, ExitUsage)
 	if !strings.Contains(r.stderr, "line 3: missing a colon") {
 		t.Errorf("stderr = %s", r.stderr)
 	}
@@ -111,7 +111,7 @@ func TestChangeRequestsWithUnknownFieldsAreRefusedNotTrimmed(t *testing.T) {
 	s := newStub(t)
 	file := writeTemp(t, t.TempDir(), "c.json", `[{"dn":"`+aliceDN+`","type":"delete","recursive":true}]`)
 	r := s.run(t, runOpts{}, "plan", "--changes", file)
-	expectCode(t, r, ExitFailed)
+	expectCode(t, r, ExitUsage)
 	if len(s.called("POST /api/v1/session")) != 0 {
 		t.Error("sent a change with part of it dropped")
 	}

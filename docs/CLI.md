@@ -223,8 +223,8 @@ compatibility promise.
 | 4 | The plan no longer holds: the directory changed after it was made (`plan_stale`), or the operations sent are not the ones planned (`plan_mismatch`). Nothing was written. |
 | 5 | Not confirmed: declined, or no confirmation could be given. Nothing was written. |
 | 6 | `apply` stopped after writing some of its changes |
-| 7 | The command line was wrong, including an unknown command or flag. Nothing was sent. |
-| 8 | Anything else. Alder or the directory refused, a server could not be reached, a file could not be read or written, or Alder hit an internal error, which it reports as one rather than crashing with the Go runtime's exit 2. |
+| 7 | The command line was wrong, including an unknown command or flag, or an input it gives that does not parse: a DN or filter that is not one, an LDIF that does not parse, a file that is not the JSON document it should be (Alder's `bad_request`, `ldif_mode_mismatch`, `snapshot_invalid`, `package_invalid` and `recovery_invalid` among them). Nothing was written. |
+| 8 | Anything else. Alder or the directory refused, a server could not be reached, a file could not be read or written, a document's checksum or signature does not match, or Alder hit an internal error, which it reports as one rather than crashing with the Go runtime's exit 2. |
 
 The numbers follow the tools they answer the same question as: `diff` follows
 diff(1), where 1 is "they differ", and `plan --detailed-exitcode` follows
@@ -820,7 +820,9 @@ directory and validated there. See
 - **`inspect`** reads a package and checks everything that needs no directory:
   format, version, unknown fields, duplicate identifiers, missing dependencies,
   cycles, DNs, definitions, secrets and the checksum. It needs only `--api-url`,
-  so it runs in a pipeline before there are credentials.
+  so it runs in a pipeline before there are credentials. Exit 0 readable,
+  7 not a package (not JSON, or malformed), 8 unreadable, a checksum that
+  does not match, or no answer from Alder.
 - **`validate`** asks a directory what the package means there: what is ready,
   what it already satisfies, what conflicts, what is missing, what this server
   cannot do.
@@ -997,7 +999,9 @@ several.
 
 Exit status: 0 compatible, 1 compatible once the listed prerequisites are done,
 2 incomplete (something could not be decided), 3 incompatible, 7 usage,
-8 failure -- including an artifact Alder refused as malformed or forged.
+including an artifact that is not JSON or that Alder refused as
+malformed, 8 failure -- including one whose checksum or signature does not
+match.
 
 ---
 
@@ -1369,8 +1373,8 @@ PowerShell versions re-encode text sent through a pipe.
 **Ctrl+C cancels the command's request and closes its session.** SIGTERM,
 which a CI runner or a container stop sends, does the same. A capture
 interrupted partway leaves no file. An interrupted command exits 8
-(`interrupted`), except at the apply question, where it exits 5 because
-nothing was written.
+(`interrupted`), except at the apply question and at a password prompt, where
+it exits 5 because nothing was sent or written.
 
 **An apply already sent is waited for.** The first Ctrl+C after the apply
 request has gone says so and waits for Alder's answer, so that what was

@@ -102,7 +102,9 @@ func packageInspectCmd(env *Env) *cobra.Command {
 			"malformed DNs, schema definitions that do not parse, secrets, and the checksum.\n" +
 			"No directory session is needed, so this is the check a pipeline runs before it\n" +
 			"has credentials.\n\n" +
-			"Exit status: 0 the package is readable, 8 it is not.",
+			"Exit status: 0 the package is readable, 7 it is not a package (not JSON,\n" +
+			"or refused as malformed), 8 it could not be read, its checksum does not\n" +
+			"match, or Alder could not be reached.",
 		Args: argsBetween(1, 1, "one package file, or - for standard input"),
 	}, func(ctx context.Context, args []string) error {
 		return runPackageInspect(ctx, env, &conn, o, args)
@@ -164,13 +166,13 @@ func runPackageCreate(ctx context.Context, env *Env, conn *connection, o package
 	dec.DisallowUnknownFields()
 	var changes []apiclient.ChangeRequest
 	if err := dec.Decode(&changes); err != nil {
-		return failf("changes_invalid", "%s is not a JSON array of change requests: %v", name, err)
+		return malformedf("changes_invalid", "%s is not a JSON array of change requests: %v", name, err)
 	}
 	if _, err := dec.Token(); err == nil {
-		return failf("changes_invalid", "%s holds more than one JSON document", name)
+		return malformedf("changes_invalid", "%s holds more than one JSON document", name)
 	}
 	if len(changes) == 0 {
-		return failf("changes_invalid", "%s holds no change requests", name)
+		return malformedf("changes_invalid", "%s holds no change requests", name)
 	}
 
 	req := apiclient.PackageBuildRequest{Changes: changes}
@@ -338,7 +340,7 @@ func readPackage(env *Env, path string) ([]byte, error) {
 	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
-		return nil, failf("package_not_json", "%s is not a JSON document, so it is not an Alder change package", name)
+		return nil, malformedf("package_not_json", "%s is not a JSON document, so it is not an Alder change package", name)
 	}
 	return trimmed, nil
 }
