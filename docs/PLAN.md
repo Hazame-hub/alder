@@ -407,9 +407,9 @@ What remains, honestly:
   entries, and no control makes a child's delete conditional on its parent's
   state: an assertion is about the entry it is sent with, and adding a child
   does not move the parent's `entryCSN` on OpenLDAP. Measured on the harness
-  OpenLDAP with 20 leaves and a child added 0 to 18 ms into the apply, ten
-  trials: nine refused before any write, one stopped after two leaves, each
-  naming the new child. Before, 2 of 10 tight races deleted all 20 leaves and
+  OpenLDAP with 20 leaves and a child added 0 to 18 ms into the apply, two
+  runs of ten trials: 7 to 9 refused before any write, the others stopped
+  after one or two leaves, each naming the new child. Before, 2 of 10 tight races deleted all 20 leaves and
   stopped with a bare `notAllowedOnNonLeaf`.
 - **Between looks.** Past 32 children a container is looked at about every
   thirty-second of its children, so up to that many leaves can be deleted

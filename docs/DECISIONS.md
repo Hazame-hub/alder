@@ -7729,9 +7729,11 @@ deleted all 20 leaves and stopped at the container with a bare
   `entryCSN` on OpenLDAP, so asserting on the container at its own delete
   sees nothing the delete's `notAllowedOnNonLeaf` does not. Recorded so it is
   not tried again.
-- Measured after: 20 leaves, a child added 0-18 ms into the apply, ten trials
-  on the harness OpenLDAP: nine refused before any write, one stopped after
-  two leaves, every one naming the child. `docs/PLAN.md` lists what remains.
+- Measured after: 20 leaves, a child added 0-18 ms into the apply, two runs
+  of ten trials on the harness OpenLDAP: 7 to 9 refused before any write, the
+  others stopped after one or two leaves, every one naming the child. The
+  harness 389 DS was not running when this was written, so it is unmeasured
+  there. `docs/PLAN.md` lists what remains.
 
 The 409's detail now says "1 entry ... has" or "N entries ... have" rather
 than "entry(ies)".
