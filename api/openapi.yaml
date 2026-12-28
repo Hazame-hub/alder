@@ -260,15 +260,28 @@ paths:
             without asking the server, and a server that answers a cookie by
             starting the listing over, and steps past the children already
             listed instead. A value Alder did not issue is 400.
+
+            A cookie is bound to the listing and the position it was issued
+            for, and continues it once: sent with another `dn`, or a second
+            time, it is 409 `conflict` and the server never sees it. 389 DS
+            answers a cookie it has already answered with the page after the
+            one it gave, so a repeated page could not be told from a skipped
+            one. Start the listing again without a cookie.
       responses:
         "200":
           description: One page of children.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TreePage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The cookie was issued for another listing, or was already used.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /count:
     get:
@@ -411,6 +424,13 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: |
+            The `cookie` was issued for another search -- another base, scope,
+            filter or attribute list -- or was already used once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /views:
     get:
@@ -5483,6 +5503,14 @@ components:
             still the next page. The order is the server's: entries added or
             removed between pages can shift across the boundary. A value
             Alder did not issue is 400.
+
+            A cookie is bound to the search it was issued for (base, scope,
+            filter as parsed, attributes in any order or case) and to the
+            position it continues from, and is spent by its first use. Sent
+            with another search, or a second time, it is 409 `conflict`
+            before the server sees it: 389 DS applied a cookie to whatever
+            search it came with, and answered a repeated one with the page
+            after.
 
     SearchResultEntry:
       type: object

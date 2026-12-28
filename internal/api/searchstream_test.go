@@ -326,3 +326,38 @@ func TestABinaryPagingCookieRoundTrips(t *testing.T) {
 		t.Errorf("a cookie Alder did not issue: %d, want 400", res.Status)
 	}
 }
+
+// NEW-F3: a continuation is refused with 409 when it is sent a second time, or
+// with a search it was not issued for, before its cookie reaches the server.
+// 389 DS answered both by misapplying the cookie: the page after the one asked
+// for, or a page of another listing.
+func TestAContinuationIsRefusedOnReplayOrAnotherSearch(t *testing.T) {
+	rig := newRig(t, Config{}, &fakeSession{
+		caps: defaultCaps(), sch: testSchema(t),
+		entries: bulkExportEntries(t, 30), pageSize: 10,
+	})
+	with := func(body, cookie string) string {
+		return strings.TrimSuffix(body, "}") + fmt.Sprintf(`,"cookie":%q}`, cookie)
+	}
+	first := decode[SearchResponse](t, postSearch(t, rig, searchBody(10, 10)))
+	if first.Cookie == nil {
+		t.Fatal("the first page carries no continuation")
+	}
+	other := strings.Replace(searchBody(10, 10), `(objectClass=*)`, `(cn=*)`, 1)
+	if other == searchBody(10, 10) {
+		t.Fatal("the test's other search is the same search")
+	}
+	res := rig.do(t, http.MethodPost, "/api/v1/search", strings.NewReader(with(other, *first.Cookie)))
+	if res.Status != http.StatusConflict || !strings.Contains(res.Body, "another listing") {
+		t.Fatalf("a continuation sent with another filter: %d %s, want 409", res.Status, res.Body)
+	}
+
+	second := decode[SearchResponse](t, postSearch(t, rig, with(searchBody(10, 10), *first.Cookie)))
+	if len(second.Entries) != 10 {
+		t.Fatalf("the second page holds %d entries", len(second.Entries))
+	}
+	res = rig.do(t, http.MethodPost, "/api/v1/search", strings.NewReader(with(searchBody(10, 10), *first.Cookie)))
+	if res.Status != http.StatusConflict || !strings.Contains(res.Body, "already been used") {
+		t.Fatalf("a continuation sent twice: %d %s, want 409", res.Status, res.Body)
+	}
+}

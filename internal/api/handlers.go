@@ -215,8 +215,13 @@ func (s *Server) ListChildren(c *fiber.Ctx, params ListChildrenParams) error {
 			"Send back the cookie from the previous tree page exactly as it was received, or leave "+
 				"it out to start from the first child.")
 	}
+	query := treeQuery(parent)
+	if !s.spendContinuation(c, cont, query) {
+		return nil
+	}
 	res, err := listChildrenFrom(ctx, browser, parent, childListingAttrs, limit, cont)
 	if err != nil {
+		s.continuations.release(cont)
 		return s.fail(c, err)
 	}
 
@@ -238,9 +243,7 @@ func (s *Server) ListChildren(c *fiber.Ctx, params ListChildrenParams) error {
 	sortNodes(page.Nodes)
 	shown := cont.offset + len(page.Nodes)
 	if len(res.Cookie) > 0 {
-		page.Cookie = ptr(encodeContinuation(treeContinuation{
-			offset: shown, first: firstMark(cont, res), cookie: res.Cookie,
-		}))
+		page.Cookie = ptr(issueContinuation(query, shown, firstMark(cont, res), res.Cookie))
 	}
 	page.Truncated = ptr(res.Truncated)
 	// Where the server counts children for us, say how many of them this
@@ -488,6 +491,48 @@ func pagingCookieParam(c *fiber.Ctx, sent *string) (treeContinuation, bool) {
 	return cont, true
 }
 
+// treeQuery is what a tree continuation is bound to.
+func treeQuery(parent dn.DN) pagingQuery {
+	return pagingQuery{kind: "tree", base: parent, scope: directory.ScopeOneLevel, attrs: childListingAttrs}
+}
+
+// searchQuery is what a /search continuation is bound to. The filter is the
+// parsed one, rendered, so a filter written another way that parses to the
+// same tree continues.
+func searchQuery(req directory.SearchRequest) pagingQuery {
+	rendered, _ := req.Filter.Render()
+	return pagingQuery{kind: "search", base: req.BaseDN, scope: req.Scope, filter: rendered, attrs: req.Attributes}
+}
+
+// spendContinuation checks that a continuation was issued for this listing
+// and has not been answered before, and spends it. It answers 409 and
+// returns false when either is not so. The caller gives the claim back if
+// the page then fails.
+func (s *Server) spendContinuation(c *fiber.Ctx, cont treeContinuation, q pagingQuery) bool {
+	if !cont.matches(q) {
+		_ = c.Status(fiber.StatusConflict).JSON(Error{
+			Error: ErrorErrorConflict,
+			Message: "The paging cookie belongs to another listing: it was issued for a different " +
+				"base, scope, filter, attribute list or page.",
+			Detail: ptr("A cookie continues only the request that returned it, from where that page " +
+				"ended. Send it with that request unchanged, or leave it out to start this one from " +
+				"its first page."),
+		})
+		return false
+	}
+	if !s.continuations.claim(cont) {
+		_ = c.Status(fiber.StatusConflict).JSON(Error{
+			Error:   ErrorErrorConflict,
+			Message: "This paging cookie has already been used. Start the listing again from its first page.",
+			Detail: ptr("Each cookie continues a listing once. Some servers answer a cookie sent twice " +
+				"with the page after the one it first returned, so the page it asks for again could " +
+				"not be told apart from a skipped one. Alder refuses the second use instead."),
+		})
+		return false
+	}
+	return true
+}
+
 // --- search -----------------------------------------------------------------
 
 // searchTail is everything in a search response except the entries: the fields
@@ -558,6 +603,10 @@ func (s *Server) Search(c *fiber.Ctx) error {
 	if body.Attributes != nil && len(*body.Attributes) > 0 {
 		req.Attributes = *body.Attributes
 	}
+	query := searchQuery(req)
+	if !s.spendContinuation(c, cont, query) {
+		return nil
+	}
 
 	// Deliberately not deferred. The body stream writer below runs after this
 	// function has returned, so a deferred cancel would cut the search off at
@@ -591,11 +640,13 @@ func (s *Server) Search(c *fiber.Ctx) error {
 	first, err := pageFrom(ctx, fetch, min(req.Limit, req.PageSize), cont)
 	if err != nil {
 		cancel()
+		s.continuations.release(cont)
 		return s.fail(c, err)
 	}
 	sch, err := sess.Conn.Schema(ctx)
 	if err != nil {
 		cancel()
+		s.continuations.release(cont)
 		return s.fail(c, err)
 	}
 
@@ -702,9 +753,7 @@ func (s *Server) Search(c *fiber.Ctx) error {
 			Command:   command,
 		}
 		if len(cookie) > 0 {
-			tail.Cookie = ptr(encodeContinuation(treeContinuation{
-				offset: cont.offset + written, first: firstMark(cont, first), cookie: cookie,
-			}))
+			tail.Cookie = ptr(issueContinuation(query, cont.offset+written, firstMark(cont, first), cookie))
 		}
 		if len(referrals) > 0 {
 			tail.Referrals = ptr(referrals)

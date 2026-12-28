@@ -188,9 +188,9 @@ func TestContinuationsAlderDidNotIssueAreRefused(t *testing.T) {
 	tooFar := append([]byte{treeContinuationVersion}, binary.AppendUvarint(nil, maxTreeOffset+1)...)
 	for name, token := range map[string]string{
 		"not base64":       "%%%",
-		"wrong version":    "AwE",
-		"v2 without mark":  "AgE",
-		"only a version":   "AQ",
+		"wrong version":    "BAE",
+		"v3 without mark":  "AwE",
+		"only a version":   "Aw",
 		"offset too far":   encodeRaw(append(tooFar, 'x')),
 		"truncated varint": encodeRaw([]byte{treeContinuationVersion, 0x80}),
 	} {
@@ -241,12 +241,92 @@ func TestAServerThatRestartsTheListingIsCaught(t *testing.T) {
 	}
 }
 
-// A version 1 token, issued before the mark, still continues.
-func TestAVersionOneContinuationStillDecodes(t *testing.T) {
-	raw := append([]byte{treeContinuationV1}, binary.AppendUvarint(nil, 500)...)
-	raw = append(raw, "7:500"...)
-	got, err := decodeTreeContinuation(encodeRaw(raw))
-	if err != nil || got.offset != 500 || got.first != 0 || string(got.cookie) != "7:500" {
-		t.Fatalf("got %+v, %v", got, err)
+// Tokens of the formats before the request binding are refused: without a
+// binding they are the cookie 389 DS misapplied.
+func TestContinuationsBeforeTheBindingAreRefused(t *testing.T) {
+	for version := byte(1); version < treeContinuationVersion; version++ {
+		raw := append([]byte{version}, binary.AppendUvarint(nil, 500)...)
+		raw = append(raw, make([]byte, 4+continuationBindingSize+continuationNonceSize)...)
+		raw = append(raw, "7:500"...)
+		if _, err := decodeTreeContinuation(encodeRaw(raw)); err == nil {
+			t.Errorf("a version %d token was accepted", version)
+		}
+	}
+}
+
+// NEW-F3: a token continues the listing it was issued for, from where that
+// page ended, and nothing else.
+func TestAContinuationIsBoundToItsRequest(t *testing.T) {
+	base := dn.MustParse("ou=big,dc=alder,dc=test")
+	q := pagingQuery{kind: "search", base: base, scope: directory.ScopeOneLevel, filter: "(cn=a*)", attrs: []string{"cn", "sn"}}
+	token, err := decodeTreeContinuation(issueContinuation(q, 300, 7, []byte("c")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !token.matches(q) {
+		t.Fatal("a token does not match the request it was issued for")
+	}
+	same := q
+	same.attrs = []string{"SN", " cn"}
+	if !token.matches(same) {
+		t.Error("the same attributes in another order or case are another request")
+	}
+	for name, other := range map[string]pagingQuery{
+		"filter": {kind: "search", base: base, scope: directory.ScopeOneLevel, filter: "(cn=b*)", attrs: q.attrs},
+		"base":   {kind: "search", base: dn.MustParse("ou=other,dc=alder,dc=test"), scope: directory.ScopeOneLevel, filter: q.filter, attrs: q.attrs},
+		"scope":  {kind: "search", base: base, scope: directory.ScopeSubtree, filter: q.filter, attrs: q.attrs},
+		"attrs":  {kind: "search", base: base, scope: directory.ScopeOneLevel, filter: q.filter, attrs: []string{"cn"}},
+		"kind":   {kind: "tree", base: base, scope: directory.ScopeOneLevel, filter: q.filter, attrs: q.attrs},
+	} {
+		if token.matches(other) {
+			t.Errorf("a token issued for one request matches another %s", name)
+		}
+	}
+	moved := token
+	moved.offset = 600
+	if moved.matches(q) {
+		t.Error("a token whose position was changed still matches")
+	}
+	if !(treeContinuation{}).matches(q) {
+		t.Error("the first page needs no token")
+	}
+}
+
+func TestAContinuationIsSpentOnce(t *testing.T) {
+	l := newContinuationLedger()
+	q := treeQuery(dn.MustParse("ou=big,dc=alder,dc=test"))
+	a, _ := decodeTreeContinuation(issueContinuation(q, 500, 1, []byte("x")))
+	b, _ := decodeTreeContinuation(issueContinuation(q, 500, 1, []byte("x")))
+	if !l.claim(a) || l.claim(a) {
+		t.Fatal("a token was not spent by its first use")
+	}
+	if !l.claim(b) {
+		t.Error("two tokens for the same position are spent together")
+	}
+	l.release(b)
+	if !l.claim(b) {
+		t.Error("a token given back after a failed page cannot be used again")
+	}
+	firstPage := treeContinuation{}
+	l.claim(firstPage)
+	if !l.claim(firstPage) {
+		t.Error("the first page was refused as a replay")
+	}
+}
+
+func TestTheLedgerForgetsTheOldestFirst(t *testing.T) {
+	l := newContinuationLedger()
+	q := treeQuery(dn.MustParse("ou=big,dc=alder,dc=test"))
+	first, _ := decodeTreeContinuation(issueContinuation(q, 1, 1, nil))
+	l.claim(first)
+	for i := range continuationLedgerSize {
+		c, _ := decodeTreeContinuation(issueContinuation(q, i+2, 1, nil))
+		l.claim(c)
+	}
+	if len(l.spent) > continuationLedgerSize {
+		t.Fatalf("the ledger holds %d tokens, more than %d", len(l.spent), continuationLedgerSize)
+	}
+	if !l.claim(first) {
+		t.Error("the oldest token is still remembered past the bound")
 	}
 }

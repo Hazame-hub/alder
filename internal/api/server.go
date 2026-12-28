@@ -85,6 +85,8 @@ type Server struct {
 	// planner holds the fingerprint key that makes a plan's baseline mean
 	// something, so it lives as long as the process and no longer.
 	planner *plan.Planner
+	// continuations are the paging tokens already answered (treepaging.go).
+	continuations *continuationLedger
 }
 
 // NewServer returns a Server. The caller owns the session store's lifetime and
@@ -107,6 +109,8 @@ func NewServer(logger *slog.Logger, cfg Config) *Server {
 		logger:   logger,
 		cfg:      cfg,
 		gate:     gateFor(cfg),
+
+		continuations: newContinuationLedger(),
 	}
 }
 

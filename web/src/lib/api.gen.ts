@@ -4128,6 +4128,14 @@ export interface components {
              *     still the next page. The order is the server's: entries added or
              *     removed between pages can shift across the boundary. A value
              *     Alder did not issue is 400.
+             *
+             *     A cookie is bound to the search it was issued for (base, scope,
+             *     filter as parsed, attributes in any order or case) and to the
+             *     position it continues from, and is spent by its first use. Sent
+             *     with another search, or a second time, it is 409 `conflict`
+             *     before the server sees it: 389 DS applied a cookie to whatever
+             *     search it came with, and answered a repeated one with the page
+             *     after.
              */
             cookie?: string;
         };
@@ -5969,6 +5977,13 @@ export interface operations {
                  *     without asking the server, and a server that answers a cookie by
                  *     starting the listing over, and steps past the children already
                  *     listed instead. A value Alder did not issue is 400.
+                 *
+                 *     A cookie is bound to the listing and the position it was issued
+                 *     for, and continues it once: sent with another `dn`, or a second
+                 *     time, it is 409 `conflict` and the server never sees it. 389 DS
+                 *     answers a cookie it has already answered with the page after the
+                 *     one it gave, so a repeated page could not be told from a skipped
+                 *     one. Start the listing again without a cookie.
                  */
                 cookie?: string;
             };
@@ -5987,9 +6002,19 @@ export interface operations {
                     "application/json": components["schemas"]["TreePage"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description The cookie was issued for another listing, or was already used. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     countEntries: {
@@ -6111,6 +6136,18 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            /**
+             * @description The `cookie` was issued for another search -- another base, scope,
+             *     filter or attribute list -- or was already used once.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     listObjectViews: {

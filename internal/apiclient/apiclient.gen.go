@@ -6644,6 +6644,14 @@ type SearchRequest struct {
 	// still the next page. The order is the server's: entries added or
 	// removed between pages can shift across the boundary. A value
 	// Alder did not issue is 400.
+	//
+	// A cookie is bound to the search it was issued for (base, scope,
+	// filter as parsed, attributes in any order or case) and to the
+	// position it continues from, and is spent by its first use. Sent
+	// with another search, or a second time, it is 409 `conflict`
+	// before the server sees it: 389 DS applied a cookie to whatever
+	// search it came with, and answered a repeated one with the page
+	// after.
 	Cookie *string `json:"cookie,omitempty"`
 
 	// Filter A raw RFC 4515 filter. It is parsed, never interpolated.
@@ -7241,6 +7249,13 @@ type ListChildrenParams struct {
 	// without asking the server, and a server that answers a cookie by
 	// starting the listing over, and steps past the children already
 	// listed instead. A value Alder did not issue is 400.
+	//
+	// A cookie is bound to the listing and the position it was issued
+	// for, and continues it once: sent with another `dn`, or a second
+	// time, it is 409 `conflict` and the server never sees it. 389 DS
+	// answers a cookie it has already answered with the page after the
+	// one it gave, so a repeated page could not be told from a skipped
+	// one. Start the listing again without a cookie.
 	Cookie *string `form:"cookie,omitempty" json:"cookie,omitempty"`
 }
 
@@ -19459,6 +19474,8 @@ type SearchReply struct {
 	JSON401 *Unauthorized
 	// JSON403 the response for an HTTP 403 `application/json` response
 	JSON403 *Forbidden
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -19479,6 +19496,11 @@ func (r SearchReply) GetJSON401() *Unauthorized {
 // GetJSON403 returns the response for an HTTP 403 `application/json` response
 func (r SearchReply) GetJSON403() *Forbidden {
 	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SearchReply) GetJSON409() *Error {
+	return r.JSON409
 }
 
 // GetBody returns the raw response body bytes
@@ -20175,17 +20197,26 @@ type ListChildrenReply struct {
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *TreePage
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *BadRequest
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Unauthorized
 	// JSON403 the response for an HTTP 403 `application/json` response
 	JSON403 *Forbidden
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r ListChildrenReply) GetJSON200() *TreePage {
 	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ListChildrenReply) GetJSON400() *BadRequest {
+	return r.JSON400
 }
 
 // GetJSON401 returns the response for an HTTP 401 `application/json` response
@@ -20201,6 +20232,11 @@ func (r ListChildrenReply) GetJSON403() *Forbidden {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r ListChildrenReply) GetJSON404() *NotFound {
 	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ListChildrenReply) GetJSON409() *Error {
+	return r.JSON409
 }
 
 // GetBody returns the raw response body bytes
@@ -24648,6 +24684,13 @@ func ParseSearchReply(rsp *http.Response) (*SearchReply, error) {
 		}
 		response.JSON403 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
 	}
 
 	return response, nil
@@ -25148,6 +25191,13 @@ func ParseListChildrenReply(rsp *http.Response) (*ListChildrenReply, error) {
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Unauthorized
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -25168,6 +25218,13 @@ func ParseListChildrenReply(rsp *http.Response) (*ListChildrenReply, error) {
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 

@@ -7670,3 +7670,32 @@ every one `not_a_dn`, and a delete's plan impact did not count them.
   drops the old one, counts the posixGroups naming the login; a move does not.
   One `(memberUid=*)` probe per naming context first, so a directory without
   posixGroups pays one search and no per-entry reads.
+
+### 2026-12-28 — a paging continuation is bound to its request and spent once
+
+NEW-F3 of the 2026-12-25 final review: on 389 DS a continuation sent a second
+time (a retry after a lost response) returned the page after the one it had
+returned, and one sent with another filter or base was applied to that search
+instead. OpenLDAP repeats the page and refuses the mismatch, so only one
+target was wrong, silently.
+
+- **Bound to the request.** A continuation (format version 3) carries an
+  eight-byte digest of the listing it continues -- the tree's parent, or
+  /search's base, scope, parsed filter and attributes (in any order or case)
+  -- and of the position it continues from. Sent with anything else it is
+  `409 conflict`, and the server never sees its cookie. A digest, not a MAC:
+  a forged one buys nothing a request of its own could not ask for. It names
+  no session, so a continuation carried to another session still continues
+  (NEW-3).
+- **Spent once, refused after.** Each continuation carries a random nonce,
+  and the first page answered from it spends it; a second use is `409
+  conflict`, "start the listing again". Refused rather than re-read from the
+  offset because a client that sends the same cookie twice has lost track of
+  where it is, and an answer that looks like the next page would hide that.
+  A page that fails gives its claim back, so retrying a failed request works.
+  The interface's listings always follow the newest cookie, so they never
+  meet the refusal.
+- **What it costs.** The process remembers the last 65,536 spent nonces
+  (about a megabyte); a replay of an older one is answered as the first use
+  was. Versions 1 and 2 of the token are refused as not Alder's: a token lives
+  as long as one listing.
