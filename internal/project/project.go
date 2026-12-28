@@ -213,6 +213,11 @@ type source struct {
 	dir  string
 	// anySize skips MaxRecords, for a command that makes no plan.
 	anySize bool
+	// noEnvironments accepts a project that declares no environment, for a
+	// caller that plans against a directory it already has -- the web's
+	// Open project, which plans through the session and never reads one.
+	// The environments that are declared are still checked.
+	noEnvironments bool
 }
 
 // display is how a file is named in an error that is not a Problem: the path
@@ -246,8 +251,14 @@ func LoadAnySize(path string) (*Project, error) {
 // root. It is Load without the operating system: nothing outside fsys is
 // read, so a project sent to the server reaches no file of the server's own.
 // Project.File is then alder.yaml and Project.Dir is empty.
+//
+// A project that declares no environment is accepted: the one caller plans
+// it against its own session's directory and uses none, so refusing it for
+// having none refused something nothing would have read. Every environment
+// that is declared is still checked, so a project the command-line client
+// refuses for a bad environment is refused here too.
 func LoadFS(fsys fs.FS) (*Project, error) {
-	return loadFrom(source{fsys: fsys}, FileName, FileName)
+	return loadFrom(source{fsys: fsys, noEnvironments: true}, FileName, FileName)
 }
 
 // loadFrom reads the project file name from src; display is how it is named in
@@ -308,7 +319,7 @@ func loadFrom(src source, name, display string) (*Project, error) {
 	}
 
 	p.Environments = f.Environments
-	problems = append(problems, checkEnvironments(name, f.Environments)...)
+	problems = append(problems, checkEnvironments(name, f.Environments, src.noEnvironments)...)
 	problems = append(problems, checkSuffixes(name, f.Suffix, f.Environments)...)
 
 	if len(f.Managed) == 0 {
@@ -472,12 +483,12 @@ func (p *Project) Path(rel string) string {
 	return filepath.Join(p.Dir, rel)
 }
 
-func checkEnvironments(name string, envs map[string]Environment) []Problem {
+func checkEnvironments(name string, envs map[string]Environment, noneIsFine bool) []Problem {
 	var problems []Problem
 	add := func(format string, a ...any) {
 		problems = append(problems, Problem{File: name, Message: fmt.Sprintf(format, a...)})
 	}
-	if len(envs) == 0 {
+	if len(envs) == 0 && !noneIsFine {
 		add("environments names none, so the project cannot be planned anywhere")
 	}
 	names := make([]string, 0, len(envs))

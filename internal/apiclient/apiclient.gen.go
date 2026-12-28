@@ -3782,8 +3782,15 @@ type DocumentSignatureStatus string
 // DocumentSigner One signature on a document, and whether its key is trusted here. Added in 1.15.
 type DocumentSigner struct {
 	// KeyId The public key's identity, sha256 of its DER encoding, hex.
-	KeyId    string  `json:"keyId"`
-	SignedAt *string `json:"signedAt,omitempty"`
+	KeyId string `json:"keyId"`
+
+	// MetadataSigned Whether the signature covers its own `signer` and `signedAt`
+	// (a version 2 signature, checked against a trusted key). False for
+	// a version 1 signature, whose label and time anyone could have
+	// edited beside a valid signature, and for one that was not
+	// checked. Added in 1.44.
+	MetadataSigned *bool   `json:"metadataSigned,omitempty"`
+	SignedAt       *string `json:"signedAt,omitempty"`
 
 	// Signer What the person who signed called themselves. A label; nothing is decided by it.
 	Signer *string `json:"signer,omitempty"`
@@ -8794,7 +8801,8 @@ type ClientInterface interface {
 	// **The plan is the session's.** `alder.yaml` must be at the top
 	// (`path: alder.yaml`). Its `environments` are validated, so a project
 	// `alder project validate` refuses for a bad environment is refused
-	// here too, and are then never used: no `api-url` is followed, no host
+	// here too -- though one that declares none is accepted, as nothing
+	// here would read one -- and are then never used: no `api-url` is followed, no host
 	// dialled, no `ca-file` read and no password variable or file looked
 	// up. The plan is made against the directory this session is bound
 	// to, as this session's bind, under the names the files are written
@@ -8841,7 +8849,8 @@ type ClientInterface interface {
 	// **The plan is the session's.** `alder.yaml` must be at the top
 	// (`path: alder.yaml`). Its `environments` are validated, so a project
 	// `alder project validate` refuses for a bad environment is refused
-	// here too, and are then never used: no `api-url` is followed, no host
+	// here too -- though one that declares none is accepted, as nothing
+	// here would read one -- and are then never used: no `api-url` is followed, no host
 	// dialled, no `ca-file` read and no password variable or file looked
 	// up. The plan is made against the directory this session is bound
 	// to, as this session's bind, under the names the files are written
@@ -11144,7 +11153,8 @@ func (c *Client) Preflight(ctx context.Context, body PreflightJSONRequestBody, r
 // **The plan is the session's.** `alder.yaml` must be at the top
 // (`path: alder.yaml`). Its `environments` are validated, so a project
 // `alder project validate` refuses for a bad environment is refused
-// here too, and are then never used: no `api-url` is followed, no host
+// here too -- though one that declares none is accepted, as nothing
+// here would read one -- and are then never used: no `api-url` is followed, no host
 // dialled, no `ca-file` read and no password variable or file looked
 // up. The plan is made against the directory this session is bound
 // to, as this session's bind, under the names the files are written
@@ -11201,7 +11211,8 @@ func (c *Client) PlanProjectWithBody(ctx context.Context, contentType string, bo
 // **The plan is the session's.** `alder.yaml` must be at the top
 // (`path: alder.yaml`). Its `environments` are validated, so a project
 // `alder project validate` refuses for a bad environment is refused
-// here too, and are then never used: no `api-url` is followed, no host
+// here too -- though one that declares none is accepted, as nothing
+// here would read one -- and are then never used: no `api-url` is followed, no host
 // dialled, no `ca-file` read and no password variable or file looked
 // up. The plan is made against the directory this session is bound
 // to, as this session's bind, under the names the files are written
@@ -16179,7 +16190,8 @@ type ClientWithResponsesInterface interface {
 	// **The plan is the session's.** `alder.yaml` must be at the top
 	// (`path: alder.yaml`). Its `environments` are validated, so a project
 	// `alder project validate` refuses for a bad environment is refused
-	// here too, and are then never used: no `api-url` is followed, no host
+	// here too -- though one that declares none is accepted, as nothing
+	// here would read one -- and are then never used: no `api-url` is followed, no host
 	// dialled, no `ca-file` read and no password variable or file looked
 	// up. The plan is made against the directory this session is bound
 	// to, as this session's bind, under the names the files are written
@@ -16226,7 +16238,8 @@ type ClientWithResponsesInterface interface {
 	// **The plan is the session's.** `alder.yaml` must be at the top
 	// (`path: alder.yaml`). Its `environments` are validated, so a project
 	// `alder project validate` refuses for a bad environment is refused
-	// here too, and are then never used: no `api-url` is followed, no host
+	// here too -- though one that declares none is accepted, as nothing
+	// here would read one -- and are then never used: no `api-url` is followed, no host
 	// dialled, no `ca-file` read and no password variable or file looked
 	// up. The plan is made against the directory this session is bound
 	// to, as this session's bind, under the names the files are written
@@ -21746,7 +21759,8 @@ func (c *ClientWithResponses) PreflightWithResponse(ctx context.Context, body Pr
 // **The plan is the session's.** `alder.yaml` must be at the top
 // (`path: alder.yaml`). Its `environments` are validated, so a project
 // `alder project validate` refuses for a bad environment is refused
-// here too, and are then never used: no `api-url` is followed, no host
+// here too -- though one that declares none is accepted, as nothing
+// here would read one -- and are then never used: no `api-url` is followed, no host
 // dialled, no `ca-file` read and no password variable or file looked
 // up. The plan is made against the directory this session is bound
 // to, as this session's bind, under the names the files are written
@@ -21799,7 +21813,8 @@ func (c *ClientWithResponses) PlanProjectWithBodyWithResponse(ctx context.Contex
 // **The plan is the session's.** `alder.yaml` must be at the top
 // (`path: alder.yaml`). Its `environments` are validated, so a project
 // `alder project validate` refuses for a bad environment is refused
-// here too, and are then never used: no `api-url` is followed, no host
+// here too -- though one that declares none is accepted, as nothing
+// here would read one -- and are then never used: no `api-url` is followed, no host
 // dialled, no `ca-file` read and no password variable or file looked
 // up. The plan is made against the directory this session is bound
 // to, as this session's bind, under the names the files are written

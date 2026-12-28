@@ -131,6 +131,9 @@ type ruleCase struct {
 	edit  func(files map[string]string)
 	want  string
 	where string
+	// diskOnly is a rule the command line enforces and a project sent to
+	// the server does not need.
+	diskOnly bool
 }
 
 // ruleCases are the rules, each broken once. They are run against a project
@@ -241,6 +244,8 @@ var ruleCases = []ruleCase{
 		name: "no environments",
 		edit: func(f map[string]string) { f["alder.yaml"] = validYAML[:strings.Index(validYAML, "environments:")] },
 		want: "environments names none",
+		// The web plans through its session and reads no environment.
+		diskOnly: true,
 	},
 	{
 		name: "malformed LDIF",

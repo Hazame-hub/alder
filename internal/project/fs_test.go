@@ -59,6 +59,9 @@ func TestAProjectInMemoryLoadsAsItDoesFromDisk(t *testing.T) {
 // Every rule refuses the same way, problem for problem, read from either.
 func TestEveryRuleIsEnforcedInMemoryInTheSameWords(t *testing.T) {
 	for _, tc := range ruleCases {
+		if tc.diskOnly {
+			continue
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			files := valid()
 			tc.edit(files)
@@ -72,6 +75,25 @@ func TestEveryRuleIsEnforcedInMemoryInTheSameWords(t *testing.T) {
 				t.Errorf("in memory:\n%s\non disk:\n%s", got, want)
 			}
 		})
+	}
+}
+
+// A project sent to the server is planned against the session's directory
+// and its environments are never read, so having none is not a reason to
+// refuse it there. The command line still refuses it: it has nowhere to plan.
+func TestAProjectInMemoryNeedsNoEnvironment(t *testing.T) {
+	files := valid()
+	files["alder.yaml"] = validYAML[:strings.Index(validYAML, "environments:")]
+	if _, err := LoadFS(memFiles(t, files)); err != nil {
+		t.Fatalf("a project with no environments was refused in memory: %s", problemsOf(err))
+	}
+	if _, err := load(t, write(t, files)); !strings.Contains(problemsOf(err), "environments names none") {
+		t.Errorf("from disk, problems = %s", problemsOf(err))
+	}
+	// A declared environment is still checked.
+	files["alder.yaml"] = strings.Replace(validYAML, "    host: ldap.dev.example.com\n", "", 1)
+	if _, err := LoadFS(memFiles(t, files)); !strings.Contains(problemsOf(err), "host is required") {
+		t.Errorf("a broken environment was accepted in memory: %s", problemsOf(err))
 	}
 }
 

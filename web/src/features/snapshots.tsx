@@ -36,7 +36,8 @@ import { safeText } from "@/lib/display";
 import { formatInstant } from "@/lib/values";
 import { SCHEMA_KIND_LOOK, SchemaDiffView } from "@/features/schema-diff-view";
 import { ConfigDiffView } from "@/features/config-diff-view";
-import { SIGNATURE_LOOK, signerLine, worthShowing, type DocumentSignature } from "@/lib/signature";
+import { SignatureBadge } from "@/components/signature-details";
+import { blockedText, unknownText } from "@/lib/diff-labels";
 
 type Inspection = components["schemas"]["SnapshotInspection"];
 type Diff = components["schemas"]["Diff"];
@@ -732,23 +733,6 @@ function Captured({ slot, at }: { slot: Slot; at: string }) {
   );
 }
 
-/**
- * What a document's signature amounted to, where the server said anything.
- * An unsigned document shows nothing: most documents are unsigned, and a badge
- * on every one of them would say only that the world is normal.
- */
-function SignatureBadge({ signature }: { signature?: DocumentSignature }) {
-  if (!worthShowing(signature)) return null;
-  const look = SIGNATURE_LOOK[signature.status];
-  const who = (signature.signers ?? []).map(signerLine).join("; ");
-  return (
-    <Badge variant={look.variant} title={who ? `${look.title}\n${who}` : look.title}>
-      {look.label}
-      {who ? ` · ${safeText(who)}` : ""}
-    </Badge>
-  );
-}
-
 function SideSelect({
   label,
   value,
@@ -988,17 +972,20 @@ function DiffView({
                   </label>
                 ) : (
                   <p className="mt-1 ml-6 text-xs text-muted-foreground">
-                    Deletion not offered: <code className="font-mono">{candidate?.blocked}</code>
+                    Deletion not offered{candidate?.blocked ? `: ${blockedText(candidate.blocked)} ` : "."}
+                    {candidate?.blocked ? <code className="font-mono text-[11px]">({candidate.blocked})</code> : null}
                   </p>
                 )
               ) : candidate?.blocked ? (
                 <p className="mt-1 ml-6 text-xs text-muted-foreground">
-                  No change offered: <code className="font-mono">{candidate.blocked}</code>
+                  No change offered: {blockedText(candidate.blocked)}{" "}
+          <code className="font-mono text-[11px]">({candidate.blocked})</code>
                 </p>
               ) : null}
               {item.reason ? (
                 <p className="mt-1 ml-6 text-xs text-warning-tint-foreground">
-                  Unknown: <code className="font-mono">{item.reason}</code>
+                  Unknown: {unknownText(item.reason)}{" "}
+                  <code className="font-mono text-[11px]">({item.reason})</code>
                 </p>
               ) : null}
 
@@ -1017,7 +1004,11 @@ function DiffView({
                         <span className="text-muted-foreground">{a.kind}</span>
                         {a.operational ? <Badge variant="outline">operational</Badge> : null}
                         {a.comparedByBytes ? <Badge variant="outline">by bytes</Badge> : null}
-                        {a.unknownReason ? <Badge variant="warning">{a.unknownReason}</Badge> : null}
+                        {a.unknownReason ? (
+                          <Badge variant="warning" title={a.unknownReason}>
+                            unknown: {unknownText(a.unknownReason)}
+                          </Badge>
+                        ) : null}
                       </div>
                       {a.sensitive ? (
                         <div className="text-muted-foreground">

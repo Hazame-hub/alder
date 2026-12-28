@@ -74,6 +74,10 @@ func TestASignedSnapshotIsReadAndItsSignatureReported(t *testing.T) {
 	if signers[0].Signer == nil || *signers[0].Signer != "alice" {
 		t.Fatalf("signer: %+v", signers[0])
 	}
+	// A version 2 signature covers its label and time, and the answer says so.
+	if signers[0].MetadataSigned == nil || !*signers[0].MetadataSigned {
+		t.Errorf("metadataSigned: %v, want true for a version 2 signature", signers[0].MetadataSigned)
+	}
 	// And the document inside was read as itself.
 	if in.EntryCount != 0 || in.Integrity != SnapshotIntegrityVerified {
 		t.Fatalf("inspection: %+v", in)
@@ -139,6 +143,10 @@ func TestAKeyTheServerWasNotToldAboutIsUntrusted(t *testing.T) {
 	signers := *in.Signature.Signers
 	if len(signers) != 1 || signers[0].Trusted {
 		t.Fatalf("signers: %+v", signers)
+	}
+	// Not checked, so its label and time are the file's word only.
+	if signers[0].MetadataSigned != nil && *signers[0].MetadataSigned {
+		t.Error("an unchecked signature claims its label and time are signed")
 	}
 }
 

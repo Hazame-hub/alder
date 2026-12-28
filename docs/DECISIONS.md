@@ -6081,7 +6081,10 @@ the build:
   both call. The limits are `/plan`'s: an 8 MiB document and 2,000 records,
   under a 16 MiB request. An environment's `suffix` is not applied: the
   plan is under the names the files are written with, as no environment is
-  chosen.
+  chosen. For the same reason a project that declares no environment is
+  planned here, where `alder project validate` refuses it: the rule exists
+  because the command line has nowhere to plan without one, and the web
+  always has the session. Declared environments are still checked.
 - **The response names the directory as the client does.** `host` is
   `host:port`, the client's form, beside `bindDn`, both from the session;
   `project` carries the subtrees with their matched files and counts, and

@@ -394,8 +394,8 @@ export function ProjectHeading({ origin }: { origin: ProjectOrigin }) {
         </span>
         <span className="text-muted-foreground">
           {" "}
-          — this session&apos;s directory. The environments in alder.yaml
-          {envs.length ? ` (${envs.map(safeText).join(", ")})` : ""} are not used here.
+          — this session&apos;s directory.
+          {envs.length ? ` The environments in alder.yaml (${envs.map(safeText).join(", ")}) are not used here.` : ""}
         </span>
       </div>
     </div>

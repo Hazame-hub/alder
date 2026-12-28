@@ -514,7 +514,9 @@ function DirectoryHealth({ onReconnect }: { onReconnect: () => void }) {
     <div className="flex items-center gap-1.5">
       <Badge variant="destructive" className="gap-1" title={safeText(health.message)}>
         <ShieldAlert className="size-3" />
-        the directory is not answering
+        {/* Status 0 is a request that never reached Alder: the directory
+            may be fine, and blaming it sends the reader to the wrong server. */}
+        {health.status === 0 ? "Alder is not answering" : "the directory is not answering"}
       </Badge>
       <Button variant="outline" size="sm" onClick={onReconnect}>
         Reconnect

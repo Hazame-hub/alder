@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -53,7 +53,15 @@ export type EntryTableColumn = {
   desc?: string;
 };
 
+/** What a page holding the table can ask of it. */
+export type EntryTableHandle = {
+  /** Bring a row into view, by its position in the table, and focus its entry link. */
+  focusRow: (index: number) => void;
+};
+
 export type EntryTableProps = {
+  /** For focusRow; React 19 passes a ref as an ordinary prop. */
+  ref?: React.Ref<EntryTableHandle>;
   columns: EntryTableColumn[];
   entries: SearchResultEntry[];
   /** True when the search stopped early. Drives the caveat on the sort. */
@@ -97,6 +105,7 @@ type Sort = { key: string; dir: "asc" | "desc" } | null;
 const dnKey = "__dn";
 
 export function EntryTable({
+  ref,
   columns,
   entries,
   truncated,
@@ -120,7 +129,6 @@ export function EntryTable({
   // reached with the arrow keys, so a 350-row result is three tab stops
   // rather than a thousand and fifty.
   const [activeRow, setActiveRow] = useState(0);
-  const tabRow = Math.min(activeRow, Math.max(rows.length - 1, 0));
 
   const toggleSort = (key: string) =>
     setSort((prev) => {
@@ -156,25 +164,103 @@ export function EntryTable({
       onLockAccounts !== undefined) &&
     readOnly !== true;
 
+  // Only the rows near the scroll position are in the document. A search
+  // that has been continued to a few thousand entries rendered every one of
+  // them, which made each keystroke and each scroll wait on the whole table.
+  const scroller = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState({ top: 0, height: 0 });
+  const [rowHeight, setRowHeight] = useState(estimatedRowHeight);
+  const windowed = rows.length > windowFrom;
+  const range = windowed
+    ? windowRange(view.top, view.height, rowHeight, rows.length)
+    : { start: 0, end: rows.length };
+  // The row in the tab order has to be one that is in the document, or Tab
+  // would step over the table. When it has scrolled away, the first row on
+  // screen stands in for it until the arrows move again.
+  const tabRow = Math.min(
+    activeRow >= range.start && activeRow < range.end ? activeRow : range.start,
+    Math.max(rows.length - 1, 0),
+  );
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || !windowed) return;
+    const measure = () => setView({ top: el.scrollTop, height: el.clientHeight });
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(el);
+    return () => observer?.disconnect();
+  }, [windowed]);
+
+  // The rows' real height, from the rows on screen, so the space standing in
+  // for the rest is about the size they would be.
+  useLayoutEffect(() => {
+    if (!windowed) return;
+    const body = scroller.current?.querySelector("tbody");
+    const real = Array.from(body?.querySelectorAll<HTMLTableRowElement>("tr[data-row]") ?? []);
+    const total = real.reduce((sum, tr) => sum + tr.getBoundingClientRect().height, 0);
+    if (real.length === 0 || total <= 0) return;
+    const measured = total / real.length;
+    // Settles: a change under a pixel is noise, and following it would
+    // re-render on every scroll for nothing.
+    if (Math.abs(measured - rowHeight) >= 1) setRowHeight(measured);
+  }, [windowed, rowHeight, range.start, range.end, rows]);
+
+  // A row to focus once it has been rendered, with the column to focus in it.
+  const pendingFocus = useRef<{ index: number; column: number } | null>(null);
+  const [, setFocusTick] = useState(0);
+  useEffect(() => {
+    const want = pendingFocus.current;
+    if (!want) return;
+    const row = scroller.current?.querySelector<HTMLTableRowElement>(`tr[data-row="${want.index}"]`);
+    if (!row) return;
+    pendingFocus.current = null;
+    const control =
+      row.children[want.column]?.querySelector<HTMLElement>("button, a, [role=checkbox]") ??
+      row.querySelector<HTMLElement>("td button:not([role=checkbox])");
+    control?.focus();
+  });
+
+  const reveal = useCallback(
+    (index: number, column: number) => {
+      pendingFocus.current = { index, column };
+      setActiveRow(index);
+      const el = scroller.current;
+      if (el && windowed) {
+        const at = index * rowHeight;
+        const header = el.querySelector("thead")?.getBoundingClientRect().height ?? 0;
+        if (at < el.scrollTop) el.scrollTop = at;
+        else if (at + rowHeight > el.scrollTop + el.clientHeight - header) {
+          el.scrollTop = at + rowHeight - el.clientHeight + header;
+        }
+        setView({ top: el.scrollTop, height: el.clientHeight });
+      }
+      setFocusTick((n) => n + 1);
+    },
+    [windowed, rowHeight],
+  );
+
+  useImperativeHandle(ref, () => ({ focusRow: (index: number) => reveal(index, -1) }), [reveal]);
+
   /**
    * Up and Down move to the same control in the next or previous row; Home
    * and End to the first and last row. A key that a control uses itself --
    * an open menu, a checkbox's Space -- never reaches here with these names.
+   *
+   * By position in the whole result, not in the document: the row it moves
+   * to may not be rendered yet, so it is scrolled to and focused once it is.
    */
   const moveBetweenRows = (e: React.KeyboardEvent<HTMLTableSectionElement>) => {
     const target = e.target as HTMLElement;
     const cell = target.closest("td");
     const row = cell?.parentElement;
     if (e.defaultPrevented || !cell || !row || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    const all = Array.from(e.currentTarget.rows);
-    const next = rowStep(e.key, all.indexOf(row as HTMLTableRowElement), all.length);
+    const index = Number(row.getAttribute("data-row"));
+    if (!Number.isInteger(index)) return;
+    const next = rowStep(e.key, index, rows.length);
     if (next === null) return;
-    const column = Array.from(row.children).indexOf(cell);
-    const control = all[next]?.children[column]?.querySelector<HTMLElement>("button, a, [role=checkbox]");
-    if (!control) return;
     e.preventDefault();
-    setActiveRow(next);
-    control.focus();
+    reveal(next, Array.from(row.children).indexOf(cell));
   };
 
   if (entries.length === 0) {
@@ -270,14 +356,28 @@ export function EntryTable({
         </div>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full border-collapse text-sm">
+      <div
+        ref={scroller}
+        className="min-h-0 flex-1 overflow-auto"
+        onScroll={
+          windowed
+            ? (e) => {
+                const el = e.currentTarget;
+                setView({ top: el.scrollTop, height: el.clientHeight });
+              }
+            : undefined
+        }
+      >
+        {/* aria-rowcount and aria-rowindex say how many rows there are and
+            where each one sits, because only those near the scroll position
+            are in the document. */}
+        <table className="w-full border-collapse text-sm" aria-rowcount={rows.length + 1}>
           <caption className="sr-only">
             {rows.length} {rows.length === 1 ? "entry" : "entries"}. Tab reaches one row;
             the Up and Down arrows move between rows.
           </caption>
           <thead className="sticky top-0 z-10 bg-background">
-            <tr className="border-b border-border text-left">
+            <tr className="border-b border-border text-left" aria-rowindex={1}>
               {selectable ? (
                 <th className="w-9 px-3 py-2">
                   <Checkbox
@@ -313,12 +413,20 @@ export function EntryTable({
           </thead>
 
           <tbody onKeyDown={moveBetweenRows}>
-            {rows.map((entry, rowIndex) => {
+            {range.start > 0 ? (
+              <tr aria-hidden="true" style={{ height: range.start * rowHeight }}>
+                <td colSpan={columns.length + (selectable ? 3 : 2)} />
+              </tr>
+            ) : null}
+            {rows.slice(range.start, range.end).map((entry, offset) => {
+              const rowIndex = range.start + offset;
               const isSelected = selected.has(entry.dn);
               const tabIndex = rowIndex === tabRow ? 0 : -1;
               return (
                 <tr
                   key={entry.dn}
+                  data-row={rowIndex}
+                  aria-rowindex={rowIndex + 2}
                   onFocus={() => setActiveRow(rowIndex)}
                   className={cn(
                     "border-b border-border/60 transition-colors hover:bg-accent/50",
@@ -391,6 +499,11 @@ export function EntryTable({
                 </tr>
               );
             })}
+            {range.end < rows.length ? (
+              <tr aria-hidden="true" style={{ height: (rows.length - range.end) * rowHeight }}>
+                <td colSpan={columns.length + (selectable ? 3 : 2)} />
+              </tr>
+            ) : null}
           </tbody>
         </table>
       </div>
@@ -564,6 +677,32 @@ function attributeOf(entry: SearchResultEntry, attribute: string) {
   return entry.attributes?.find(
     (a) => (a.name.split(";")[0] ?? a.name).toLowerCase() === wanted,
   );
+}
+
+/** Above this many rows only those near the scroll position are rendered. */
+const windowFrom = 150;
+/** A row's height before one has been measured: a name and a DN line. */
+const estimatedRowHeight = 50;
+/** Rows rendered beyond each edge of the visible area, so a fast scroll does not show blank space. */
+const overscan = 15;
+
+/**
+ * Which rows to render for a scroll position: those in view, and a margin
+ * either side. A viewport not measured yet (or a test environment with no
+ * layout) gets a screenful from the top. Exported for its test.
+ */
+export function windowRange(
+  scrollTop: number,
+  viewport: number,
+  rowHeight: number,
+  count: number,
+): { start: number; end: number } {
+  const height = viewport > 0 ? viewport : 800;
+  const per = Math.max(rowHeight, 1);
+  const first = Math.floor(Math.max(scrollTop, 0) / per);
+  const start = Math.max(0, Math.min(first, count) - overscan);
+  const end = Math.min(count, first + Math.ceil(height / per) + overscan);
+  return { start, end: Math.max(start, end) };
 }
 
 /**

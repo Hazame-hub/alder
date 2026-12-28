@@ -40,7 +40,7 @@ const LOOK: Record<
   add: {
     label: "Add",
     icon: CirclePlus,
-    className: "text-emerald-600 dark:text-emerald-400",
+    className: "text-success-tint-foreground",
   },
   modify: {
     label: "Modify",

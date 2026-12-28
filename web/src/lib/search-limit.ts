@@ -21,6 +21,15 @@ export function parseLimit(text: string): number | null {
 }
 
 /**
+ * How many entries the next "Load more" asks for, with this many already
+ * loaded: as many again, at least a hundred, never past the ceiling. The same
+ * doubling as nextLimit, as a page that continues the search.
+ */
+export function nextPageSize(loaded: number): number {
+  return Math.max(0, nextLimit(loaded) - loaded);
+}
+
+/**
  * The limit after one more "Load more": double, at least a hundred more, never
  * past the ceiling. Doubling keeps the clicks to a handful between a hundred
  * and ten thousand, where a fixed step would be a hundred clicks.
