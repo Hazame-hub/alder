@@ -270,8 +270,11 @@ tasks:
     # Behind a build tag so a plain `go test ./...` needs no Docker. It asserts
     # identical behaviour from one table; there is no per-vendor test file and
     # adding one would defeat the point.
+    #
+    # COVERPROFILE=<file> also records what the suite reached across every
+    # package, not just its own; CI merges that with the unit tests' profile.
     cmds:
-      - go test -tags conformance -count=1 -timeout 600s ./test/conformance/
+      - go test -tags conformance -count=1 -timeout 600s {{if .COVERPROFILE}}-coverpkg=./... -covermode=atomic -coverprofile={{.COVERPROFILE}}{{end}} ./test/conformance/
 
   test:conformance:up:
     desc: Bring the harness up, then run the conformance suite

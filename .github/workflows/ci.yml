@@ -59,7 +59,14 @@ jobs:
           args: check
 
       - name: go test
-        run: go test -race ./...
+        run: go test -race -coverprofile=unit.cover.out ./...
+
+      - name: keep the unit coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-coverage
+          path: unit.cover.out
+          retention-days: 7
 
       # The fuzz targets run as unit tests above via their seed corpus. This
       # step gives every one of them a short random budget as well, which is
@@ -224,6 +231,14 @@ jobs:
       # OpenLDAP and 389 Directory Server both.
       - name: run the conformance suite
         run: task test:conformance
+        env:
+          COVERPROFILE: conformance.cover.out
+      - name: keep the conformance coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: conformance-coverage
+          path: conformance.cover.out
+          retention-days: 7
 
       # The end-to-end journeys run here, on the harness already up, rather
       # than in a job of their own that would bring all four servers up a
@@ -265,3 +280,42 @@ jobs:
       - name: tear down
         if: always()
         run: task compose:down
+
+  coverage:
+    # Unit tests alone leave most of the driver, the policy and replication
+    # code unreached: only a real server exercises them. The figure that says
+    # how much of Alder is tested is the two profiles merged, so it is
+    # published here, as an artifact and in the run's summary, rather than
+    # recomputed by hand for each review.
+    name: merged unit and conformance coverage
+    needs: [build, conformance]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: "*-coverage"
+          merge-multiple: true
+      # Both profiles are atomic mode, and go tool cover adds up a block that
+      # appears in both, so concatenating them is the merge.
+      - name: merge the profiles
+        run: |
+          { echo "mode: atomic"; tail -q -n +2 unit.cover.out conformance.cover.out; } > coverage.out
+          go tool cover -func=coverage.out > coverage.txt
+          total=$(tail -1 coverage.txt | awk '{print $NF}')
+          echo "Merged unit and conformance coverage: $total"
+          {
+            echo "### Coverage, unit and conformance merged: $total"
+            echo
+            echo "Per function in coverage.txt, and the profile itself in coverage.out, both in the coverage artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: |
+            coverage.out
+            coverage.txt
+          retention-days: 30
