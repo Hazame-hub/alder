@@ -154,7 +154,11 @@ export function useOverflowing(): [(el: HTMLElement | null) => void, boolean] {
   const [overflowing, setOverflowing] = React.useState(false);
   React.useEffect(() => {
     if (!el || typeof ResizeObserver === "undefined") return;
-    const measure = () => setOverflowing(el.scrollHeight > el.clientHeight + 1);
+    // Either way: a code block scrolls sideways, a dialog body downwards.
+    const measure = () =>
+      setOverflowing(
+        el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1,
+      );
     const observer = new ResizeObserver(measure);
     const watchChildren = () => {
       for (const child of Array.from(el.children)) observer.observe(child);
@@ -175,11 +179,15 @@ export function useOverflowing(): [(el: HTMLElement | null) => void, boolean] {
   return [setEl, overflowing];
 }
 
-/** The attributes that make a scrolling region a named, focusable one. */
-export function scrollRegionProps(overflowing: boolean): React.HTMLAttributes<HTMLElement> {
-  return overflowing
-    ? { tabIndex: 0, role: "region", "aria-label": "Dialog content, scrollable" }
-    : {};
+/**
+ * The attributes that make a scrolling region a named, focusable one. The
+ * label says what scrolls: a dialog's content by default, or a code block.
+ */
+export function scrollRegionProps(
+  overflowing: boolean,
+  label = "Dialog content, scrollable",
+): React.HTMLAttributes<HTMLElement> {
+  return overflowing ? { tabIndex: 0, role: "region", "aria-label": label } : {};
 }
 
 function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {

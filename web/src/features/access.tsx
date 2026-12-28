@@ -19,6 +19,7 @@ import { DnPicker } from "@/components/dn-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { ScrollPre } from "@/components/scroll-pre";
 import {
   Dialog,
   DialogBody,
@@ -486,9 +487,12 @@ function RuleRow({ rule }: { rule: AccessRule }) {
         </ul>
       ) : null}
 
-      <pre className="mt-2 overflow-x-auto rounded bg-muted/50 p-2 font-mono text-[11px] leading-relaxed">
+      <ScrollPre
+        label="The rule as the server holds it, scrollable"
+        className="mt-2 overflow-x-auto rounded bg-muted/50 p-2 font-mono text-[11px] leading-relaxed"
+      >
         {safeText(rule.raw)}
-      </pre>
+      </ScrollPre>
       {!rule.parsed ? (
         <p className="mt-1 text-xs text-warning-tint-foreground">
           Alder did not take this rule apart; what is above is the rule itself, as the server holds it.

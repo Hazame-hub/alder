@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/misc";
 import { ErrorNote } from "@/components/change-dialog";
+import { ScrollPre } from "@/components/scroll-pre";
 
 /**
  * The form that authors a schema definition.
@@ -304,9 +305,12 @@ export function SchemaEditorDialog({
                 anything still depends on it.
               </p>
               {request?.raw ? (
-                <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">
+                <ScrollPre
+                  label="The definition to remove, scrollable"
+                  className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-xs"
+                >
                   {request.raw}
-                </pre>
+                </ScrollPre>
               ) : null}
             </div>
           ) : (
