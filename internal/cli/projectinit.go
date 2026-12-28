@@ -118,7 +118,7 @@ func runProjectInit(env *Env, o projectInitOptions) error {
 	}
 
 	example, describesBase := exampleLDIF(base)
-	if err := os.MkdirAll(filepath.Dir(ldifPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(ldifPath), 0o750); err != nil {
 		return failf("output", "cannot create %s: %v", filepath.Dir(ldifPath), err)
 	}
 	if err := writeRepoFile(ldifPath, []byte(example), o.force); err != nil {
@@ -164,7 +164,7 @@ func writeRepoFile(path string, content []byte, force bool) error {
 	if force {
 		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	}
-	f, err := os.OpenFile(path, flags, 0o644)
+	f, err := os.OpenFile(path, flags, 0o644) // #nosec G304 G302 -- the file init was asked to write, in a repository
 	if errors.Is(err, fs.ErrExist) {
 		return existsError(path)
 	}
@@ -313,7 +313,7 @@ func projectEnvironments(cmd *cobra.Command, _ []string, toComplete string) ([]s
 // the file's order, so a project whose LDIF does not validate yet still
 // completes. It reads at most 1 MB, as a completion must never hang a shell.
 func environmentNamesIn(file string) []string {
-	f, err := os.Open(file)
+	f, err := os.Open(file) // #nosec G304 -- the alder.yaml --project names, read for its environment names only
 	if err != nil {
 		return nil
 	}

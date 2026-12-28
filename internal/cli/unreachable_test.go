@@ -9,7 +9,7 @@ import (
 // N-11: a refused connection asks whether alder serve is running, rather than
 // printing the dial error alone.
 func TestARefusedConnectionAsksWhetherAlderServeIsRunning(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
