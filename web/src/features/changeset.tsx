@@ -33,6 +33,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/misc";
 import { LdifBlock } from "@/components/ldif-block";
 import { AppliesTo } from "@/components/applies-to";
 import { PlanSummary } from "@/components/plan-summary";
+import { BulkReferenceCleanup } from "@/components/reference-cleanup";
 import { ErrorNote } from "@/components/change-dialog";
 import { UnknownOutcome } from "@/components/unknown-outcome";
 import { DownloadButton } from "@/components/ldif-block";
@@ -475,6 +476,13 @@ export function ChangesetView({
       ) : null}
 
       {current ? <PlanSummary plan={current} whole={origin?.kind === "saved-plan"} /> : null}
+      {current && origin?.kind !== "saved-plan" ? (
+        <BulkReferenceCleanup
+          plan={current}
+          staged={body.changes}
+          onStaged={() => setPendingCheck(true)}
+        />
+      ) : null}
       {current && origin?.kind !== "saved-plan" ? <SavePlanButton plan={current} staged={body.changes} /> : null}
       {wholePlan ? <p className="mb-4 text-xs text-warning-tint-foreground">{wholePlan}</p> : null}
       {needsPlan && !current ? (

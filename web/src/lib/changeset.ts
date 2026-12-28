@@ -116,7 +116,11 @@ export const changeset = {
    * document — which looks like it worked and applies to something nobody
    * chose. It returns what it did so the caller can say so.
    */
-  addMany(items: { change: ChangeRequest; label: string }[]): {
+  addMany(
+    items: { change: ChangeRequest; label: string }[],
+    /** Where to insert them; the end when left out. */
+    at?: number,
+  ): {
     staged: number;
     refused: number;
     capacity: number;
@@ -126,10 +130,12 @@ export const changeset = {
       return { staged: 0, refused: items.length, capacity };
     }
     origin = null;
-    for (const item of items) {
+    const added = items.map((item) => {
       counter += 1;
-      staged.push({ id: `c${counter}`, change: item.change, label: item.label });
-    }
+      return { id: `c${counter}`, change: item.change, label: item.label };
+    });
+    const position = at === undefined ? staged.length : Math.max(0, Math.min(at, staged.length));
+    staged.splice(position, 0, ...added);
     emit();
     return { staged: items.length, refused: 0, capacity };
   },

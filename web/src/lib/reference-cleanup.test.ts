@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Reference } from "@/lib/api";
-import { rdnParts, referenceCleanup, renamedDN } from "./reference-cleanup";
+import { bulkDeleteCleanup, rdnParts, referenceCleanup, renamedDN } from "./reference-cleanup";
 
 const alice = "uid=alice,ou=people,dc=x";
 const refs: Reference[] = [
@@ -116,5 +116,52 @@ describe("rdnParts and renamedDN", () => {
   it("puts the new RDN under the new parent, or the old one", () => {
     expect(renamedDN({ dn: alice, type: "modrdn", newRdn: "uid=b" })).toBe("uid=b,ou=people,dc=x");
     expect(renamedDN({ dn: alice, type: "modrdn", newRdn: "uid=b", newSuperior: "ou=y,dc=x" })).toBe("uid=b,ou=y,dc=x");
+  });
+});
+
+describe("bulkDeleteCleanup", () => {
+  const u1 = "uid=u1,ou=people,dc=x";
+  const u2 = "uid=u2,ou=people,dc=x";
+  const g = "cn=g,ou=groups,dc=x";
+  const p = "cn=p,ou=groups,dc=x";
+  const refs: Record<string, Reference[]> = {
+    [u1]: [
+      { dn: g, attribute: "member", value: u1 },
+      { dn: p, attribute: "memberUid", value: "u1" },
+    ],
+    [u2]: [{ dn: g, attribute: "member", value: u2 }],
+  };
+  const del = (dn: string) => ({ dn, type: "delete" as const });
+
+  it("removes every dangling value from one referrer in one modification", () => {
+    const { updates, blocked } = bulkDeleteCleanup([del(u1), del(u2)], (dn) => refs[dn] ?? [], [del(u1), del(u2)]);
+    expect(blocked).toEqual([]);
+    expect(updates).toEqual([
+      {
+        change: { dn: g, type: "modify", mods: [{ op: "delete", name: "member", values: [{ text: u1 }, { text: u2 }] }] },
+        label: "Remove uid=u1, uid=u2 from cn=g",
+      },
+      {
+        change: { dn: p, type: "modify", mods: [{ op: "delete", name: "memberUid", values: [{ text: "u1" }] }] },
+        label: "Remove uid=u1 from cn=p",
+      },
+    ]);
+  });
+
+  it("leaves out a referrer that is itself being deleted, and a value already removed", () => {
+    const staged = [
+      { dn: p, type: "modify" as const, mods: [{ op: "delete" as const, name: "memberuid", values: [{ text: "u1" }] }] },
+      del(u1),
+      del(g),
+    ];
+    const { updates } = bulkDeleteCleanup([del(u1)], (dn) => refs[dn] ?? [], staged);
+    expect(updates).toEqual([]);
+  });
+
+  it("reports a last required value instead of removing it", () => {
+    const only: Reference = { dn: g, attribute: "member", value: u2, lastRequiredValue: true };
+    const { updates, blocked } = bulkDeleteCleanup([del(u2)], () => [only], [del(u2)]);
+    expect(updates).toEqual([]);
+    expect(blocked).toEqual([only]);
   });
 });

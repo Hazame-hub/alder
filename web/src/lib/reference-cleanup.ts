@@ -151,3 +151,79 @@ export function referenceCleanup(change: ChangeRequest, references: Reference[])
     }));
   return { updates, unaffected, blocked };
 }
+
+/**
+ * The reference cleanup for several deletions at once: a table's selection
+ * staged as deletions, checked in the changeset.
+ *
+ * The single-entry Delete dialog offers "Also remove from these groups"; a
+ * bulk "Stage deletions" offered nothing, and applying it left `member` and
+ * `memberUid` values naming the deleted users. This is the same cleanup over
+ * the whole set, with three differences that only a set has:
+ *
+ * - an entry that is itself being deleted is not updated first;
+ * - one referring entry gets one modification, removing every value the set
+ *   leaves dangling in it, rather than one per deleted entry;
+ * - a value some staged modification already removes is not removed twice.
+ *
+ * `blocked` lists the references no value delete can clear (the referrer's
+ * last required value), as for one entry. Several deletions can together
+ * empty a group none of them empties alone; the plan made after staging is
+ * what catches that, since the references say nothing about other values.
+ */
+export function bulkDeleteCleanup(
+  deletes: ChangeRequest[],
+  referencesFor: (dn: string) => Reference[],
+  staged: ChangeRequest[],
+): { updates: StagedItem[]; blocked: Reference[] } {
+  const deleting = new Set(
+    staged.filter((c) => c.type === "delete").map((c) => c.dn.toLowerCase()),
+  );
+  for (const d of deletes) deleting.add(d.dn.toLowerCase());
+  const alreadyRemoved = new Set<string>();
+  for (const c of staged) {
+    if (c.type !== "modify") continue;
+    for (const m of c.mods ?? []) {
+      if (m.op !== "delete") continue;
+      for (const v of m.values ?? []) {
+        alreadyRemoved.add(valueKey(c.dn, m.name, v.text ?? ""));
+      }
+    }
+  }
+
+  const blocked: Reference[] = [];
+  const byEntry = new Map<string, { dn: string; mods: ChangeMod[]; names: string[] }>();
+  for (const d of deletes) {
+    if (d.type !== "delete") continue;
+    for (const ref of referencesFor(d.dn)) {
+      if (deleting.has(ref.dn.toLowerCase())) continue;
+      if (ref.lastRequiredValue) {
+        blocked.push(ref);
+        continue;
+      }
+      const key = valueKey(ref.dn, ref.attribute, ref.value);
+      if (alreadyRemoved.has(key)) continue;
+      alreadyRemoved.add(key);
+      let held = byEntry.get(ref.dn.toLowerCase());
+      if (!held) {
+        held = { dn: ref.dn, mods: [], names: [] };
+        byEntry.set(ref.dn.toLowerCase(), held);
+      }
+      const name = rdnOf(d.dn);
+      if (!held.names.includes(name)) held.names.push(name);
+      const same = held.mods.find((m) => m.name.toLowerCase() === ref.attribute.toLowerCase());
+      if (same) same.values = [...(same.values ?? []), { text: ref.value }];
+      else held.mods.push({ op: "delete", name: ref.attribute, values: [{ text: ref.value }] });
+    }
+  }
+
+  const updates = [...byEntry.values()].map(({ dn, mods, names }) => ({
+    change: { dn, type: "modify" as const, mods },
+    label: `Remove ${names.length <= 3 ? names.join(", ") : `${names.length} entries`} from ${rdnOf(dn)}`,
+  }));
+  return { updates, blocked };
+}
+
+function valueKey(dn: string, attribute: string, value: string): string {
+  return `${dn.toLowerCase()}\u0000${attribute.toLowerCase()}\u0000${value}`;
+}
