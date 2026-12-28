@@ -42,7 +42,9 @@ export function Toaster() {
               {t.action ? (
                 <button
                   type="button"
-                  className="mt-1.5 text-xs font-medium underline underline-offset-2 hover:text-foreground"
+                  // At least 24 by 24 pixels to hit (WCAG 2.5.8); the negative margin
+                  // keeps the text where it was.
+                  className="-mx-2 mt-0.5 inline-flex min-h-6 min-w-6 items-center rounded px-2 text-xs font-medium underline underline-offset-2 hover:text-foreground"
                   onClick={() => {
                     t.action?.run();
                     toast.dismiss(t.id);
@@ -55,7 +57,7 @@ export function Toaster() {
             <button
               type="button"
               aria-label="Dismiss"
-              className="text-muted-foreground hover:text-foreground"
+              className="-m-1 flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
               onClick={() => toast.dismiss(t.id)}
             >
               <X className="size-3.5" />

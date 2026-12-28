@@ -413,7 +413,9 @@ function EntryHeader({
             <p className="min-w-0 truncate font-dn text-muted-foreground" title={safeText(entry.dn)}>
               {safeText(entry.dn)}
             </p>
-            <CopyButton text={entry.dn} />
+            {/* shrink-0: in this row it was squeezed to 22 pixels wide, under
+                the 24 by 24 that WCAG 2.5.8 asks of a target. */}
+            <CopyButton text={entry.dn} className="shrink-0" />
           </div>
         </div>
 
