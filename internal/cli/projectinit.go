@@ -134,7 +134,8 @@ func runProjectInit(env *Env, o projectInitOptions) error {
 		var exit *ExitError
 		if errors.As(err, &exit) && exit.Code == ExitNotApplicable {
 			// Only --force gets here: files that were already in ldif/.
-			exit.Message = fmt.Sprintf("wrote %s, and the project does not validate yet: %s", yamlPath, exit.Message)
+			exit.Message = fmt.Sprintf("wrote %s, and the project does not validate yet: %s", yamlPath,
+				strings.TrimPrefix(exit.Message, "the project is not valid: "))
 		}
 		return err
 	}

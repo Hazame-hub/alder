@@ -721,11 +721,11 @@ func membershipKey(changes *[]apiclient.PlanMembershipChange) string {
 // holds reports whether a plan of n saved changes applies each of them.
 func holds(p apiclient.Plan, n int) error {
 	if b := blocked(p); b > 0 {
-		return fmt.Errorf("%s: the directory changed after the plan was made",
-			plural(b, "change no longer holds", "changes no longer hold"))
+		return fmt.Errorf("the directory changed after it was made, and %s would not apply as saved",
+			plural(b, "change", "changes"))
 	}
 	if a := applicable(p); a != n {
-		return fmt.Errorf("%d of %s would apply: the directory changed after the plan was made", a, plural(n, "change", "changes"))
+		return fmt.Errorf("the directory changed after it was made, and %d of %s would apply", a, plural(n, "change", "changes"))
 	}
 	return nil
 }
@@ -1194,7 +1194,7 @@ func applySavedInput(ctx context.Context, env *Env, conn *connection, o planOpti
 		envelope.Plan = compactJSON(raw)
 		renderPlan(out, plan, !o.summary)
 		return &ExitError{Code: ExitStale, Local: "saved_plan_stale",
-			Message: fmt.Sprintf("not applied: the plan saved in %s no longer holds: %s. Nothing was written; plan again and review",
+			Message: fmt.Sprintf("not applied: the plan saved in %s no longer holds: %s. Nothing was written; plan again and review.",
 				safe(o.plan), why)}
 	}
 	return applyReviewed(ctx, env, r, plan, raw, changes, applySettings{
@@ -1205,6 +1205,6 @@ func applySavedInput(ctx context.Context, env *Env, conn *connection, o planOpti
 		recoveryOut:  o.recoveryOut,
 		force:        o.force,
 		canAsk:       !conn.bindPasswordStdin && !o.newPasswordStdin && env.Interactive(),
-		review:       "Review the saved plan, then run apply with --yes",
+		review:       "Review the saved plan, then run apply with --yes.",
 	}, out, envelope)
 }

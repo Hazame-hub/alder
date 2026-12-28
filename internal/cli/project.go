@@ -379,7 +379,7 @@ func runProjectApply(ctx context.Context, env *Env, o projectOptions) (err error
 		recoveryOut: o.recoveryOut,
 		force:       o.force,
 		canAsk:      env.Interactive(),
-		review:      "Review with alder project plan, then run apply with --yes",
+		review:      "Review with alder project plan, then run apply with --yes.",
 	}, out, &envelope)
 }
 
@@ -580,10 +580,11 @@ func loadProjectWith(env *Env, path string, load func(string) (*project.Project,
 			problems = append(problems, problemDoc{File: problem.File, Line: problem.Line, Message: problem.Message})
 		}
 		return nil, &ExitError{
-			Code:     ExitNotApplicable,
-			Local:    "project_invalid",
-			Message:  message,
-			Problems: problems,
+			Code:            ExitNotApplicable,
+			Local:           "project_invalid",
+			Message:         message,
+			DocumentMessage: "the project is not valid: " + plural(len(problems), "problem", "problems") + ", under problems",
+			Problems:        problems,
 		}
 	case errors.As(err, &tooLarge):
 		// The server would refuse its document; said before anything is
@@ -652,7 +653,7 @@ func applySaved(ctx context.Context, env *Env, p *project.Project, saved *savedP
 		envelope.Plan = compactJSON(raw)
 		renderPlan(out, plan, !o.summary)
 		return &ExitError{Code: ExitStale, Local: "saved_plan_stale",
-			Message: fmt.Sprintf("not applied: the plan saved in %s no longer holds: %s. Nothing was written; plan again and review",
+			Message: fmt.Sprintf("not applied: the plan saved in %s no longer holds: %s. Nothing was written; plan again and review.",
 				safe(o.plan), why)}
 	}
 	return applyReviewed(ctx, env, r, plan, raw, saved.Changes, applySettings{
@@ -662,6 +663,6 @@ func applySaved(ctx context.Context, env *Env, p *project.Project, saved *savedP
 		recoveryOut: o.recoveryOut,
 		force:       o.force,
 		canAsk:      env.Interactive(),
-		review:      "Review with alder project plan, then run apply with --yes",
+		review:      "Review with alder project plan, then run apply with --yes.",
 	}, out, envelope)
 }

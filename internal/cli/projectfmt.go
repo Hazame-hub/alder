@@ -138,10 +138,14 @@ func runProjectFmt(env *Env, path string, check, jsonMode bool) (err error) {
 		case len(changed) == 0:
 			writef(env.Stderr, "alder: %s already in canonical form\n", plural(files, "LDIF file is", "LDIF files are"))
 		case check:
-			writef(env.Stderr, "alder: %s of %d not in canonical form; alder project fmt rewrites it\n",
-				plural(len(changed), "file is", "files are"), files)
+			verb, them := "is", "it"
+			if len(changed) > 1 {
+				verb, them = "are", "them"
+			}
+			writef(env.Stderr, "alder: %d of %s %s not in canonical form; alder project fmt rewrites %s\n",
+				len(changed), plural(files, "LDIF file", "LDIF files"), verb, them)
 		default:
-			writef(env.Stderr, "alder: rewrote %s of %d\n", plural(len(changed), "file", "files"), files)
+			writef(env.Stderr, "alder: rewrote %d of %s\n", len(changed), plural(files, "LDIF file", "LDIF files"))
 		}
 	}
 	if check && len(changed) > 0 {

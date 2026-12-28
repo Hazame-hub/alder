@@ -286,8 +286,7 @@ func renderPlan(w io.Writer, p apiclient.Plan, showItems bool) {
 			}
 		}
 		if it.References != nil && it.References.Count > 0 {
-			writef(w, "             named by %s; %d would be left dangling\n",
-				plural(it.References.Count, "entry", "entries"), it.References.Dangling)
+			renderReferences(w, *it.References)
 		}
 		if it.Subordinates != nil {
 			at := ""
@@ -308,6 +307,36 @@ func renderPlan(w io.Writer, p apiclient.Plan, showItems bool) {
 		}
 	}
 	writeln(w)
+}
+
+// referrersShown is how many referring entries a plan item names before
+// "and N more": enough to recognise the group, not a listing.
+const referrersShown = 5
+
+// renderReferences says who names an entry a change deletes or renames away,
+// and through which attributes, so the reader need not open --json to find
+// the group that would be left pointing at nothing.
+func renderReferences(w io.Writer, refs apiclient.PlanReferenceImpact) {
+	var through []string
+	for _, a := range refs.ByAttribute {
+		through = append(through, safe(a.Attribute))
+	}
+	via := ""
+	if len(through) > 0 {
+		via = " through " + strings.Join(through, ", ")
+	}
+	writef(w, "             named by %s%s; %d would be left dangling\n",
+		plural(refs.Count, "entry", "entries"), via, refs.Dangling)
+	if refs.Referrers == nil {
+		return
+	}
+	for i, dn := range *refs.Referrers {
+		if i == referrersShown {
+			writef(w, "               ... and %d more\n", refs.Count-referrersShown)
+			break
+		}
+		writef(w, "               %s\n", safe(dn))
+	}
 }
 
 func renderApplyResult(w io.Writer, r apiclient.ChangesetResult, sent int) {

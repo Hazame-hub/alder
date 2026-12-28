@@ -97,7 +97,7 @@ func bindToProject(path string, changes []apiclient.ChangeRequest, p *project.Pr
 			return &ExitError{Code: ExitNotApplicable, Local: "saved_plan_mismatch",
 				Message: fmt.Sprintf("not applied: change %d in %s, %s of %s, is not one the project makes: ",
 					i+1, safe(path), c.Type, safe(c.Dn)) + fmt.Sprintf(format, a...) +
-					". A saved plan applies only what the project's files ask for; plan again and review"}
+					". A saved plan applies only what the project's files ask for; plan again and review."}
 		}
 		rec := entries[c.Dn]
 		if rec == nil {

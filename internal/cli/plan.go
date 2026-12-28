@@ -619,7 +619,7 @@ func runApply(ctx context.Context, env *Env, conn *connection, o planOptions, fl
 	if in.inspection != nil && !in.inspection.OriginMatches && !o.allowOriginMismatch {
 		return &ExitError{Code: ExitNotConfirmed, Local: "origin_mismatch",
 			Message: "not applied: the bundle was made against a directory that announces itself differently. " +
-				"If this is the directory you mean to recover, pass --allow-origin-mismatch"}
+				"If this is the directory you mean to recover, pass --allow-origin-mismatch."}
 	}
 
 	p, raw, err := requestPlan(ctx, r, in.request)
@@ -634,7 +634,7 @@ func runApply(ctx context.Context, env *Env, conn *connection, o planOptions, fl
 		recoveryOut:  o.recoveryOut,
 		force:        o.force,
 		canAsk:       canAsk,
-		review:       "Review with alder plan, then run apply with --yes",
+		review:       "Review with alder plan, then run apply with --yes.",
 	}, out, &envelope)
 }
 
@@ -675,7 +675,7 @@ func applyReviewed(ctx context.Context, env *Env, r *remote, p apiclient.Plan, r
 		if item.PasswordSuppliedAtApply != nil && *item.PasswordSuppliedAtApply {
 			return &ExitError{Code: ExitNotApplicable, Local: "password_missing",
 				Message: fmt.Sprintf("not applied: the password change of %s carries no password. "+
-					"Give newPassword, or save the plan with alder plan --output and apply it with alder apply --plan", safe(item.Dn))}
+					"Give newPassword, or save the plan with alder plan --output and apply it with alder apply --plan.", safe(item.Dn))}
 		}
 	}
 	if applicable(p) == 0 {
@@ -687,7 +687,7 @@ func applyReviewed(ctx context.Context, env *Env, r *remote, p apiclient.Plan, r
 		// server will refuse.
 		return &ExitError{Code: ExitFailed, Local: "read_only",
 			Message: fmt.Sprintf("not applied: the Alder server at %s is running read-only (alder serve --read-only) "+
-				"and writes nothing, so nothing was written. Apply through a server started without it", safe(r.base))}
+				"and writes nothing, so nothing was written. Apply through a server started without it.", safe(r.base))}
 	}
 	deletes := p.Counts.Delete
 	if !o.yes && !o.canAsk {

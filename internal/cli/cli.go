@@ -19,6 +19,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -84,6 +85,10 @@ type ExitError struct {
 	// Problems are an invalid project's, each in its own words, for the
 	// --json document; a person reads them on standard error.
 	Problems []problemDoc
+	// DocumentMessage, when set, is the --json document's message instead
+	// of Message: one that points at lines printed above it means nothing
+	// in a document that carries those lines itself.
+	DocumentMessage string
 }
 
 // problemDoc is one problem with a project as --json reports it.
@@ -113,7 +118,7 @@ func (e *ExitError) document() json.RawMessage {
 		Message  string       `json:"message"`
 		Origin   string       `json:"origin"`
 		Problems []problemDoc `json:"problems,omitempty"`
-	}{Error: e.Local, Message: e.Message, Origin: "cli", Problems: e.Problems})
+	}{Error: e.Local, Message: cmp.Or(e.DocumentMessage, e.Message), Origin: "cli", Problems: e.Problems})
 	return doc
 }
 
