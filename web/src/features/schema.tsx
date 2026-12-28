@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type KeyboardEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { serverLabel, useReference } from "@/lib/reference";
 import { bench } from "@/lib/snapshot-bench";
@@ -32,6 +32,7 @@ import { SchemaEditorDialog } from "@/features/schema-editor";
 import type { SchemaEditorRequest } from "@/features/schema-editor";
 import type { ChangeRequest, SchemaWrite } from "@/lib/api";
 import { safeText } from "@/lib/display";
+import { rowStep } from "@/components/entry-table";
 
 type Section = "objectClasses" | "attributeTypes" | "syntaxes" | "matchingRules";
 
@@ -529,17 +530,41 @@ function SchemaList({
     }
   }, [schema, section, query]);
 
+  // One tab stop for the whole list, as in the search table: Tab reaches the
+  // selected definition (or the last one focused, or the first), and the
+  // arrow keys, Home and End move between them. With every definition a tab
+  // stop, Tab had 1,384 attribute types to walk before the details pane.
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const tabId = items.some((i) => i.id === focusedId)
+    ? focusedId
+    : items.some((i) => i.id === selected)
+      ? selected
+      : (items[0]?.id ?? null);
+  const moveBetween = (e: KeyboardEvent<HTMLDivElement>) => {
+    const from = Number((e.target as HTMLElement).dataset.defIndex ?? -1);
+    const to = rowStep(e.key, from, items.length);
+    if (to === null) return;
+    e.preventDefault();
+    const el = e.currentTarget.querySelector<HTMLElement>(`[data-def-index="${to}"]`);
+    el?.focus();
+    el?.scrollIntoView({ block: "nearest" });
+  };
+
   return (
     // The panel the four tabs above control. Tabs without a TabsContent
     // pointed aria-controls at panels that were never rendered.
-    <div id={schemaListId} role="tabpanel" aria-label={sectionLabels[section]} className="min-h-0 flex-1 overflow-y-auto">
+    <div id={schemaListId} role="tabpanel" aria-label={sectionLabels[section]} className="min-h-0 flex-1 overflow-y-auto" onKeyDown={moveBetween}>
       <p className="px-3 py-1.5 text-xs text-muted-foreground">
         {items.length} {items.length === 1 ? "definition" : "definitions"}
+        {items.length > 1 ? ". Tab reaches one; the arrow keys move between them." : ""}
       </p>
-      {items.map((item) => (
+      {items.map((item, index) => (
         <button
           key={item.id}
           type="button"
+          data-def-index={index}
+          tabIndex={item.id === tabId ? 0 : -1}
+          onFocus={() => setFocusedId(item.id)}
           onClick={() => onSelect(item.id)}
           aria-current={selected === item.id ? "true" : undefined}
           className={cn(

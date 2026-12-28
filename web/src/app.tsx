@@ -1,4 +1,4 @@
-import { useEffect, useState, type AnchorHTMLAttributes, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type AnchorHTMLAttributes, type ReactNode, type Ref } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
@@ -68,6 +68,7 @@ import { useChangeset } from "@/lib/changeset";
 import { setNavigator } from "@/lib/navigate";
 import { SourceLink } from "@/components/source-link";
 import { safeText } from "@/lib/display";
+import { documentTitle } from "@/lib/document-title";
 import { resetHealth, useDirectoryHealth } from "@/lib/directory-health";
 
 /**
@@ -115,6 +116,36 @@ export function App() {
     refetchOnWindowFocus: true,
     retry: false,
   });
+
+  // The tab's title names the screen and the server (WCAG 2.4.2).
+  const connected = session.data?.connected === true;
+  const host = connected ? safeText(session.data?.host ?? "") : "";
+  const port = connected ? session.data?.port : undefined;
+  useEffect(() => {
+    if (session.isPending) return;
+    document.title = connected
+      ? documentTitle(viewTitles[view], { host, port })
+      : documentTitle("Connect");
+  }, [session.isPending, connected, view, host, port]);
+
+  // A screen chosen from the navigation moves focus to its h1, so a screen
+  // reader announces where it has arrived; otherwise focus stays on the link
+  // and the new page is silent. Only for the navigation: the first load, an
+  // entry opened from a table or the jump palette keep their own focus.
+  const headingOnNextView = useRef(false);
+  const goToView = (v: AppView) => {
+    if (v !== view) headingOnNextView.current = true;
+    go({ view: v });
+  };
+  useEffect(() => {
+    if (!headingOnNextView.current) return;
+    headingOnNextView.current = false;
+    // After the drawer, if one was open, has handed focus back to its button.
+    const timer = window.setTimeout(() => {
+      document.querySelector<HTMLElement>("#content h1")?.focus();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [view]);
 
   // Browsing with no entry chosen lands on the first naming context, which is
   // where the directory actually starts. Done here rather than in the URL's
@@ -176,11 +207,11 @@ export function App() {
         <TopBar
           info={info}
           view={view}
-          onView={(v) => go({ view: v })}
+          onView={goToView}
           onJump={() => setJumpOpen(true)}
         />
         {isDirectoryView(view) ? (
-          <DirectoryNav view={view} onView={(v) => go({ view: v })} />
+          <DirectoryNav view={view} onView={goToView} />
         ) : null}
 
         <JumpPalette
@@ -334,7 +365,9 @@ function Screen({
 }) {
   return (
     <main className={className}>
-      <h1 className="sr-only">{title}</h1>
+      <h1 tabIndex={-1} className="sr-only">
+        {title}
+      </h1>
       {children}
     </main>
   );
@@ -855,7 +888,9 @@ function BrowseLayout({
           </div>
         </aside>
         <main className="min-w-0 flex-1">
-          <h1 className="sr-only">Directory</h1>
+          <h1 tabIndex={-1} className="sr-only">
+            Directory
+          </h1>
           {children}
         </main>
       </>
@@ -864,7 +899,9 @@ function BrowseLayout({
 
   return (
     <main className="flex min-w-0 flex-1 flex-col">
-      <h1 className="sr-only">Directory</h1>
+      <h1 tabIndex={-1} className="sr-only">
+            Directory
+          </h1>
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5">
         <Button variant="outline" size="sm" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
           <FolderTree />
