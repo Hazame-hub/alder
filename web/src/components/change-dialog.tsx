@@ -447,6 +447,26 @@ export function ErrorNote({
   /** The title already is the server's message, so it is not repeated below. */
   messageInTitle?: boolean;
 }) {
+  // A failure that is not an ApiFailure never reached Alder: the browser's
+  // fetch failed, and its own words ("Failed to fetch") say nothing about
+  // which server is down. Alder's are put in front of them.
+  if (!(error instanceof ApiFailure)) {
+    return (
+      <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/8 p-3">
+        <div className="flex items-center gap-1.5 text-sm font-medium text-destructive-tint-foreground">
+          <ShieldAlert className="size-4" />
+          {messageInTitle ? safeText(title) : title}
+        </div>
+        <p className="mt-1 text-sm">
+          Alder did not answer, so nothing reached the directory. The Alder
+          server or the network to it is down; try again once it is back.
+        </p>
+        {!messageInTitle && (error as unknown) instanceof Error && (error as Error).message ? (
+          <p className="mt-1 font-mono text-xs text-muted-foreground">{safeText((error as Error).message)}</p>
+        ) : null}
+      </div>
+    );
+  }
   return (
     // An alert, so a screen reader says it when it appears: focus moves to
     // the field for a wrong password and nowhere at all for the rest.
