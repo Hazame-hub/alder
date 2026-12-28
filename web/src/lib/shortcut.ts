@@ -19,6 +19,14 @@ export function jumpShortcut(platform?: string): string {
   return /mac|iphone|ipad|ipod/i.test(name) ? "⌘K" : "Ctrl K";
 }
 
+/**
+ * The same shortcut for aria-keyshortcuts, which names keys by their
+ * KeyboardEvent.key values rather than by what is printed on them.
+ */
+export function jumpKeyShortcuts(platform?: string): string {
+  return jumpShortcut(platform) === "⌘K" ? "Meta+K" : "Control+K";
+}
+
 function detectPlatform(): string {
   // Server-rendered in tests, and a browser is not guaranteed to expose
   // either of these. An unreadable platform is not an error here; it is the

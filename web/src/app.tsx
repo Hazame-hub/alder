@@ -26,7 +26,7 @@ import {
 import { api, unwrap } from "@/lib/api";
 import type { ObjectViewId, SessionInfo } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { jumpShortcut } from "@/lib/shortcut";
+import { jumpKeyShortcuts, jumpShortcut } from "@/lib/shortcut";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -491,7 +491,11 @@ export function JumpButton({ onClick }: { onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      aria-label="Jump to…"
+      // Named by its content, not an aria-label: the label said "Jump to…"
+      // while the button showed "Jump to… Ctrl K", and a voice-control user
+      // saying what they see must hit the name (WCAG 2.5.3). The shortcut is
+      // also stated the way assistive technology reads one.
+      aria-keyshortcuts={jumpKeyShortcuts()}
       // A size container: what it shows follows the room the header leaves
       // it, not the viewport. With a reference attached the two pills take
       // most of a 1280-pixel header, and a viewport breakpoint drew the key
@@ -502,7 +506,7 @@ export function JumpButton({ onClick }: { onClick: () => void }) {
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <SearchIcon className="size-4 shrink-0" />
         {/* The label stays the accessible name when only the icon shows. */}
-        <span className="hidden truncate @[6.5rem]:inline">Jump to…</span>
+        <span className="sr-only truncate @[6.5rem]:not-sr-only">Jump to…</span>
         <kbd className="ml-auto hidden shrink-0 whitespace-nowrap rounded border border-border px-1.5 py-0.5 font-sans text-[11px] leading-none text-muted-foreground @[10.5rem]:inline">
           {jumpShortcut()}
         </kbd>
