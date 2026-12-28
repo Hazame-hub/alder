@@ -43,7 +43,7 @@ test("delete: also remove the account from the groups that name it", async ({ al
     const references = review.getByRole("region", { name: "References to this entry" });
     await expect(references).toContainText("1 entry still name");
     await expect(references).toContainText(`cn=e2e-del-${token}`);
-    await references.getByRole("button", { name: /^Also remove from these 1 entr/ }).click();
+    await references.getByRole("button", { name: "Also remove from this entry" }).click();
 
     // Staged, and the changeset is where it lands. Nothing written yet.
     await expect(page.getByRole("heading", { name: "2 staged changes" })).toBeVisible();
