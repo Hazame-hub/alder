@@ -2620,6 +2620,14 @@ export interface components {
             signedAt?: string;
             /** @description Whether this server was told to trust the key. */
             trusted: boolean;
+            /**
+             * @description Whether the signature covers its own `signer` and `signedAt`
+             *     (a version 2 signature, checked against a trusted key). False for
+             *     a version 1 signature, whose label and time anyone could have
+             *     edited beside a valid signature, and for one that was not
+             *     checked. Added in 1.44.
+             */
+            metadataSigned?: boolean;
         };
         /**
          * @description What this server concluded about the signature on a document it was

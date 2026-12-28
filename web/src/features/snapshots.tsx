@@ -36,7 +36,7 @@ import { safeText } from "@/lib/display";
 import { formatInstant } from "@/lib/values";
 import { SCHEMA_KIND_LOOK, SchemaDiffView } from "@/features/schema-diff-view";
 import { ConfigDiffView } from "@/features/config-diff-view";
-import { SIGNATURE_LOOK, signerLine, worthShowing, type DocumentSignature } from "@/lib/signature";
+import { SignatureBadge } from "@/components/signature-details";
 
 type Inspection = components["schemas"]["SnapshotInspection"];
 type Diff = components["schemas"]["Diff"];
@@ -729,23 +729,6 @@ function Captured({ slot, at }: { slot: Slot; at: string }) {
       {slot.from ? ` · from ${slot.from}` : ""}
       {slot.origin === "uploaded" ? " · loaded from file" : ""}
     </span>
-  );
-}
-
-/**
- * What a document's signature amounted to, where the server said anything.
- * An unsigned document shows nothing: most documents are unsigned, and a badge
- * on every one of them would say only that the world is normal.
- */
-function SignatureBadge({ signature }: { signature?: DocumentSignature }) {
-  if (!worthShowing(signature)) return null;
-  const look = SIGNATURE_LOOK[signature.status];
-  const who = (signature.signers ?? []).map(signerLine).join("; ");
-  return (
-    <Badge variant={look.variant} title={who ? `${look.title}\n${who}` : look.title}>
-      {look.label}
-      {who ? ` · ${safeText(who)}` : ""}
-    </Badge>
   );
 }
 

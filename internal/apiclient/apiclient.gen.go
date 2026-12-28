@@ -3779,8 +3779,15 @@ type DocumentSignatureStatus string
 // DocumentSigner One signature on a document, and whether its key is trusted here. Added in 1.15.
 type DocumentSigner struct {
 	// KeyId The public key's identity, sha256 of its DER encoding, hex.
-	KeyId    string  `json:"keyId"`
-	SignedAt *string `json:"signedAt,omitempty"`
+	KeyId string `json:"keyId"`
+
+	// MetadataSigned Whether the signature covers its own `signer` and `signedAt`
+	// (a version 2 signature, checked against a trusted key). False for
+	// a version 1 signature, whose label and time anyone could have
+	// edited beside a valid signature, and for one that was not
+	// checked. Added in 1.44.
+	MetadataSigned *bool   `json:"metadataSigned,omitempty"`
+	SignedAt       *string `json:"signedAt,omitempty"`
 
 	// Signer What the person who signed called themselves. A label; nothing is decided by it.
 	Signer *string `json:"signer,omitempty"`

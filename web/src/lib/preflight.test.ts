@@ -93,3 +93,15 @@ describe("preflight findings", () => {
     expect(claimedArtifact("alder-change-package")).toBeNull();
   });
 });
+
+describe("a signed artifact before it is sent", () => {
+  it("is named by the document inside the envelope", () => {
+    const pkg = { format: "alder-change-package", changes: [{}, {}] };
+    expect(claimedArtifact({ format: "alder-signed", version: 2, payload: pkg, signatures: [{}] })).toEqual({
+      label: claimedArtifact(pkg)?.label,
+      objects: 2,
+      signed: true,
+    });
+    expect(claimedArtifact({ format: "alder-signed", payload: { format: "other" } })).toBeNull();
+  });
+});

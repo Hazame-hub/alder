@@ -1,3 +1,4 @@
+import { unwrapEnvelope } from "@/lib/signature";
 import type { components } from "@/lib/api.gen";
 
 export type PreflightReport = components["schemas"]["PreflightReport"];
@@ -81,6 +82,11 @@ export type FindingFilter = {
   text?: string;
 };
 
+/** Whether any finding needs attention, which decides how the filter starts. */
+export function anyNeedsAttention(report: PreflightReport): boolean {
+  return report.findings.some((f) => !QUIET.includes(f.classification));
+}
+
 export function filterFindings(report: PreflightReport, filter: FindingFilter): PreflightFinding[] {
   const needle = (filter.text ?? "").trim().toLowerCase();
   return report.findings.filter((f) => {
@@ -130,7 +136,15 @@ export function causeChain(report: PreflightReport, id: string, limit = 32): Pre
  * What an uploaded document claims to be, for the heading only. The server
  * decides what it is; this never gates anything.
  */
-export function claimedArtifact(document: unknown): { label: string; objects: number } | null {
+export function claimedArtifact(document: unknown): { label: string; objects: number; signed?: boolean } | null {
+  // A signed file is an envelope around the document it signed: the file is
+  // what its payload is. Whether the signature holds is the server's to say,
+  // when the preflight runs.
+  const envelope = unwrapEnvelope(document);
+  if (envelope) {
+    const inner = claimedArtifact(envelope.payload);
+    return inner ? { ...inner, signed: true } : null;
+  }
   if (!document || typeof document !== "object" || Array.isArray(document)) return null;
   const d = document as Record<string, unknown>;
   if (d.format === "alder-change-package") {

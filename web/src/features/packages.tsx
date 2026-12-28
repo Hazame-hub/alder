@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { ErrorNote } from "@/components/change-dialog";
 import { DownloadButton } from "@/components/ldif-block";
+import { SignatureBadge, SignatureDetails } from "@/components/signature-details";
 import { changeset, useChangeset } from "@/lib/changeset";
 import { safeText } from "@/lib/display";
 import { EmptyState } from "@/components/empty-state";
@@ -248,7 +249,9 @@ function PackageCard({
         <Badge variant="outline">{c.data} data</Badge>
         {c.destructive > 0 ? <Badge variant="destructive">{c.destructive} destructive</Badge> : null}
         <Badge variant={i.integrity === "verified" ? "success" : "warning"}>checksum {i.integrity}</Badge>
+        <SignatureBadge signature={i.signature} />
       </div>
+      <SignatureDetails signature={i.signature} />
       {c.omitted > 0 ? (
         <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning-tint-foreground">
           <div className="mb-1 font-medium">

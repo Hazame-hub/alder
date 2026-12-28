@@ -14,6 +14,7 @@ import {
   CATEGORY_LABEL,
   CLASSIFICATION_LOOK,
   causeChain,
+  anyNeedsAttention,
   claimedArtifact,
   filterFindings,
   OVERALL_LOOK,
@@ -29,7 +30,7 @@ type Loaded = {
   /** The artifact exactly as the file held it. It is sent as these bytes and never edited. */
   raw: string;
   filename: string;
-  claim: { label: string; objects: number } | null;
+  claim: { label: string; objects: number; signed?: boolean } | null;
 };
 
 const PAGE = 200;
@@ -92,7 +93,11 @@ export function PreflightPanel() {
             <h3 className="font-medium">Artifact</h3>
             {loaded ? (
               <p className="text-sm">
-                {loaded.claim ? `${loaded.claim.label} · ${loaded.claim.objects} object${loaded.claim.objects === 1 ? "" : "s"}` : "Not a recognised artifact"}
+                {loaded.claim
+                  ? `${loaded.claim.label} · ${loaded.claim.objects} object${loaded.claim.objects === 1 ? "" : "s"}${
+                      loaded.claim.signed ? " · signed, checked when the preflight runs" : ""
+                    }`
+                  : "Not a recognised artifact"}
                 <span className="ml-2 font-mono text-xs text-muted-foreground">{safeText(loaded.filename)}</span>
               </p>
             ) : (
@@ -159,7 +164,9 @@ function ReportView({ report }: { report: PreflightReport }) {
   const look = OVERALL_LOOK[report.overall];
   const [category, setCategory] = useState<PreflightCategory | "all">("all");
   const [classification, setClassification] = useState<PreflightClassification | "all">("all");
-  const [attentionOnly, setAttentionOnly] = useState(true);
+  // Filtered to what needs attention only when something does: on a report
+  // where nothing does, the filter opened on "0 of 2 findings".
+  const [attentionOnly, setAttentionOnly] = useState(() => anyNeedsAttention(report));
   const [text, setText] = useState("");
   const [shown, setShown] = useState(PAGE);
   const [focus, setFocus] = useState<string | null>(null);
