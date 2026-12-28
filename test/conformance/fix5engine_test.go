@@ -362,3 +362,82 @@ func TestASchemaAddCollidingWithADefinitionIsAConflict(t *testing.T) {
 		})
 	}
 }
+
+// F-28-1 of the 2026-12-28 re-audit: on 389 DS an ldapSubEntry (a role, a
+// class-of-service entry, a password policy, a replication conflict) is left
+// out of any search whose filter does not name its class. "Delete with
+// contents" listed a container's subtree with (objectClass=*), so a container
+// holding one planned clean, deleted its leaves and stopped on
+// notAllowedOnNonLeaf with half the subtree gone. A one-level or subtree
+// search for every entry now names the class, so the listing, the tree's
+// expander and the plan's check of children all see it, and the set deletes
+// whole. A server whose schema has no ldapSubEntry class has nothing hidden
+// this way, and the test says so rather than pretending to cover it.
+func TestADeleteWithContentsSeesHiddenSubentries(t *testing.T) {
+	eachServer(t, func(t *testing.T, s server, sess directory.Session) {
+		sch, err := sess.Schema(ctx(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sch.ObjectClass("ldapSubEntry") == nil {
+			t.Skipf("%s has no ldapSubEntry class, so no entry is hidden from (objectClass=*)", s.name)
+		}
+		fix5Base(t, sess)
+		ou := "ou=hidden," + fix5Root
+		addOU(t, sess, ou)
+		leaf := "ou=leaf," + ou
+		addOU(t, sess, leaf)
+		lonely := "ou=lonely," + ou
+		addOU(t, sess, lonely)
+		for _, sub := range []string{"cn=sub," + ou, "cn=sub," + lonely} {
+			mustApply(t, sess, directory.ChangeRecord{DN: mustDN(t, sub), Type: directory.ChangeAdd, Attrs: []directory.Attribute{
+				{Name: "objectClass", Values: bs("top", "nsContainer", "ldapSubEntry")},
+				{Name: "cn", Values: bs("sub")},
+			}})
+		}
+
+		// The tree draws an expander on a container whose only child is hidden.
+		browser, ok := sess.(interface {
+			HasChildren(context.Context, dn.DN) (bool, error)
+		})
+		if !ok {
+			t.Fatal("the session cannot say whether an entry has children")
+		}
+		has, err := browser.HasChildren(ctx(t), mustDN(t, lonely))
+		if err != nil || !has {
+			t.Errorf("%s holds a subentry, but HasChildren answered %v, %v", lonely, has, err)
+		}
+
+		// The listing "Delete with contents" makes.
+		client, base := alder(t, s)
+		res := post(t, client, base+"/search",
+			fmt.Sprintf(`{"baseDn":%q,"scope":"sub","filter":"(objectClass=*)","attributes":["1.1"]}`, ou))
+		if res.status != http.StatusOK {
+			t.Fatalf("listing: status %d\n%s", res.status, res.body)
+		}
+		listed := decodeInto[api.SearchResponse](t, res)
+		dns := make([]string, 0, len(listed.Entries))
+		for _, e := range listed.Entries {
+			dns = append(dns, e.Dn)
+		}
+		if len(dns) != 5 {
+			t.Fatalf("the subtree listing holds %d entries, want 5 (the two subentries included): %v", len(dns), dns)
+		}
+
+		// Deepest first, as the dialog stages it, then applied whole.
+		sort.Slice(dns, func(i, j int) bool { return strings.Count(dns[i], ",") > strings.Count(dns[j], ",") })
+		changes := make([]string, 0, len(dns))
+		for _, d := range dns {
+			changes = append(changes, deleteChange(d))
+		}
+		p := planOver(t, client, base, changes...)
+		applied := applyAll(t, client, base, p)
+		if applied.status != http.StatusOK {
+			t.Fatalf("apply: status %d\n%s", applied.status, applied.body)
+		}
+		out := decodeInto[api.ChangesetResult](t, applied)
+		if out.FailedIndex != nil || out.AppliedCount != len(dns) {
+			t.Fatalf("applied %d of %d\n%s", out.AppliedCount, len(dns), applied.body)
+		}
+	})
+}

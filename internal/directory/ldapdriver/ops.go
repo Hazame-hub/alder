@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/go-ldap/ldap/v3"
 
@@ -116,6 +117,9 @@ func (s *session) Search(ctx context.Context, req directory.SearchRequest) (*dir
 	if err != nil {
 		return nil, fmt.Errorf("directory: %w", err)
 	}
+	if req.Scope != directory.ScopeBase && rendered == everythingFilter {
+		rendered = everythingWithSubentries
+	}
 
 	out := &directory.SearchResult{}
 	base := req.BaseDN.String()
@@ -188,6 +192,9 @@ func (s *session) Search(ctx context.Context, req directory.SearchRequest) (*dir
 		gen = s.currentGen(base)
 
 		for _, e := range res.Entries {
+			if rendered == everythingWithSubentries && isTombstone(e.DN) {
+				continue
+			}
 			entry, convErr := convertEntry(e)
 			if convErr != nil {
 				return nil, convErr
@@ -239,16 +246,64 @@ func ldapScope(s directory.Scope) int {
 	}
 }
 
+// everythingFilter is the filter that means "every entry".
+const everythingFilter = "(objectClass=*)"
+
+// everythingWithSubentries is what a one-level or subtree search for every
+// entry sends instead. 389 DS leaves an ldapSubEntry (roles, class of
+// service, fine-grained password policy, replication conflicts) out of any
+// search whose filter does not name that class, so a container holding only
+// such an entry looked empty: the tree drew no expander and "Delete with
+// contents" planned the container's delete, which the server then refused
+// with notAllowedOnNonLeaf, half way through. Naming the class costs nothing
+// on a server that has no such class: the other branch already matches.
+//
+// A deleted subentry's tombstone keeps the class, and on a replicated 389 DS
+// naming it brings the tombstone back into view too, where it would read as a
+// child that appeared. The filter cannot exclude it: a filter that mentions
+// nsTombstone at all makes 389 DS return every tombstone. So results are
+// sifted by isTombstone instead.
+const everythingWithSubentries = "(|(objectClass=*)(objectClass=ldapSubEntry))"
+
+// subentriesOnly finds what everythingWithSubentries adds, for HasChildren's
+// second look.
+const subentriesOnly = "(objectClass=ldapSubEntry)"
+
+// isTombstone reports a 389 DS tombstone by its name: a single-valued
+// nsuniqueid RDN above the RDN the entry had. A replication conflict entry,
+// which is a real entry and does block a delete, has nsuniqueid as one value
+// of a multi-valued RDN instead, and is kept.
+func isTombstone(name string) bool {
+	parsed, err := ldap.ParseDN(name)
+	if err != nil || len(parsed.RDNs) < 2 || len(parsed.RDNs[0].Attributes) != 1 {
+		return false
+	}
+	return strings.EqualFold(parsed.RDNs[0].Attributes[0].Type, "nsuniqueid")
+}
+
 // HasChildren reports whether an entry has any immediate children.
 //
 // The tree browser calls this per node to decide whether to draw an expander.
 // It asks for one entry and no attributes, which is the cheapest question the
 // protocol can answer.
 func (s *session) HasChildren(ctx context.Context, target dn.DN) (bool, error) {
+	has, err := s.hasChild(ctx, target, everythingFilter, 1)
+	if err != nil || has {
+		return has, err
+	}
+	// Nothing ordinary: look for a subentry, which 389 DS leaves out of the
+	// first search (see everythingWithSubentries). A handful is asked for,
+	// since a tombstone that matches does not count.
+	return s.hasChild(ctx, target, subentriesOnly, 16)
+}
+
+// hasChild runs a one-level search that answers only whether something,
+// tombstones aside, is there.
+func (s *session) hasChild(ctx context.Context, target dn.DN, filter string, limit int) (bool, error) {
 	req := ldap.NewSearchRequest(
 		target.String(), ldap.ScopeSingleLevel, ldap.NeverDerefAliases,
-		1, int(s.timeout.Seconds()), false,
-		"(objectClass=*)",
+		limit, int(s.timeout.Seconds()), false,
+		filter,
 		// "1.1" is the RFC 4511 OID meaning "no attributes at all".
 		[]string{"1.1"}, nil,
 	)
@@ -260,7 +315,12 @@ func (s *session) HasChildren(ctx context.Context, target dn.DN) (bool, error) {
 		}
 		return false, err
 	}
-	return len(res.Entries) > 0, nil
+	for _, e := range res.Entries {
+		if !isTombstone(e.DN) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Children returns the immediate children of an entry, for the tree browser.
