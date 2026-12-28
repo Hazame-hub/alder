@@ -120,3 +120,33 @@ func TestDirectoryTextIsMadeSafeForATerminal(t *testing.T) {
 		t.Error("a control character survived")
 	}
 }
+
+func TestADesiredStateSecretIsTakenBackFromTheDocument(t *testing.T) {
+	text := func(s string) apiclient.AttributeValue { return apiclient.AttributeValue{Text: &s} }
+	withheld := apiclient.AttributeValue{Size: ptr(5)}
+	own := apiclient.ChangeRequest{Dn: aliceDN, Type: apiclient.ChangeRequestTypeAdd, Attributes: &[]apiclient.ChangeAttribute{
+		{Name: "cn", Values: []apiclient.AttributeValue{text("alice")}},
+		{Name: "userPassword", Values: []apiclient.AttributeValue{text("newpw")}},
+	}}
+	planned := apiclient.ChangeRequest{Dn: aliceDN, Type: apiclient.ChangeRequestTypeModify, Mods: &[]apiclient.ChangeMod{
+		{Name: "userpassword", Op: "replace", Values: &[]apiclient.AttributeValue{withheld}},
+		{Name: "description", Op: "replace", Values: &[]apiclient.AttributeValue{withheld, withheld}},
+	}}
+	got := changesFromPlan(apiclient.Plan{Items: []apiclient.PlanItem{item(0, apiclient.PlanIntentDesired, &planned, ptr("b"))}},
+		[]apiclient.ChangeRequest{own})
+	if len(got) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+	mods := *got[0].Mods
+	if v := (*mods[0].Values)[0]; v.Text == nil || *v.Text != "newpw" {
+		t.Errorf("the password was not taken back from the document: %+v", v)
+	}
+	// Nothing in the document to take it from: left withheld, for the server
+	// to refuse by name.
+	if v := (*mods[1].Values)[0]; v.Text != nil {
+		t.Errorf("a value came from nowhere: %+v", v)
+	}
+	if v := (*planned.Mods)[0].Values; (*v)[0].Text != nil {
+		t.Error("the plan's own record was modified")
+	}
+}

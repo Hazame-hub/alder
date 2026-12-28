@@ -330,9 +330,6 @@ func TestADesiredStateChangeIsAppliedFromThePlansRecord(t *testing.T) {
 	s := applyStub(t, planJSON(t, counts{modify: 1}, item))
 	r := s.run(t, runOpts{}, "apply", writeTemp(t, t.TempDir(), "a.ldif", "dn: "+aliceDN+"\ntitle: Before\n"), "--mode", "desired", "--yes")
 	expectCode(t, r, ExitOK)
-	if len(s.called("POST /api/v1/import/ldif")) != 0 {
-		t.Error("desired state needs no client copy, and none should be parsed")
-	}
 	if !strings.Contains(string(s.called("POST /api/v1/changeset/apply")[0].Body), `"size":26`) {
 		t.Error("a desired-state change was not sent from the plan's record")
 	}

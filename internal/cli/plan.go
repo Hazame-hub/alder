@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -286,6 +287,10 @@ func (o planOptions) input(env *Env, flags *pflag.FlagSet, args []string) (*plan
 		return &planInput{mode: apiclient.PlanLdifModeChanges, readsStdin: o.recovery == "-"}, nil
 	}
 	if hasLDIF == (o.changes != "") {
+		if !hasLDIF && flags.Lookup("plan") != nil && flags.Lookup("package") != nil {
+			// apply takes two more inputs, handled before this point.
+			return nil, usagef("give one input: an LDIF document, --changes, --recovery, a saved plan (--plan) or a package (--package)")
+		}
 		return nil, usagef("give an LDIF document or --changes, and only one of them")
 	}
 	if o.changes != "" && flags.Changed("mode") {
@@ -590,8 +595,9 @@ func runApply(ctx context.Context, env *Env, conn *connection, o planOptions, fl
 	// An exact change is applied from the client's own copy, because a plan
 	// withholds sensitive values from its response. For LDIF that copy is the
 	// document as Alder parses it -- by the same reader the plan uses, record for
-	// record -- so no LDIF is interpreted here.
-	if in.ldif != nil && in.mode == apiclient.PlanLdifModeChanges {
+	// record -- so no LDIF is interpreted here. A desired-state document is read
+	// the same way, for the values its plan withholds (see withSecretsFrom).
+	if in.ldif != nil {
 		parsed, parseErr := r.api.ParseLdifWithResponse(ctx, apiclient.ImportRequest{Ldif: *in.ldif, Reconcile: ptr(false)})
 		if parseErr != nil {
 			return transportFailure(ctx, "reading the LDIF", parseErr)
@@ -741,8 +747,9 @@ func applyReviewed(ctx context.Context, env *Env, r *remote, p apiclient.Plan, r
 		refused := r.refusal(ctx, "applying the plan", res.HTTPResponse, res.Body)
 		if strings.Contains(refused.Message, "a value was withheld") {
 			// The documented limit, met: say the way round it where it bites.
-			refused.Message += "\n  A desired-state record is applied from the plan, which never carries a password. " +
-				"Apply a record that sets one with --mode changes (docs/CLI.md, Limitations). Nothing was written."
+			refused.Message += "\n  The plan never carries a secret, and this one could not be taken back from your document. " +
+				"Write the change as a changetype: modify record (replace: the attribute) and apply it in the default " +
+				"--mode changes (docs/CLI.md, Limitations). Nothing was written."
 		}
 		return refused
 	}
@@ -897,12 +904,76 @@ func changesFromPlan(p apiclient.Plan, staged []apiclient.ChangeRequest) []apicl
 			change = staged[item.Index]
 		} else {
 			change = *item.Record
+			if item.Index >= 0 && item.Index < len(staged) {
+				change = withSecretsFrom(change, staged[item.Index])
+			}
 		}
 		baseline := *item.Baseline
 		change.Baseline = &baseline
 		out = append(out, change)
 	}
 	return out
+}
+
+// withSecretsFrom gives a planned desired-state record back the values the
+// plan withheld. The plan never carries a sensitive value, so the record it
+// derived from a desired-state record that sets a password holds only the
+// value's size, which the server refuses to write. The person's own record,
+// which this client read and still holds, has the value: each attribute whose
+// planned values are all withheld takes that record's values for it, when it
+// has as many. Anything else is left as planned, and the server's refusal
+// says what is missing.
+func withSecretsFrom(planned, own apiclient.ChangeRequest) apiclient.ChangeRequest {
+	if own.Attributes == nil {
+		return planned
+	}
+	source := func(name string) []apiclient.AttributeValue {
+		for _, a := range *own.Attributes {
+			if strings.EqualFold(a.Name, name) {
+				return a.Values
+			}
+		}
+		return nil
+	}
+	fill := func(name string, values []apiclient.AttributeValue) []apiclient.AttributeValue {
+		if len(values) == 0 || !allFunc(values, isWithheld) {
+			return values
+		}
+		from := source(name)
+		if len(from) != len(values) || slices.ContainsFunc(from, isWithheld) {
+			return values
+		}
+		return slices.Clone(from)
+	}
+	if planned.Mods != nil {
+		mods := slices.Clone(*planned.Mods)
+		for i, m := range mods {
+			if m.Values != nil {
+				v := fill(m.Name, *m.Values)
+				mods[i].Values = &v
+			}
+		}
+		planned.Mods = &mods
+	}
+	if planned.Attributes != nil {
+		attrs := slices.Clone(*planned.Attributes)
+		for i, a := range attrs {
+			attrs[i].Values = fill(a.Name, a.Values)
+		}
+		planned.Attributes = &attrs
+	}
+	return planned
+}
+
+func isWithheld(v apiclient.AttributeValue) bool { return v.Text == nil && v.Base64 == nil }
+
+func allFunc[T any](s []T, f func(T) bool) bool {
+	for _, x := range s {
+		if !f(x) {
+			return false
+		}
+	}
+	return true
 }
 
 // confirm asks a yes-or-no question on standard error. Anything but yes is no,

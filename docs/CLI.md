@@ -1425,10 +1425,13 @@ promise: version 1 is read by every 1.x release from 1.7 on.
 
 ## Limitations
 
-- **A desired-state LDIF record that sets a sensitive attribute can be planned
-  but not applied.** The plan's record withholds the value, and the server
-  refuses a withheld value rather than writing an empty one. The web interface
-  has the same limit. Use `--mode changes` for such records.
+- **A sensitive value in a desired-state record is applied from your
+  document, not from the plan.** The plan withholds the value (`withheld (11
+  bytes)`); `alder apply --mode desired` puts the value back from the LDIF it
+  read before sending the change. A saved plan (`--output`) cannot do that,
+  and neither can the web interface's desired-state import: there, write the
+  change as a `changetype: modify` record with `replace:` and apply it in the
+  default `--mode changes`.
 - **A subtree is deleted deepest first.** Each change is planned against the
   directory as the changes before it leave it, so a document that deletes the
   leaves and then their parents plans and applies whole, in one run (`Deletes
@@ -1441,6 +1444,7 @@ promise: version 1 is read by every 1.x release from 1.7 on.
 - **Every comparison must fit in one 16 MB request.**
 - No colour, no configuration file, and no YAML or table output formats.
   Shell completion completes commands, flags, and the values of `--tls`,
-  `--kind`, `--mode` and `--scope`; it does not complete environment names.
+  `--kind`, `--mode` and `--scope`, and environment names for `--env` (from
+  the project's `alder.yaml`); it does not complete saved-search names.
 - **A project is planned in one request,** so it is bounded by what one plan
   carries: the changeset limit on records, and 8 MB of LDIF.
