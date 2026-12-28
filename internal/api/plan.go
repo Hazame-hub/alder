@@ -886,6 +886,42 @@ type verifiedRead struct {
 }
 
 // withoutAttribute is a shallow copy of an entry without one attribute.
+// realAttributeNamer is a session that can tell the attributes an entry stores
+// from those a virtual-attribute provider computes (389 DS's Class of
+// Service, roles).
+type realAttributeNamer interface {
+	RealAttributeNames(ctx context.Context, target dn.DN) (names []string, ok bool, err error)
+}
+
+// storedOnly is live less the attributes the entry does not store, for a
+// guard that names values. A self-checking modify or a delete's precheck
+// deletes each value it names and adds it back; a value a Class of Service
+// supplies is not in the entry, the server answers noSuchAttribute, and the
+// write was refused as if someone had changed the entry. Where the server
+// cannot say, or the guard is an assertion that names no value, live is used
+// as read. A failed second read leaves the guard as it was rather than
+// failing the change.
+func storedOnly(ctx context.Context, conn any, record directory.ChangeRecord, live *directory.Entry, asserting bool) *directory.Entry {
+	if asserting || live == nil || (record.Type != directory.ChangeModify && record.Type != directory.ChangeDelete) {
+		return live
+	}
+	namer, ok := conn.(realAttributeNamer)
+	if !ok {
+		return live
+	}
+	names, ok, err := namer.RealAttributeNames(ctx, record.DN)
+	if err != nil || !ok {
+		return live
+	}
+	out := live
+	for k := range live.Attributes {
+		if !slices.ContainsFunc(names, func(n string) bool { return strings.EqualFold(n, k) }) {
+			out = withoutAttribute(out, k)
+		}
+	}
+	return out
+}
+
 func withoutAttribute(e *directory.Entry, name string) *directory.Entry {
 	out := directory.NewEntry(e.DN)
 	for _, k := range e.Order {
@@ -988,7 +1024,7 @@ func (s *Server) checkPlannedChanges(
 					// which values can be deleted by value.
 					guardSchema, _ = sess.Conn.Schema(ctx)
 				}
-				v.guard = plan.GuardFor(records[i], live, guardSchema, asserting)
+				v.guard = plan.GuardFor(records[i], storedOnly(ctx, sess.Conn, records[i], live, asserting), guardSchema, asserting)
 			}
 			if version && live != nil {
 				// Read for the guard alone: nothing downstream -- a recovery

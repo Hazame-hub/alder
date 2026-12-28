@@ -441,3 +441,69 @@ func TestADeleteWithContentsSeesHiddenSubentries(t *testing.T) {
 		}
 	})
 }
+
+// F-R2-1 of the 2026-12-28 re-audit: on a server without the Assertion
+// control, a guarded delete sends a modify first that deletes each value it
+// names and adds it back, and a self-checking modify does the same for the
+// attribute it replaces. 389 DS's Class of Service adds values the entry does
+// not store; naming one failed with noSuchAttribute, read as "someone changed
+// this entry", so no entry a CoS covers could be deleted or have that
+// attribute set from a plan. Guards now name stored values only, where the
+// server can say which those are. A server without Class of Service has
+// nothing to cover, and the test says so.
+func TestAnEntryAClassOfServiceCoversIsDeletedFromAPlan(t *testing.T) {
+	eachServer(t, func(t *testing.T, s server, sess directory.Session) {
+		sch, err := sess.Schema(ctx(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sch.ObjectClass("cosPointerDefinition") == nil || sch.ObjectClass("cosTemplate") == nil {
+			t.Skipf("%s has no Class of Service", s.name)
+		}
+		fix5Base(t, sess)
+		template := "cn=fix5-cos-template," + fix5Root
+		mustApply(t, sess, directory.ChangeRecord{DN: mustDN(t, template), Type: directory.ChangeAdd, Attrs: []directory.Attribute{
+			{Name: "objectClass", Values: bs("top", "cosTemplate", "extensibleObject")},
+			{Name: "cn", Values: bs("fix5-cos-template")},
+			{Name: "postalCode", Values: bs("12345")},
+		}})
+		mustApply(t, sess, directory.ChangeRecord{DN: mustDN(t, "cn=fix5-cos,"+fix5Root), Type: directory.ChangeAdd, Attrs: []directory.Attribute{
+			{Name: "objectClass", Values: bs("top", "ldapSubEntry", "cosSuperDefinition", "cosPointerDefinition")},
+			{Name: "cn", Values: bs("fix5-cos")},
+			{Name: "cosTemplateDn", Values: bs(template)},
+			{Name: "cosAttribute", Values: bs("postalCode")},
+		}})
+		covered := fix5Person(t, sess, "fix5-covered", "Covered")
+		other := fix5Person(t, sess, "fix5-covered-2", "Covered")
+
+		// The CoS cache is rebuilt in the background after its definition
+		// is added: wait until a read shows the value it supplies.
+		client, base := alder(t, s)
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			res := get(t, client, base+"/entry?dn="+url.QueryEscape(covered.String()))
+			if res.status == http.StatusOK && strings.Contains(res.body, "12345") {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the Class of Service never supplied its value:\n%s", res.body)
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+
+		for _, c := range []struct{ what, change string }{
+			{"setting the attribute the CoS supplies", fmt.Sprintf(
+				`{"dn":%q,"type":"modify","mods":[{"op":"replace","name":"postalCode","values":[{"text":"99999"}]}]}`, other)},
+			{"deleting a covered entry", deleteChange(covered.String())},
+		} {
+			p := planOver(t, client, base, c.change)
+			res := applyAll(t, client, base, p)
+			if res.status != http.StatusOK {
+				t.Fatalf("%s: status %d\n%s", c.what, res.status, res.body)
+			}
+			if out := decodeInto[api.ChangesetResult](t, res); out.FailedIndex != nil || out.AppliedCount != 1 {
+				t.Errorf("%s: applied %d\n%s", c.what, out.AppliedCount, res.body)
+			}
+		}
+	})
+}
