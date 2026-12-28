@@ -410,7 +410,7 @@ export function ChangeDialog({
                 }
                 title={renameConflict ? "The plan found a conflict for this rename; staging it would only stage a refusal." : undefined}
                 onClick={() => {
-                  changeset.add(change as ChangeRequest, preview?.summary ?? item?.dn ?? "change");
+                  changeset.add(change as ChangeRequest, stagedLabel(change as ChangeRequest, preview?.summary, item?.dn));
                   close();
                   onStaged?.();
                 }}
@@ -544,4 +544,16 @@ function RemedyAction({ remedy }: { remedy: NonNullable<ApiFailure["remedy"]> })
       {remedy.kind === "policy" ? <PolicyDialog dn={dn} open={open} onOpenChange={setOpen} /> : null}
     </div>
   );
+}
+
+/**
+ * The changeset row's label for a change staged from this dialog. A delete
+ * reads "Delete <DN>", as from a table's selection or Delete with contents;
+ * the plan's summary for it said "delete <DN>", and a delete the plan found a
+ * conflict for had no summary and was labelled with the bare DN. Exported
+ * for its test.
+ */
+export function stagedLabel(change: ChangeRequest, summary?: string, dn?: string): string {
+  if (change.type === "delete") return `Delete ${change.dn}`;
+  return summary ?? dn ?? change.dn ?? "change";
 }

@@ -59,8 +59,10 @@ export function ReferenceCleanup({
   );
   const deleting = change.type === "delete";
   const moving = change.type === "modrdn" && Boolean(change.newSuperior?.trim());
+  // "Delete <DN>", as a table's selection and Delete with contents label
+  // theirs, so one changeset does not mix three styles for one action.
   const label = deleting
-    ? `Delete ${rdnOf(change.dn)}`
+    ? `Delete ${change.dn}`
     : `${moving ? "Move" : "Rename"} ${rdnOf(change.dn)}`;
   const naming = updates.length + new Set(blocked.map((r) => r.dn.toLowerCase())).size;
   const entries = naming === 1 ? "1 entry" : `${naming} entries`;
@@ -133,7 +135,13 @@ export function ReferenceCleanup({
         <div className="ml-6 flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={stage}>
             <ListChecks />
-            {deleting ? `Also remove from these ${entries}` : `Also update these ${entries}`}
+            {naming === 1
+              ? deleting
+                ? "Also remove from this entry"
+                : "Also update this entry"
+              : deleting
+                ? `Also remove from these ${entries}`
+                : `Also update these ${entries}`}
           </Button>
           <span className="text-xs text-muted-foreground">
             Stages {updates.length + 1} changes in the changeset, the updates first, and checks
