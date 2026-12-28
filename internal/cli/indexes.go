@@ -48,8 +48,9 @@ func indexesAdviseCmd(env *Env) *cobra.Command {
 			"A search counts when the server marked it unindexed (389 DS's notes=U or\n" +
 			"notes=A) or took at least --slower-than. Nothing from the log is printed but\n" +
 			"attribute names: example filters have every value replaced by \"…\".\n\n" +
-			"Adding an index is not building it: run a reindex task on 389 DS, or slapindex\n" +
-			"on OpenLDAP, after adding one. Stage a suggestion with alder plan and alder apply\n" +
+			"Adding an index is not building it at once: OpenLDAP indexes the existing entries\n" +
+			"in the background when the index is added through cn=config, and 389 DS needs a\n" +
+			"reindex task. Stage a suggestion with alder plan and alder apply\n" +
 			"like any other change, or from the indexes panel in the web interface.\n\n" +
 			"Exit status: 0 nothing suggested, 1 at least one suggestion, 2 some counted\n" +
 			"searches were under no backend in the snapshot (this wins over 1), 7 usage,\n" +
@@ -97,7 +98,7 @@ func runIndexesAdvise(env *Env, o indexesAdviseOptions) (err error) {
 	}
 	snap, _, err := snapshot.DecodeConfig(document)
 	if err != nil {
-		return failf("invalid_document", "%s is not a configuration snapshot: %v", name, err)
+		return malformedf("invalid_document", "%s is not a configuration snapshot: %v", name, err)
 	}
 	backends := indexadvice.FromConfig(snap)
 	if len(backends) == 0 {

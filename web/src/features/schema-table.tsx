@@ -157,7 +157,9 @@ export function SchemaTable({
                 <Header label="From" sortKey="origin" sort={sort} onSort={toggle} />
               ) : null}
               <th className="px-3 py-1.5 font-medium">Description</th>
-              <th className="w-9 px-2 py-1.5" />
+              <th className="w-9 px-2 py-1.5">
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -275,13 +277,12 @@ function Header({
   const active = sort?.key === sortKey;
   const Icon = !active ? ChevronsUpDown : sort.dir === "asc" ? ArrowUp : ArrowDown;
   return (
-    <th className="px-3 py-1.5 font-medium">
-      <button
-        type="button"
-        className="flex items-center gap-1"
-        onClick={() => onSort(sortKey)}
-        aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
-      >
+    // On the header cell: aria-sort is not allowed on a button.
+    <th
+      className="px-3 py-1.5 font-medium"
+      aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
+    >
+      <button type="button" className="flex items-center gap-1" onClick={() => onSort(sortKey)}>
         {label}
         <Icon
           className={cn("size-3", active ? "text-foreground" : "text-muted-foreground/40")}

@@ -12,6 +12,7 @@ import (
 	"github.com/hazame-hub/alder/internal/allowlist"
 	"github.com/hazame-hub/alder/internal/config"
 	"github.com/hazame-hub/alder/internal/directory"
+	"github.com/hazame-hub/alder/internal/dn"
 	"github.com/hazame-hub/alder/internal/snapshot"
 )
 
@@ -135,8 +136,35 @@ func connConfigFrom(c *fiber.Ctx, body ConnectRequest) (directory.ConnConfig, bo
 		}
 		cfg.CACertificates = pool
 	}
+	// A bind DN that does not parse is the commonest unusable setting -- a
+	// user name typed where a DN goes -- and the parser's own words ("at
+	// offset 5: attribute type "admin" is missing a value") name neither the
+	// field nor the fix.
+	if cfg.BindDN != "" {
+		if _, err := dn.Parse(cfg.BindDN); err != nil {
+			_ = badRequest(c, "The bind DN is not a distinguished name.",
+				"Give the full DN of the account, such as cn=admin,dc=example,dc=org, not a user name. "+
+					"("+err.Error()+")")
+			return directory.ConnConfig{}, false
+		}
+	}
 	if err := cfg.Validate(); err != nil {
 		_ = badRequest(c, "The connection settings are not usable.", err.Error())
+		return directory.ConnConfig{}, false
+	}
+	// A bind DN with no password is an unauthenticated bind (RFC 4513 5.1.2),
+	// which the client library refuses before anything is sent. Left to it,
+	// that refusal read as "Could not reach the directory".
+	if cfg.BindDN != "" && cfg.BindPassword == "" {
+		_ = badRequest(c, "A password is required for this bind DN.",
+			"An empty password would make this an unauthenticated bind, which Alder does not "+
+				"support. Enter the password, or clear the bind DN to connect anonymously.")
+		return directory.ConnConfig{}, false
+	}
+	if cfg.ConfigBindDN != "" && cfg.ConfigBindPassword == "" {
+		_ = badRequest(c, "A password is required for the configuration bind DN.",
+			"An empty password would make the configuration bind unauthenticated, which Alder "+
+				"does not support. Enter its password, or clear the configuration bind DN.")
 		return directory.ConnConfig{}, false
 	}
 	return cfg, true

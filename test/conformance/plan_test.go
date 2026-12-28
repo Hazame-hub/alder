@@ -74,6 +74,7 @@ func TestPlanClassifiesAgainstBothServers(t *testing.T) {
 	eachServer(t, func(t *testing.T, s server, sess directory.Session) {
 		existing := mustDN(t, "uid=user0001,ou=people,"+suffix)
 		absent := mustDN(t, "uid=nobody-plans-this,ou=people,"+suffix)
+		alsoAbsent := mustDN(t, "uid=nobody-plans-this-either,ou=people,"+suffix)
 
 		// Read one attribute the fixture holds, so the "already true" case can
 		// be built from the directory rather than guessed at.
@@ -106,8 +107,9 @@ func TestPlanClassifiesAgainstBothServers(t *testing.T) {
 				{Name: "cn", Values: [][]byte{[]byte("Nobody")}},
 				{Name: "sn", Values: [][]byte{[]byte("Nobody")}},
 			}},
-			// A modification of one that is not.
-			{DN: absent, Type: directory.ChangeModify, Mods: []directory.Mod{
+			// A modification of one that is not. Another one: the set adds
+			// absent before this, and would modify the entry it added.
+			{DN: alsoAbsent, Type: directory.ChangeModify, Mods: []directory.Mod{
 				{Op: directory.ModReplace, Name: "sn", Values: [][]byte{[]byte("x")}}}},
 			// A delete of a container, which every LDAP server refuses.
 			{DN: mustDN(t, "ou=people,"+suffix), Type: directory.ChangeDelete},

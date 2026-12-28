@@ -1,6 +1,6 @@
 # The Alder project format
 
-**Status: implemented** -- `alder project validate`, `alder project plan --env`
+**Status: implemented** -- `alder project init`, `alder project validate`, `alder project plan --env`
 with its unmanaged-entries report, `alder project apply --env` and
 `alder project fmt` (see [CLI.md](CLI.md)), and environments with a suffix of
 their own (decision 2, amended). Confirmed as a scope change on
@@ -28,6 +28,12 @@ directory/
 │   └── operations.ldif
 └── groups.ldif
 ```
+
+`alder project init` writes a starting one: an `alder.yaml` managing one
+subtree (`--base`, default `ou=people,dc=example,dc=com`), with an environment
+per `--env` (default `dev`), and an example LDIF file in `ldif/` that
+`alder project validate` accepts as it stands. It never writes a password and
+never replaces a file without `--force` ([CLI.md](CLI.md), `alder project`).
 
 `alder project plan --env dev` answers, for the dev directory: *if this
 repository is the truth, what would have to change?* It answers with the plan
@@ -130,7 +136,10 @@ Rules, all checked by `validate`:
   create any entry, so the server reads each record as a possible add and
   refuses one without object classes, even for an entry that exists. Found
   by the first slice's conformance test, and checked by `validate` so a
-  project that validates also plans.
+  project that validates also plans. A record may list only its structural class
+  (`objectClass: inetOrgPerson`): the plan compares object classes with their
+  superclasses, so it settles on 389 DS, which stores the whole chain, as it
+  does on OpenLDAP.
 - Every entry lies **at or below** its subtree's `base`. An entry outside it is
   refused, because the project would be claiming something it says it does not
   manage.

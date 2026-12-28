@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -20,6 +21,7 @@ import { ErrorNote } from "@/components/change-dialog";
 import { displayText, rdnOf } from "@/lib/values";
 import { safeText } from "@/lib/display";
 import { serverLabel, useReference } from "@/lib/reference";
+import { ActionTrigger } from "@/components/action-menu";
 
 /**
  * Why does this account work and that one not.
@@ -37,15 +39,13 @@ export function CompareButton({ dn }: { dn: string }) {
 
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => setOpen(true)}
+      <ActionTrigger
+        icon={<GitCompare />}
+        onSelect={() => setOpen(true)}
         title="Compare this entry against another, attribute by attribute"
       >
-        <GitCompare />
         Compare
-      </Button>
+      </ActionTrigger>
       {open ? <CompareDialog left={dn} onClose={() => setOpen(false)} /> : null}
     </>
   );
@@ -94,7 +94,7 @@ function CompareDialog({ left, onClose }: { left: string; onClose: () => void })
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+        <DialogBody className="space-y-3">
           <div className="space-y-1.5">
             <Label htmlFor="compare-right">Compare against</Label>
             <div className="flex gap-2">
@@ -250,7 +250,7 @@ function CompareDialog({ left, onClose }: { left: string; onClose: () => void })
               </ul>
             </>
           ) : null}
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>

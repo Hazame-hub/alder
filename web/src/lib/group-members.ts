@@ -39,6 +39,38 @@ export function dnMembershipAttributes(attributes: string[] | undefined): string
   return (attributes ?? []).filter(isDnMembership);
 }
 
+/** Whether a membership attribute holds logins: RFC 2307's memberUid. */
+export function isLoginMembership(attribute: string): boolean {
+  return baseName(attribute) === "memberuid";
+}
+
+/**
+ * The attributes these tools write to on a group: the DN-valued ones, or,
+ * on a posixGroup that has none, memberUid. A group that permits both (an
+ * RFC 2307bis group) is written by DN, which is the one that can be resolved.
+ */
+export function membershipToolAttributes(attributes: string[] | undefined): string[] {
+  const dn = dnMembershipAttributes(attributes);
+  return dn.length > 0 ? dn : (attributes ?? []).filter(isLoginMembership);
+}
+
+/**
+ * The login an entry's name carries, for a memberUid: the value of a `uid`
+ * RDN, unescaped. An entry named otherwise has no login this can read off its
+ * name, and is left out rather than guessed at.
+ */
+export function loginOf(dn: string): string | null {
+  const rdn = splitDN(dn.trim())[0] ?? "";
+  const eq = rdn.indexOf("=");
+  if (eq <= 0 || rdn.slice(0, eq).trim().toLowerCase() !== "uid" || rdn.includes("+")) return null;
+  const value = rdn
+    .slice(eq + 1)
+    .replace(/\\([0-9a-fA-F]{2}|.)/g, (_, esc: string) =>
+      esc.length === 2 ? String.fromCharCode(parseInt(esc, 16)) : esc,
+    );
+  return value === "" ? null : value;
+}
+
 function splitUnescaped(text: string, sep: string): string[] {
   const out: string[] = [];
   let current = "";
@@ -115,17 +147,20 @@ export function composeMembers(
   asked: string[],
   op: MembersOperation,
 ): MembersComposition {
-  if (!isDnMembership(attribute)) {
+  const logins = isLoginMembership(attribute);
+  if (!isDnMembership(attribute) && !logins) {
     return { ok: false, leftOut: [], message: `${attribute} does not hold distinguished names.` };
   }
+  // A login compares exactly, as memberUid's caseExactIA5Match does.
+  const keyOf = logins ? (v: string) => v.trim() : memberKey;
   const stored = new Map<string, string>();
-  for (const value of held) stored.set(memberKey(value), value);
+  for (const value of held) stored.set(keyOf(value), value);
 
   const seen = new Set<string>();
   const values: string[] = [];
   const leftOut: string[] = [];
   for (const dn of asked) {
-    const key = memberKey(dn);
+    const key = keyOf(dn);
     if (key === "" || seen.has(key)) continue;
     seen.add(key);
     if (op === "add") {

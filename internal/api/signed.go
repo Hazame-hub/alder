@@ -80,7 +80,7 @@ func signatureView(result signing.Result) *DocumentSignature {
 	if len(result.Signers) > 0 {
 		signers := make([]DocumentSigner, 0, len(result.Signers))
 		for _, signer := range result.Signers {
-			s := DocumentSigner{KeyId: signer.KeyID, Trusted: signer.Trusted}
+			s := DocumentSigner{KeyId: signer.KeyID, Trusted: signer.Trusted, MetadataSigned: ptr(signer.MetadataSigned)}
 			optional(&s.Signer, signer.Signer)
 			optional(&s.SignedAt, signer.SignedAt)
 			signers = append(signers, s)

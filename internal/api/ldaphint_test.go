@@ -49,6 +49,13 @@ func TestLDAPHint(t *testing.T) {
 			want:   "while it is loaded",
 		},
 		{
+			// 389 DS refuses a password change over plaintext with code 13.
+			name:   "confidentiality required names the cure",
+			code:   13,
+			record: rec(t, "uid=someone,ou=people,dc=alder,dc=test", directory.ChangeSetPassword),
+			want:   "LDAPS or StartTLS",
+		},
+		{
 			name:   "deleting another configuration entry gets the general reason",
 			code:   53,
 			record: rec(t, "olcDatabase={1}mdb,cn=config", directory.ChangeDelete),
@@ -117,6 +124,20 @@ func TestLDAPHint(t *testing.T) {
 			name:   "an undefined attribute type suggests adding it to the schema",
 			code:   17,
 			record: rec(t, "uid=bob,ou=people,dc=alder,dc=test", directory.ChangeModify, "nope"),
+			caps:   configCaps,
+			want:   "add the attribute type to the schema",
+		},
+		{
+			name:   "a certificate without ;binary names the option, not a misspelling",
+			code:   17,
+			record: rec(t, "uid=bob,ou=people,dc=alder,dc=test", directory.ChangeModify, "userCertificate"),
+			caps:   configCaps,
+			want:   "Send it as userCertificate;binary",
+		},
+		{
+			name:   "a certificate with ;binary is the ordinary hint",
+			code:   17,
+			record: rec(t, "uid=bob,ou=people,dc=alder,dc=test", directory.ChangeModify, "userCertificate;binary"),
 			caps:   configCaps,
 			want:   "add the attribute type to the schema",
 		},

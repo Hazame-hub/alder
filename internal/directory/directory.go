@@ -74,6 +74,20 @@ type Session interface {
 	Close() error
 }
 
+// AssertingApplier is the optional extra a driver provides to send a write
+// with an RFC 4528 assertion: the filter is evaluated by the server against the
+// entry being changed, atomically with the change, and the change is refused
+// with assertionFailed (122) when it does not match.
+//
+// It exists so that the baseline Alder checks before a write is still true
+// when the write lands. Checking and then writing are two operations, and
+// another administrator's change between them would otherwise be overwritten
+// by a change planned against what it replaced.
+type AssertingApplier interface {
+	// ApplyAsserting is Apply with an assertion. An empty assertion is Apply.
+	ApplyAsserting(ctx context.Context, ch ChangeRecord, assertion string) error
+}
+
 // AttributeVisibility says why an attribute was not among those read back.
 type AttributeVisibility int
 
@@ -246,6 +260,12 @@ type Capabilities struct {
 	// offers it, "what may this identity do here" has an authoritative answer
 	// and Alder asks for it rather than leaving an operator to read rules.
 	EffectiveRights bool `json:"effectiveRights"`
+	// Assertion reports the LDAP Assertion control (RFC 4528). Where a server
+	// offers it, a write that carries a baseline also carries a condition the
+	// server evaluates against the entry in the same operation as the write,
+	// so a change made by somebody else after Alder's own check refuses the
+	// write rather than being overwritten by it.
+	Assertion bool `json:"assertion"`
 
 	// SchemaWrite says where a schema definition would have to be written, and
 	// whether this session can write it.
@@ -374,6 +394,10 @@ const (
 	// may do on an entry -- the directory's own verdict, which no amount of
 	// reading its access rules can be.
 	OIDEffectiveRights = "1.3.6.1.4.1.42.2.27.9.5.2"
+	// OIDAssertion is the LDAP Assertion control of RFC 4528: a filter the
+	// server evaluates against the target entry, refusing the operation with
+	// assertionFailed (122) when it does not match.
+	OIDAssertion = "1.3.6.1.1.12"
 )
 
 // Has reports whether a string appears in a capability list, case-insensitively
@@ -397,6 +421,7 @@ func (c *Capabilities) Derive() {
 	c.AllOperional = has(c.SupportedExtensions, OIDAllOpAttributes)
 	c.PasswordModify = has(c.SupportedExtensions, OIDPasswordModify)
 	c.EffectiveRights = has(c.SupportedControls, OIDEffectiveRights)
+	c.Assertion = has(c.SupportedControls, OIDAssertion)
 }
 
 // Scope is the search scope of RFC 4511 section 4.5.1.2.

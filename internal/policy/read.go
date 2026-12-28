@@ -87,6 +87,17 @@ func stateAttributeNames() []string {
 // For reports the password policy in force on an entry, and what the server
 // records about that account.
 func For(ctx context.Context, r Reader, target dn.DN) (*Report, error) {
+	report, err := forEntry(ctx, r, target)
+	if err != nil {
+		return nil, err
+	}
+	// After the policy, because on the ppolicy overlay whether a lock would be
+	// enforced depends on the policy in force.
+	report.Lock, report.LockUnavailable = lockFor(ctx, r, target, report)
+	return report, nil
+}
+
+func forEntry(ctx context.Context, r Reader, target dn.DN) (*Report, error) {
 	attrs := append(stateAttributeNames(), "objectClass")
 	entry, err := r.Read(ctx, target, attrs)
 	if err != nil {
@@ -383,7 +394,12 @@ func readableBool(value string) string {
 // whether it could.
 func parseGeneralized(value string) (time.Time, bool) {
 	value = strings.TrimSpace(value)
-	for _, layout := range []string{"20060102150405Z", "20060102150405Z0700"} {
+	// RFC 4517 Generalized Time: the minutes and seconds are optional, a
+	// fraction may follow the last field (Go accepts it after the seconds
+	// without being asked), and the zone is Z or an offset. OpenLDAP writes
+	// pwdFailureTime with a fraction and its permanent lock with no seconds;
+	// a layout that wanted exactly fourteen digits showed both raw.
+	for _, layout := range []string{"20060102150405Z0700", "200601021504Z0700", "2006010215Z0700"} {
 		if parsed, err := time.Parse(layout, value); err == nil {
 			return parsed.UTC(), true
 		}
@@ -391,15 +407,17 @@ func parseGeneralized(value string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// readableTime is a Generalized Time as words, or "" for text that is not
+// one, so the raw value is shown alone rather than beside a wrong reading.
 func readableTime(value string) string {
-	value = strings.TrimSpace(value)
-	parsed, err := time.Parse("20060102150405Z", value)
-	if err != nil {
-		if p2, err2 := time.Parse("20060102150405Z0700", value); err2 == nil {
-			parsed = p2
-		} else {
-			return ""
-		}
+	parsed, ok := parseGeneralized(value)
+	if !ok {
+		return ""
 	}
-	return parsed.UTC().Format("2 Jan 2006, 15:04 UTC")
+	// Year zero is ppolicy's "locked until an administrator says otherwise"
+	// (000001010000Z), not a date anyone means.
+	if parsed.Year() == 0 {
+		return "no automatic release"
+	}
+	return parsed.Format("2 Jan 2006, 15:04 UTC")
 }

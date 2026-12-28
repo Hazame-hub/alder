@@ -62,7 +62,7 @@ func (s *Server) InspectRecovery(c *fiber.Ctx) error {
 	defer cancel()
 	sch, _ := sess.Conn.Schema(ctx)
 	computed, err := s.planner.ForSession(sessionScope(sess)).ComputeProposals(ctx, planReader{sess.Conn}, sch,
-		proposals, plan.Options{})
+		proposals, plan.Options{NamingContexts: namingContextDNs(sess.Conn.Capabilities())})
 	if err != nil {
 		return s.fail(c, err)
 	}

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"sort"
 	"strconv"
@@ -46,15 +47,13 @@ func renderConfigDiff(w io.Writer, d apiclient.Diff, sourceName, targetName stri
 		string(derefProvider(c.Provider)))
 	writeln(w)
 	counts := c.Counts
-	writef(w, "%d settings compared\n", counts.Compared)
-	for _, row := range []struct {
-		n    int
-		name string
-	}{{counts.Added, "added"}, {counts.Modified, "modified"}, {counts.Removed, "removed"},
-		{counts.Unchanged, "unchanged"}, {counts.Unknown, "unknown"}} {
-		writef(w, "  %5d %s\n", row.n, row.name)
+	actionable := ""
+	if counts.Actionable > 0 {
+		actionable = fmt.Sprintf("; %d that Alder can change through a plan", counts.Actionable)
 	}
-	writef(w, "  %5d that Alder can change through a plan\n", counts.Actionable)
+	writef(w, "%s\n", comparedLine(plural(counts.Compared, "setting", "settings"), []counted{
+		{counts.Added, "added"}, {counts.Modified, "modified"}, {counts.Removed, "removed"},
+		{counts.Unknown, "unknown"}, {counts.Unchanged, "unchanged"}}, actionable))
 
 	if len(c.Sections) > 0 {
 		writeln(w)
@@ -303,9 +302,10 @@ func stageConfigSelected(env *Env, d apiclient.Diff, body []byte, o diffOptions)
 	}, nil); err != nil {
 		return err
 	}
-	writef(env.Stderr, "Wrote %d change request(s) for %d setting(s) and %d object(s) to %s.\n"+
+	writef(env.Stderr, "Wrote %s for %s and %s to %s.\n"+
 		"Review them with: alder plan --changes %s\n",
-		len(changes), len(settings), len(objects), o.changesOut, o.changesOut)
+		plural(len(changes), "change request", "change requests"), plural(len(settings), "setting", "settings"),
+		plural(len(objects), "object", "objects"), o.changesOut, o.changesOut)
 	return nil
 }
 

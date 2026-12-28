@@ -952,6 +952,46 @@ spelling of two flags:
   `posix-group-of-names`, `group-of-names`) and the template file format in
   [TEMPLATES.md](TEMPLATES.md) are covered from 1.44; which built-ins a server
   is offered follows its schema.
+- **A signature covers its signer label and time.** `alder sign` writes an
+  `alder-signed` envelope of version 2, whose new signatures carry
+  `"version": 2` and cover their `algorithm`, `keyId`, `signer` and
+  `signedAt` as well as the payload. Version 1 envelopes and signatures, as
+  every earlier release wrote them, still verify; `alder verify` marks their
+  label and time as not signed, its JSON gains `metadataSigned` on each signer,
+  and `--require-signed-labels` refuses them (exit 3). A release before 1.44
+  refuses a version 2 envelope as a version it does not read; keep the
+  unsigned file for it.
+- **A write overtaken after its baseline was checked is refused as stale.**
+  Two applies of plans made from the same state both succeeded before; now
+  the directory refuses the second, and Alder answers `409 conflict` with
+  `cause: plan_stale` from `POST /changes/apply`, and from
+  `POST /changeset/apply` when the refused change is the first. Later in a
+  set, the refused change's outcome is `failed` with an error of `conflict`
+  and `cause: plan_stale`, and the changes before it were applied, as with
+  any change that stops a set. No new code or field: a client that handles
+  `plan_stale` handles this. What goes on the wire for a guarded change is
+  described in [PLAN.md](PLAN.md#the-check-and-the-write); the LDIF and the
+  playbook are unchanged.
+- **`apply` without a terminal and without `--yes` plans before refusing**,
+  and exits 0 when there is nothing to apply; with something to apply it
+  still exits 5 and writes nothing. Ctrl+C at the confirmation exits 5, and
+  SIGTERM ends a command as Ctrl+C does.
+- **Two exit codes move out of 8, "anything else"** (decision of
+  2026-12-28). An input that does not parse -- a DN or filter that is not
+  one, an LDIF that does not parse, a file that is not the JSON document it
+  should be, or Alder's `bad_request`, `ldif_mode_mismatch`,
+  `snapshot_invalid`, `package_invalid` or `recovery_invalid` -- exits 7,
+  as a wrong command line does. Ctrl+C, SIGTERM or `--timeout` at a password
+  prompt exits 5, as at the apply question: nothing was sent or written. A
+  file that cannot be read, a checksum that does not match and a signature
+  that does not verify still exit 8.
+- **The LDIF reader accepts a record whose last mod-spec, with a value,
+  leaves out its `-`**, as `ldapmodify` does. It only accepts more: every
+  document read before reads the same.
+- **`alder project init`, `alder verify --min-signers`** and shell
+  completion of `--env` from `alder.yaml` are new. `diff`'s counters are
+  printed on one line without the zeros; human-readable output is not
+  covered.
 
 ---
 

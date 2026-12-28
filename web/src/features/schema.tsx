@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type KeyboardEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { serverLabel, useReference } from "@/lib/reference";
 import { bench } from "@/lib/snapshot-bench";
 import { navigate } from "@/lib/navigate";
 import {
   AlertTriangle,
+  ChevronLeft,
   List as ListIcon,
   Loader2,
   Pencil,
@@ -31,6 +32,7 @@ import { SchemaEditorDialog } from "@/features/schema-editor";
 import type { SchemaEditorRequest } from "@/features/schema-editor";
 import type { ChangeRequest, SchemaWrite } from "@/lib/api";
 import { safeText } from "@/lib/display";
+import { rowStep } from "@/components/entry-table";
 
 type Section = "objectClasses" | "attributeTypes" | "syntaxes" | "matchingRules";
 
@@ -144,7 +146,12 @@ export function SchemaBrowser({ initialQuery }: { initialQuery?: string } = {}) 
           onAsTable={setAsTable}
           tabular={tabular}
         />
-        <div className="min-h-0 flex-1 overflow-hidden">
+        <div
+          id={schemaListId}
+          role="tabpanel"
+          aria-label={sectionLabels[section]}
+          className="min-h-0 flex-1 overflow-hidden"
+        >
           <SchemaTable
             rows={rows}
             extraLabel={section === "objectClasses" ? "Superiors" : "Notes"}
@@ -220,22 +227,30 @@ export function SchemaBrowser({ initialQuery }: { initialQuery?: string } = {}) 
     );
   }
 
+  // Below md the list and the detail take turns rather than sharing the
+  // width: a fixed 320 pixel list left a phone's detail pane about 70 pixels,
+  // and the counts on the overview were drawn on top of each other.
   return (
     <div className="flex h-full min-h-0">
-      <div className="flex w-80 shrink-0 flex-col border-r border-border">
+      <div
+        className={cn(
+          "w-full shrink-0 flex-col border-border md:flex md:w-64 md:border-r lg:w-80",
+          selected ? "hidden" : "flex",
+        )}
+      >
         <div className="space-y-2 border-b border-border p-3">
           <Tabs value={section} onValueChange={(v) => setSection(v as Section)}>
             <TabsList className="grid w-full grid-cols-4">
-              <TabsTrigger value="objectClasses" title="Object classes">
+              <TabsTrigger value="objectClasses" title="Object classes" aria-controls={schemaListId}>
                 Classes
               </TabsTrigger>
-              <TabsTrigger value="attributeTypes" title="Attribute types">
+              <TabsTrigger value="attributeTypes" title="Attribute types" aria-controls={schemaListId}>
                 Attrs
               </TabsTrigger>
-              <TabsTrigger value="syntaxes" title="LDAP syntaxes">
+              <TabsTrigger value="syntaxes" title="LDAP syntaxes" aria-controls={schemaListId}>
                 Syntax
               </TabsTrigger>
-              <TabsTrigger value="matchingRules" title="Matching rules">
+              <TabsTrigger value="matchingRules" title="Matching rules" aria-controls={schemaListId}>
                 Rules
               </TabsTrigger>
             </TabsList>
@@ -244,6 +259,7 @@ export function SchemaBrowser({ initialQuery }: { initialQuery?: string } = {}) 
             <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
+              aria-label="Filter the definitions"
               placeholder="name, OID or description"
               className="pl-8"
               onChange={(e) => setQuery(e.target.value)}
@@ -279,6 +295,9 @@ export function SchemaBrowser({ initialQuery }: { initialQuery?: string } = {}) 
           {write && write.style === "none" && write.unavailable ? (
             <p className="text-xs text-muted-foreground">{write.unavailable}</p>
           ) : null}
+          {/* Here as in the table's toolbar: which layout is showing should
+              not decide whether the reference can be compared. */}
+          <CompareWithReference className="w-full" />
         </div>
         <SchemaList
           schema={data}
@@ -289,7 +308,15 @@ export function SchemaBrowser({ initialQuery }: { initialQuery?: string } = {}) 
         />
       </div>
 
-      <div className="min-w-0 flex-1 overflow-y-auto">
+      <div className={cn("min-w-0 flex-1 overflow-y-auto", selected ? "block" : "hidden md:block")}>
+        {selected ? (
+          <div className="border-b border-border px-3 py-1.5 md:hidden">
+            <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>
+              <ChevronLeft />
+              Back to the list
+            </Button>
+          </div>
+        ) : null}
         {selected ? (
           section === "attributeTypes" ? (
               <AttributeTypeDetailPane
@@ -381,10 +408,12 @@ function SchemaHeader({
     <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-4 py-2">
       <Tabs value={section} onValueChange={(v) => onSection(v as Section)}>
         <TabsList>
-          <TabsTrigger value="objectClasses">Object classes</TabsTrigger>
-          <TabsTrigger value="attributeTypes">Attribute types</TabsTrigger>
-          <TabsTrigger value="syntaxes">Syntaxes</TabsTrigger>
-          <TabsTrigger value="matchingRules">Matching rules</TabsTrigger>
+          {/* The table below is the panel these control, as the list is in
+              list mode. */}
+          <TabsTrigger value="objectClasses" aria-controls={schemaListId}>Object classes</TabsTrigger>
+          <TabsTrigger value="attributeTypes" aria-controls={schemaListId}>Attribute types</TabsTrigger>
+          <TabsTrigger value="syntaxes" aria-controls={schemaListId}>Syntaxes</TabsTrigger>
+          <TabsTrigger value="matchingRules" aria-controls={schemaListId}>Matching rules</TabsTrigger>
         </TabsList>
       </Tabs>
 
@@ -392,6 +421,7 @@ function SchemaHeader({
         <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <Input
           value={query}
+          aria-label="Filter the definitions"
           placeholder="name, OID or description"
           className="pl-8"
           onChange={(e) => onQuery(e.target.value)}
@@ -418,13 +448,14 @@ function SchemaHeader({
  * server's schema from here is that comparison, set up: this server now
  * against the reference now. It proposes changes only to this server.
  */
-function CompareWithReference() {
+function CompareWithReference({ className }: { className?: string }) {
   const reference = useReference();
   if (!reference) return null;
   return (
     <Button
       variant="outline"
       size="sm"
+      className={className}
       title={`Compare this schema with ${serverLabel(reference)}`}
       onClick={() => {
         bench.setSide("source", "live");
@@ -436,6 +467,15 @@ function CompareWithReference() {
     </Button>
   );
 }
+
+const schemaListId = "schema-definitions";
+
+const sectionLabels: Record<Section, string> = {
+  objectClasses: "Object classes",
+  attributeTypes: "Attribute types",
+  syntaxes: "LDAP syntaxes",
+  matchingRules: "Matching rules",
+};
 
 function SchemaList({
   schema,
@@ -490,16 +530,43 @@ function SchemaList({
     }
   }, [schema, section, query]);
 
+  // One tab stop for the whole list, as in the search table: Tab reaches the
+  // selected definition (or the last one focused, or the first), and the
+  // arrow keys, Home and End move between them. With every definition a tab
+  // stop, Tab had 1,384 attribute types to walk before the details pane.
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const tabId = items.some((i) => i.id === focusedId)
+    ? focusedId
+    : items.some((i) => i.id === selected)
+      ? selected
+      : (items[0]?.id ?? null);
+  const moveBetween = (e: KeyboardEvent<HTMLDivElement>) => {
+    const from = Number((e.target as HTMLElement).dataset.defIndex ?? -1);
+    const to = rowStep(e.key, from, items.length);
+    if (to === null) return;
+    e.preventDefault();
+    const el = e.currentTarget.querySelector<HTMLElement>(`[data-def-index="${to}"]`);
+    el?.focus();
+    el?.scrollIntoView({ block: "nearest" });
+  };
+
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
+    // The panel the four tabs above control. Tabs without a TabsContent
+    // pointed aria-controls at panels that were never rendered.
+    <div id={schemaListId} role="tabpanel" aria-label={sectionLabels[section]} className="min-h-0 flex-1 overflow-y-auto" onKeyDown={moveBetween}>
       <p className="px-3 py-1.5 text-xs text-muted-foreground">
         {items.length} {items.length === 1 ? "definition" : "definitions"}
+        {items.length > 1 ? ". Tab reaches one; the arrow keys move between them." : ""}
       </p>
-      {items.map((item) => (
+      {items.map((item, index) => (
         <button
           key={item.id}
           type="button"
+          data-def-index={index}
+          tabIndex={item.id === tabId ? 0 : -1}
+          onFocus={() => setFocusedId(item.id)}
           onClick={() => onSelect(item.id)}
+          aria-current={selected === item.id ? "true" : undefined}
           className={cn(
             "block w-full border-l-2 px-3 py-1.5 text-left transition-colors",
             selected === item.id
@@ -537,7 +604,6 @@ function SchemaOverview({ schema }: { schema: SchemaView }) {
   ];
   return (
       <div className="screen-shell p-6">
-        <div className="screen-kicker">Directory intelligence</div>
         <h2 className="text-2xl font-semibold tracking-tight">Schema</h2>
       <p className="mt-1 font-dn text-sm text-muted-foreground">
         read from {safeText(schema.subschemaDn)}

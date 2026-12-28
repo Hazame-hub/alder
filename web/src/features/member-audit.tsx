@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/misc";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -164,7 +165,7 @@ export function MemberAuditDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-sm">
+        <DialogBody className="space-y-4 text-sm">
           {audit.isPending && audit.fetchStatus !== "idle" ? (
             <p className="flex items-center gap-2 text-muted-foreground">
               <Loader2 className="size-4 animate-spin" />
@@ -308,7 +309,7 @@ export function MemberAuditDialog({
               ) : null}
             </>
           ) : null}
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           {confirming ? (

@@ -19,6 +19,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -80,6 +82,20 @@ type ExitError struct {
 	Server json.RawMessage
 	// Local is a stable code for a refusal the client made itself.
 	Local string
+	// Problems are an invalid project's, each in its own words, for the
+	// --json document; a person reads them on standard error.
+	Problems []problemDoc
+	// DocumentMessage, when set, is the --json document's message instead
+	// of Message: one that points at lines printed above it means nothing
+	// in a document that carries those lines itself.
+	DocumentMessage string
+}
+
+// problemDoc is one problem with a project as --json reports it.
+type problemDoc struct {
+	File    string `json:"file,omitempty"`
+	Line    int    `json:"line,omitempty"`
+	Message string `json:"message"`
 }
 
 func (e *ExitError) Error() string {
@@ -98,15 +114,23 @@ func (e *ExitError) document() json.RawMessage {
 		return e.Server
 	}
 	doc, _ := json.Marshal(struct {
-		Error   string `json:"error"`
-		Message string `json:"message"`
-		Origin  string `json:"origin"`
-	}{Error: e.Local, Message: e.Message, Origin: "cli"})
+		Error    string       `json:"error"`
+		Message  string       `json:"message"`
+		Origin   string       `json:"origin"`
+		Problems []problemDoc `json:"problems,omitempty"`
+	}{Error: e.Local, Message: cmp.Or(e.DocumentMessage, e.Message), Origin: "cli", Problems: e.Problems})
 	return doc
 }
 
 func usagef(format string, a ...any) *ExitError {
 	return &ExitError{Code: ExitUsage, Local: "usage", Message: fmt.Sprintf(format, a...)}
+}
+
+// malformedf is an input the command was given that does not parse: a file
+// that is not the JSON or LDIF it should be. It exits 7, as a wrong command
+// line does, and as Alder's own refusal of a malformed input does.
+func malformedf(local, format string, a ...any) *ExitError {
+	return &ExitError{Code: ExitUsage, Local: local, Message: fmt.Sprintf(format, a...)}
 }
 
 func failf(local, format string, a ...any) *ExitError {
@@ -124,6 +148,10 @@ type Env struct {
 	// Interactive reports whether standard input is a terminal a person can
 	// answer a question at.
 	Interactive func() bool
+	// StdoutIsTerminal reports whether standard output is a terminal, where a
+	// document written without --output would scroll past a person. Nil is
+	// not a terminal.
+	StdoutIsTerminal func() bool
 	// ReadPassword asks for a password at the terminal, showing prompt and
 	// not echoing the answer. It is called only when Interactive is true and
 	// standard input is not claimed for anything else. Nil never asks.
@@ -138,16 +166,32 @@ type Env struct {
 // OSEnv is the process's own environment.
 func OSEnv(version string) *Env {
 	return &Env{
-		Stdin:       os.Stdin,
-		Stdout:      os.Stdout,
-		Stderr:      os.Stderr,
-		Getenv:      os.LookupEnv,
-		Interactive: stdinIsTerminal,
+		Stdin:            os.Stdin,
+		Stdout:           os.Stdout,
+		Stderr:           os.Stderr,
+		Getenv:           os.LookupEnv,
+		Interactive:      stdinIsTerminal,
+		StdoutIsTerminal: stdoutIsTerminal,
 		ReadPassword: func(ctx context.Context, prompt string) (string, error) {
 			return askTerminal(ctx, os.Stdin, os.Stderr, prompt)
 		},
 		Version: version,
 	}
+}
+
+// documentOutput is where a command that writes one document writes it when
+// --output was not given: standard output when that is a pipe or a file, as
+// any Unix filter does. At a terminal --output is still required, since a
+// snapshot scrolling past is nobody's intent.
+func (e *Env) documentOutput(output string) (string, error) {
+	if output != "" {
+		return output, nil
+	}
+	if e.StdoutIsTerminal != nil && e.StdoutIsTerminal() {
+		return "", usagef("--output is required at a terminal: a file to write, or - for standard output. " +
+			"Without --output, the document goes to standard output when that is a pipe or a file")
+	}
+	return "-", nil
 }
 
 // claimStdin gives standard input to one purpose, and refuses a second.
@@ -164,6 +208,8 @@ func (e *Env) claimStdin(purpose string) error {
 func Commands(env *Env) []*cobra.Command {
 	return []*cobra.Command{
 		snapshotCmd(env),
+		getCmd(env),
+		searchCmd(env),
 		diffCmd(env),
 		packageCmd(env),
 		projectCmd(env),
@@ -198,6 +244,7 @@ func Execute(ctx context.Context, root *cobra.Command, env *Env, args []string) 
 			code = ExitFailed
 		}
 	}()
+	refuseUnknownSubcommands(root)
 	root.SetArgs(args)
 	root.SetIn(env.Stdin)
 	root.SetOut(env.Stdout)
@@ -223,6 +270,42 @@ func Execute(ctx context.Context, root *cobra.Command, env *Env, args []string) 
 	return ExitUsage
 }
 
+// refuseUnknownSubcommands makes every command group below the root refuse
+// an argument that names none of its subcommands. cobra checks this only at
+// the root: under a group with no action of its own, `alder project valdate`
+// printed the group's help and exited 0, so a typo in a CI job passed green.
+// A group given no argument still prints its help and exits 0.
+func refuseUnknownSubcommands(root *cobra.Command) {
+	for _, c := range root.Commands() {
+		visitGroups(c)
+	}
+}
+
+func visitGroups(c *cobra.Command) {
+	if !c.HasSubCommands() {
+		return
+	}
+	if c.Run == nil && c.RunE == nil {
+		c.Args = cobra.ArbitraryArgs
+		c.RunE = func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return cmd.Help()
+			}
+			msg := fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())
+			if cmd.SuggestionsMinimumDistance <= 0 {
+				cmd.SuggestionsMinimumDistance = 2
+			}
+			if s := cmd.SuggestionsFor(args[0]); len(s) > 0 {
+				msg += "\n\nDid you mean this?\n  " + strings.Join(s, "\n  ")
+			}
+			return usagef("%s\nRun '%s --help' for its commands.", msg, cmd.CommandPath())
+		}
+	}
+	for _, sub := range c.Commands() {
+		visitGroups(sub)
+	}
+}
+
 // command is the shape every client command shares: a usage error for a bad
 // flag, the environment read before running, and a context that Ctrl+C cancels.
 func command(env *Env, cmd *cobra.Command, run func(ctx context.Context, args []string) error) *cobra.Command {
@@ -236,18 +319,23 @@ func command(env *Env, cmd *cobra.Command, run func(ctx context.Context, args []
 		return nil
 	}
 	cmd.RunE = func(c *cobra.Command, args []string) error {
-		ctx, stop := signal.NotifyContext(c.Context(), os.Interrupt)
+		ctx, stop := signal.NotifyContext(c.Context(), interruptSignals...)
 		defer stop()
 		return run(ctx, args)
 	}
 	return cmd
 }
 
+// interruptSignals end a command the way Ctrl+C does: SIGTERM is what a CI
+// runner or a container stop sends, and it gets the same orderly end, with
+// the session closed and no half-written file.
+var interruptSignals = []os.Signal{os.Interrupt, syscall.SIGTERM}
+
 // argsBetween is a positional-argument check that reports a usage error.
 func argsBetween(minimum, maximum int, what string) cobra.PositionalArgs {
 	return func(_ *cobra.Command, args []string) error {
 		if len(args) < minimum || len(args) > maximum {
-			return usagef("expected %s, got %d argument(s)", what, len(args))
+			return usagef("expected %s, got %s", what, plural(len(args), "argument", "arguments"))
 		}
 		return nil
 	}

@@ -1,17 +1,20 @@
 import { useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, ClipboardCheck, Upload } from "lucide-react";
+import { Camera, ChevronDown, ChevronRight, ClipboardCheck, Upload } from "lucide-react";
 import { api, ApiFailure, unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { ErrorNote } from "@/components/change-dialog";
 import { safeText } from "@/lib/display";
+import { EmptyState } from "@/components/empty-state";
+import { navigate } from "@/lib/navigate";
 import { SIGNATURE_LOOK, signerLine, worthShowing } from "@/lib/signature";
 import {
   CATEGORY_LABEL,
   CLASSIFICATION_LOOK,
   causeChain,
+  anyNeedsAttention,
   claimedArtifact,
   filterFindings,
   OVERALL_LOOK,
@@ -27,7 +30,7 @@ type Loaded = {
   /** The artifact exactly as the file held it. It is sent as these bytes and never edited. */
   raw: string;
   filename: string;
-  claim: { label: string; objects: number } | null;
+  claim: { label: string; objects: number; signed?: boolean } | null;
 };
 
 const PAGE = 200;
@@ -75,7 +78,6 @@ export function PreflightPanel() {
   return (
     <div className="screen-shell mx-auto max-w-6xl space-y-6 p-6">
       <header>
-        <p className="screen-kicker">Safe migration planning</p>
         <h2 className="text-2xl font-semibold tracking-tight">Migration preflight</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Read a change package, a schema snapshot or a data snapshot against this directory, and see what
@@ -91,7 +93,11 @@ export function PreflightPanel() {
             <h3 className="font-medium">Artifact</h3>
             {loaded ? (
               <p className="text-sm">
-                {loaded.claim ? `${loaded.claim.label} · ${loaded.claim.objects} object${loaded.claim.objects === 1 ? "" : "s"}` : "Not a recognised artifact"}
+                {loaded.claim
+                  ? `${loaded.claim.label} · ${loaded.claim.objects} object${loaded.claim.objects === 1 ? "" : "s"}${
+                      loaded.claim.signed ? " · signed, checked when the preflight runs" : ""
+                    }`
+                  : "Not a recognised artifact"}
                 <span className="ml-2 font-mono text-xs text-muted-foreground">{safeText(loaded.filename)}</span>
               </p>
             ) : (
@@ -127,7 +133,29 @@ export function PreflightPanel() {
         {run.isError ? <ErrorNote title="The preflight could not run" error={run.error} /> : null}
       </section>
 
-      {report ? <ReportView report={report} /> : null}
+      {report ? (
+        <ReportView report={report} />
+      ) : loaded ? null : (
+        <EmptyState
+          icon={<ClipboardCheck />}
+          title="Nothing to check yet"
+          action={
+            <>
+              <Button variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
+                <Upload />
+                Open artifact
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => navigate({ view: "snapshots" })}>
+                <Camera />
+                Capture a snapshot
+              </Button>
+            </>
+          }
+        >
+          Open a change package or a snapshot taken from another directory, and the
+          preflight says how much of it would carry across to this one.
+        </EmptyState>
+      )}
     </div>
   );
 }
@@ -136,7 +164,9 @@ function ReportView({ report }: { report: PreflightReport }) {
   const look = OVERALL_LOOK[report.overall];
   const [category, setCategory] = useState<PreflightCategory | "all">("all");
   const [classification, setClassification] = useState<PreflightClassification | "all">("all");
-  const [attentionOnly, setAttentionOnly] = useState(true);
+  // Filtered to what needs attention only when something does: on a report
+  // where nothing does, the filter opened on "0 of 2 findings".
+  const [attentionOnly, setAttentionOnly] = useState(() => anyNeedsAttention(report));
   const [text, setText] = useState("");
   const [shown, setShown] = useState(PAGE);
   const [focus, setFocus] = useState<string | null>(null);

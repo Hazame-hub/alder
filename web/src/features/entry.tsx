@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useBlocker } from "@tanstack/react-router";
 import {
   Ban,
   Copy,
   Download,
-  Eye,
-  EyeOff,
+  FolderSearch,
   KeyRound,
   Layers,
+  ListChecks,
   Loader2,
   Lock,
   Pencil,
@@ -36,6 +37,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -59,7 +61,7 @@ import { MembershipActions } from "@/features/membership";
 import { ReferencedByButton } from "@/features/referenced-by";
 import { AccessButton } from "@/features/access";
 import { IndexesButton } from "@/features/indexes";
-import { EntryUnlockButton, PolicyButton } from "@/features/policy";
+import { EntryUnlockButton, LockAccountButton, PolicyButton } from "@/features/policy";
 import { looksLocked } from "@/lib/locked";
 import { EntryReplicationButton } from "@/features/replication";
 import { ExpandMembersButton } from "@/features/members";
@@ -69,8 +71,17 @@ import { configPlace, inConfigTree } from "@/lib/config-tree";
 import { AddAttribute, AttributeEditor, type ConfigMark } from "@/components/attribute-editor";
 import { computeMods, snapshot, type Draft } from "@/lib/mods";
 import { CreateEntryDialog } from "@/features/create-entry";
+import { useNewEntryRequest } from "@/lib/intent";
 import { CopyButton, LdifBlock } from "@/components/ldif-block";
 import { safeText } from "@/lib/display";
+import { cn } from "@/lib/utils";
+import { ActionMenu, ActionMenuGroup, ActionTrigger } from "@/components/action-menu";
+import { MemberOfSection } from "@/features/member-of";
+import { DnPicker } from "@/components/dn-picker";
+import { containerFilter, isAtOrBelow, normalDn, planRename } from "@/lib/rename";
+import { changeset } from "@/lib/changeset";
+import { leavesEntry } from "@/lib/unsaved";
+import type { AppSearch } from "@/lib/route";
 
 export function EntryPanel({
   dn,
@@ -124,6 +135,38 @@ export function EntryPanel({
   // of it afterwards still sticks.
   useEffect(() => setEditing(startEditing && !readOnly), [dn, startEditing, readOnly]);
 
+  // Where the keyboard goes. The control somebody pressed often goes away with
+  // what it did -- Edit and Cancel swap places, a table row is replaced by the
+  // entry it opened -- and the browser then hands focus to <body>, so the next
+  // Tab starts from the top of the page. Edit lands on the first field,
+  // Cancel and an entry opened from elsewhere on the heading. A focus that is
+  // still somewhere (the tree item that opened this, say) is left alone.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const focusAfter = useRef<"field" | "heading" | null>(null);
+  const loaded = entry.data?.dn;
+  useEffect(() => {
+    if (!loaded) return;
+    const want = focusAfter.current;
+    focusAfter.current = null;
+    if (want === "field") {
+      const fields = Array.from(
+        panel.current?.querySelectorAll<HTMLElement>(
+          "input:not([type=hidden]):not([type=checkbox]):not([disabled]), textarea:not([disabled])",
+        ) ?? [],
+      );
+      // Past objectClass, which leads the form and is seldom what is edited.
+      const field = fields.find((f) => !/^objectclass\b/i.test(f.getAttribute("aria-label") ?? "")) ?? fields[0];
+      (field ?? heading.current)?.focus();
+      return;
+    }
+    const active = document.activeElement;
+    // Not on a page that has just loaded: there the first Tab belongs to the
+    // skip link, and nothing was pressed that went away.
+    const dropped = (active === null || active === document.body) && hasInteracted();
+    if (want === "heading" || dropped) heading.current?.focus();
+  }, [loaded, editing]);
+
   if (entry.isPending) {
     return (
       <div className="flex items-center gap-2 p-8 text-sm text-muted-foreground">
@@ -141,6 +184,8 @@ export function EntryPanel({
   }
 
   const data = entry.data;
+  // The editor works on attributes, so it always shows them.
+  const ldifShown = showLdif && !editing;
 
   return (
     <div className="flex h-full flex-col">
@@ -150,16 +195,29 @@ export function EntryPanel({
         onReviewChangeset={onReviewChangeset}
         editing={editing}
         readOnly={readOnly}
-        onEdit={() => setEditing(true)}
-        onCancelEdit={() => setEditing(false)}
+        headingRef={heading}
+        onEdit={() => {
+          focusAfter.current = "field";
+          setEditing(true);
+        }}
+        onCancelEdit={() => {
+          focusAfter.current = "heading";
+          setEditing(false);
+        }}
         onNavigate={onNavigate}
         onDeleted={onDeleted}
-        showLdif={showLdif}
+        showLdif={ldifShown}
         onToggleLdif={() => setShowLdif((v) => !v)}
       />
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        {showLdif ? (
+      <div
+        ref={panel}
+        className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5"
+        id="entry-tabpanel"
+        role={editing ? undefined : "tabpanel"}
+        aria-labelledby={editing ? undefined : `entry-tab-${ldifShown ? "ldif" : "attributes"}`}
+      >
+        {ldifShown ? (
           <div className="mb-5">
             <LdifBlock
               text={data.ldif ?? ""}
@@ -205,21 +263,45 @@ export function EntryPanel({
           </div>
         ) : null}
 
-        {editing ? (
+        {ldifShown ? null : editing ? (
           // Keyed by DN so that navigating to another entry starts a fresh
           // editor rather than carrying the previous one's baseline across.
           <EntryEditor
             key={data.dn}
             entry={data}
-            onDone={() => setEditing(false)}
+            onDone={() => {
+              focusAfter.current = "heading";
+              setEditing(false);
+            }}
             onNavigate={onNavigate}
           />
         ) : (
-          <EntryReader entry={data} onNavigate={onNavigate} />
+          <>
+            {/* Groups that name a person, with Add to group: features/member-of. */}
+            <MemberOfSection entry={data} readOnly={readOnly} onNavigate={onNavigate} />
+            <EntryReader entry={data} onNavigate={onNavigate} />
+          </>
         )}
       </div>
     </div>
   );
+}
+
+/**
+ * Whether anybody has pressed a key or a pointer in this page yet. Focus that
+ * is on <body> before then is where a fresh page starts, not focus that a
+ * vanished control dropped.
+ */
+let interacted = false;
+if (typeof window !== "undefined") {
+  const mark = () => {
+    interacted = true;
+  };
+  window.addEventListener("keydown", mark, true);
+  window.addEventListener("pointerdown", mark, true);
+}
+function hasInteracted(): boolean {
+  return interacted;
 }
 
 /* --- header --------------------------------------------------------------- */
@@ -236,8 +318,10 @@ function EntryHeader({
   onDeleted,
   showLdif,
   onToggleLdif,
+  headingRef,
 }: {
   entry: EntryView;
+  headingRef?: React.Ref<HTMLHeadingElement>;
   onSearch?: (filter: string, base: string) => void;
   onReviewChangeset?: () => void;
   editing: boolean;
@@ -251,7 +335,11 @@ function EntryHeader({
 }) {
   const [renaming, setRenaming] = useState(false);
   const [deleteChange, setDeleteChange] = useState<ChangeRequest | null>(null);
+  // Bumped by the Delete dialog's "Delete with contents…" to open that dialog.
+  const [subtreeRequests, setSubtreeRequests] = useState(0);
   const [adding, setAdding] = useState(false);
+  // The jump palette's "New entry" command.
+  useNewEntryRequest(() => setAdding(true));
   const [copying, setCopying] = useState(false);
   const [settingPassword, setSettingPassword] = useState(false);
 
@@ -280,12 +368,33 @@ function EntryHeader({
     );
   })();
 
+  const writable = !readOnly && !editing;
+  const contextual = contextualActions(entry, canSetPassword);
+  const membershipChanged = () =>
+    void queryClient.invalidateQueries({ queryKey: ["entry", entry.dn] });
+  const passwordAction = canSetPassword ? (
+    <ActionTrigger variant="outline" icon={<KeyRound />} onSelect={() => setSettingPassword(true)}>
+      Password
+    </ActionTrigger>
+  ) : null;
+  const childAction = (
+    <ActionTrigger variant="outline" icon={<Plus />} onSelect={() => setAdding(true)}>
+      Child
+    </ActionTrigger>
+  );
+
   return (
-    <div className="border-b border-border px-5 py-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h2 className="truncate text-base font-semibold">{safeText(rdnOf(entry.dn))}</h2>
+    <div className="border-b border-border px-4 py-3 sm:px-5">
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+        <div className="min-w-0 max-w-full">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2
+              ref={headingRef}
+              tabIndex={-1}
+              className="min-w-0 truncate text-base font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm"
+            >
+              {safeText(rdnOf(entry.dn))}
+            </h2>
             {entry.requirements?.structural ? (
               <Badge variant="secondary">{entry.requirements.structural}</Badge>
             ) : (
@@ -302,42 +411,30 @@ function EntryHeader({
               </>
             ) : null}
           </div>
-          <div className="mt-1 flex items-center gap-1.5">
-            <p className="truncate font-dn text-muted-foreground" title={safeText(entry.dn)}>
+          <div className="mt-1 flex min-w-0 items-center gap-1.5">
+            <p className="min-w-0 truncate font-dn text-muted-foreground" title={safeText(entry.dn)}>
               {safeText(entry.dn)}
             </p>
-            <CopyButton text={entry.dn} />
+            {/* shrink-0: in this row it was squeezed to 22 pixels wide, under
+                the 24 by 24 that WCAG 2.5.8 asks of a target. */}
+            <CopyButton text={entry.dn} className="shrink-0" />
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <Button variant="ghost" size="sm" onClick={onToggleLdif}>
-            {showLdif ? <EyeOff /> : <Eye />}
-            LDIF
-          </Button>
-          {/*
-            Which groups is this in, and what else names it — the question
-            asked most often about an account, and the one to ask before
-            deleting anything. This started as a link to the search page and
-            became a panel when removal arrived: a search says which entries
-            matched, never which term matched, and removing a reference is a
-            delete of a *named* attribute on the referring entry. The link's
-            argument — a filter in the URL is shareable and editable — still
-            holds, so the panel keeps it as "Open as a search".
-          */}
-          {/*
-            A group's member list answers "who is in this" only while no member
-            is itself a group. Offered where the entry's classes permit a
-            membership attribute, not where it currently holds one: an empty
-            group is still a group.
-          */}
-          <CompareButton dn={entry.dn} />
-
-          {(entry.membershipAttributes ?? []).length > 0 ? (
+        {/*
+          A few actions in the bar and the rest in one menu. All of them sat
+          in this row once -- nineteen on a group -- and a row that never
+          shrank pushed Edit and Delete off a 1440 pixel screen. What stays
+          out is what this kind of entry is usually opened for: members on a
+          group, a password on an account, a child under a container. The
+          lenses that only read, and everything else that writes, are in
+          "More", each still owning its dialog (see components/action-menu).
+        */}
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+          {contextual.members ? (
             <ExpandMembersButton dn={entry.dn} onNavigate={onNavigate} />
           ) : null}
-
-          {entry.referencedByFilter ? (
+          {contextual.referencedBy && entry.referencedByFilter ? (
             <ReferencedByButton
               dn={entry.dn}
               filter={entry.referencedByFilter}
@@ -347,13 +444,82 @@ function EntryHeader({
               onSearch={onSearch}
             />
           ) : null}
-          {/* Only ever rendered on a backend: the panel asks the server
-              which entries are backends and returns nothing otherwise. */}
-          <IndexesButton dn={entry.dn} readOnly={readOnly} />
-          <AccessButton dn={entry.dn} />
-          <PolicyButton dn={entry.dn} />
-          <EntryReplicationButton dn={entry.dn} />
-          <ExportButton dn={entry.dn} />
+          {writable && contextual.addMember ? (
+            <MembershipActions
+              entry={entry}
+              readOnly={readOnly}
+              pickerBase={membershipBase}
+              onChanged={membershipChanged}
+              part="primary"
+            />
+          ) : null}
+          {writable && contextual.password ? passwordAction : null}
+          {writable && contextual.child ? childAction : null}
+
+          <ActionMenu>
+            <ActionMenuGroup label="Look closer">
+              {contextual.members ? null : (entry.membershipAttributes ?? []).length > 0 ? (
+                <ExpandMembersButton dn={entry.dn} onNavigate={onNavigate} />
+              ) : null}
+              {contextual.referencedBy || !entry.referencedByFilter ? null : (
+                <ReferencedByButton
+                  dn={entry.dn}
+                  filter={entry.referencedByFilter}
+                  searchBase={membershipBase}
+                  readOnly={readOnly}
+                  onNavigate={onNavigate}
+                  onSearch={onSearch}
+                />
+              )}
+              <CompareButton dn={entry.dn} />
+              {/* Only ever rendered on a backend: the panel asks the server
+                  which entries are backends and returns nothing otherwise. */}
+              <IndexesButton dn={entry.dn} readOnly={readOnly} />
+              <AccessButton dn={entry.dn} />
+              <PolicyButton dn={entry.dn} />
+              <EntryReplicationButton dn={entry.dn} />
+              <ExportButton dn={entry.dn} />
+            </ActionMenuGroup>
+            {writable ? (
+              <ActionMenuGroup label="Change">
+                {contextual.child ? null : childAction}
+                <ActionTrigger icon={<Copy />} onSelect={() => setCopying(true)}>
+                  Copy
+                </ActionTrigger>
+                {contextual.password || !contextual.passwordPermitted ? null : passwordAction}
+                {/* Beside Password, the other thing done to an account
+                    (referencedBy is true exactly on accounts), and only while
+                    it is not locked: a locked account has Unlock beside its
+                    badge. Offered where no password can be set too --
+                    disabling a leaver does not depend on RFC 3062; whether
+                    this server would enforce it is the report's to say. */}
+                {contextual.referencedBy && !looksLocked(entry.attributes) ? (
+                  <LockAccountButton dn={entry.dn} />
+                ) : null}
+                {configHere === "root" ? null : (
+                  <ActionTrigger icon={<Tag />} onSelect={() => setRenaming(true)}>
+                    Rename or move
+                  </ActionTrigger>
+                )}
+                <MembershipActions
+                  entry={entry}
+                  readOnly={readOnly}
+                  pickerBase={membershipBase}
+                  onChanged={membershipChanged}
+                  part={contextual.addMember ? "secondary" : "all"}
+                />
+                {entry.hasChildren && onReviewChangeset && configHere !== "root" ? (
+                  <DeleteSubtreeButton
+                    dn={entry.dn}
+                    info={session}
+                    onReviewChangeset={onReviewChangeset}
+                    openRequests={subtreeRequests}
+                  />
+                ) : null}
+              </ActionMenuGroup>
+            ) : null}
+          </ActionMenu>
+
           {readOnly ? (
             <Badge variant="outline" className="gap-1">
               <Lock className="size-3" />
@@ -366,57 +532,16 @@ function EntryHeader({
             </Button>
           ) : (
             <>
-              <MembershipActions
-                entry={entry}
-                readOnly={readOnly}
-                pickerBase={membershipBase}
-                onChanged={() =>
-                  void queryClient.invalidateQueries({ queryKey: ["entry", entry.dn] })
-                }
-              />
-              {entry.hasChildren && onReviewChangeset && configHere !== "root" ? (
-                <DeleteSubtreeButton
-                  dn={entry.dn}
-                  info={session}
-                  onReviewChangeset={onReviewChangeset}
-                />
-              ) : null}
-              <Button variant="outline" size="sm" onClick={() => setAdding(true)}>
-                <Plus />
-                Child
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => setCopying(true)}>
-                <Copy />
-                Copy
-              </Button>
-              {canSetPassword ? (
+              {configHere === "root" ? null : (
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setSettingPassword(true)}
+                  className="text-destructive hover:bg-destructive/10"
+                  onClick={() => setDeleteChange({ dn: entry.dn, type: "delete" })}
                 >
-                  <KeyRound />
-                  Password
+                  <Trash2 />
+                  Delete
                 </Button>
-              ) : null}
-              {configHere === "root" ? null : (
-                <>
-                  <Button variant="outline" size="sm" onClick={() => setRenaming(true)}>
-                    <Tag />
-                    Rename
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="text-destructive hover:bg-destructive/10"
-                    onClick={() =>
-                      setDeleteChange({ dn: entry.dn, type: "delete" })
-                    }
-                  >
-                    <Trash2 />
-                    Delete
-                  </Button>
-                </>
               )}
               <Button size="sm" onClick={onEdit}>
                 <Pencil />
@@ -426,6 +551,42 @@ function EntryHeader({
           )}
         </div>
       </div>
+
+      {editing ? null : (
+        <div role="tablist" aria-label="How to show this entry" className="-mb-3 mt-3 flex gap-1">
+          {(["attributes", "ldif"] as const).map((id) => {
+            const selected = (id === "ldif") === showLdif;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                id={`entry-tab-${id}`}
+                aria-selected={selected}
+                aria-controls="entry-tabpanel"
+                tabIndex={selected ? 0 : -1}
+                onClick={() => selected || onToggleLdif()}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    onToggleLdif();
+                    const other = id === "ldif" ? "attributes" : "ldif";
+                    document.getElementById(`entry-tab-${other}`)?.focus();
+                  }
+                }}
+                className={cn(
+                  "-mb-px border-b-2 px-3 py-1.5 text-sm transition-colors",
+                  selected
+                    ? "border-primary font-medium text-foreground"
+                    : "border-transparent text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {id === "ldif" ? "LDIF" : "Attributes"}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {entry.requirements?.unknown?.length ? (
         <p className="mt-2 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-xs text-warning-tint-foreground">
@@ -440,6 +601,7 @@ function EntryHeader({
         open={renaming}
         onOpenChange={setRenaming}
         onRenamed={onNavigate}
+        searchBase={membershipBase}
       />
       <CreateEntryDialog
         parentDN={entry.dn}
@@ -465,9 +627,57 @@ function EntryHeader({
         title="Delete this entry"
         destructive
         onApplied={() => onDeleted(parentOf(entry.dn))}
+        onDeleteWithContents={
+          entry.hasChildren && onReviewChangeset && configHere !== "root"
+            ? () => setSubtreeRequests((n) => n + 1)
+            : undefined
+        }
       />
     </div>
   );
+}
+
+/**
+ * Which actions this entry shows in its bar rather than in "More".
+ *
+ * Read from what the entry is, not from a setting: a group is opened to see or
+ * change who is in it, an account to reset its password or to see the groups
+ * that name it, a container to add something under it. Two or three at most,
+ * so the bar fits beside Edit and Delete on a laptop screen.
+ */
+export function contextualActions(entry: EntryView, canSetPassword: boolean) {
+  const classes = new Set((entry.objectClasses ?? []).map((c) => c.toLowerCase()));
+  const group = (entry.membershipAttributes ?? []).length > 0;
+  const account =
+    !group &&
+    ["person", "inetorgperson", "posixaccount", "account", "simplesecurityobject"].some((c) =>
+      classes.has(c),
+    );
+  const container =
+    !group &&
+    !account &&
+    (entry.hasChildren === true ||
+      ["organizationalunit", "organization", "domain", "dcobject", "container", "nscontainer"].some(
+        (c) => classes.has(c),
+      ));
+  return {
+    members: group,
+    addMember: group,
+    password: account && canSetPassword,
+    // Behind More, for an entry that is not obviously an account but whose
+    // classes permit a password all the same. Not on an OU or a group, where
+    // "set the password of ou=people" is nothing anyone means.
+    // organizationalUnit permits userPassword (RFC 4519), so the class
+    // rules alone would offer it on every OU: containers are left out too.
+    passwordPermitted:
+      !group &&
+      !container &&
+      [...(entry.requirements?.must ?? []), ...(entry.requirements?.may ?? [])].some(
+        (a) => a.toLowerCase() === "userpassword",
+      ),
+    referencedBy: account,
+    child: container,
+  };
 }
 
 function ExportButton({ dn }: { dn: string }) {
@@ -495,17 +705,16 @@ function ExportButton({ dn }: { dn: string }) {
 
   return (
     <>
-      <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>
-        <Download />
-        Export
-      </Button>
+      <ActionTrigger icon={<Download />} onSelect={() => setOpen(true)}>
+        Export…
+      </ActionTrigger>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Export</DialogTitle>
             <DialogDescription className="font-dn">{safeText(dn)}</DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 px-5 py-4">
+          <DialogBody className="space-y-4">
             <div className="space-y-1.5">
               <Label>Format</Label>
               <Select value={format} onValueChange={(v) => setFormat(v as typeof format)}>
@@ -616,7 +825,7 @@ function ExportButton({ dn }: { dn: string }) {
             </label>
               </>
             )}
-          </div>
+          </DialogBody>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>
               Cancel
@@ -1107,6 +1316,31 @@ function EntryEditor({
   );
 
   /*
+   * Leaving with edits pending asks first.
+   *
+   * Clicking another node in the tree used to unmount this editor and drop
+   * whatever had been typed, with no prompt and no way back. The router asks
+   * this editor before any navigation that leaves the entry -- the tree, a
+   * link, the palette, the browser's Back -- and the browser asks before a
+   * reload or a closed tab. Staying on the entry (the LDIF toggle, a dialog)
+   * is not leaving and is never interrupted.
+   *
+   * `leaving` is set once the change has applied: the editor navigates to
+   * where the entry now is, and that is not an edit being abandoned.
+   */
+  const leaving = useRef(false);
+  const pending = useRef(0);
+  pending.current = mods.length;
+  const blocker = useBlocker({
+    shouldBlockFn: ({ current, next }) =>
+      !leaving.current &&
+      pending.current > 0 &&
+      leavesEntry(current.search as AppSearch, next.search as AppSearch),
+    enableBeforeUnload: () => !leaving.current && pending.current > 0,
+    withResolver: true,
+  });
+
+  /*
    * The schema's opinion about an attribute, present on the entry or not.
    *
    * The second lookup is the one that matters. An attribute being added is by
@@ -1114,6 +1348,26 @@ function EntryEditor({
    * nothing every time and the editor fell back to "not in the schema" with a
    * plain text box — for an attribute the schema describes perfectly well.
    */
+  /**
+   * The sticky review bar sits over the bottom of the page. On a phone a field
+   * near the bottom was focused, scrolled just into the viewport by the
+   * browser, and then half-hidden under the bar while being typed into. The
+   * scroll margin covers focusing by keyboard; this covers the rest, after
+   * the browser's own scroll and the on-screen keyboard have settled.
+   */
+  const bar = useRef<HTMLDivElement>(null);
+  const keepClearOfBar = (e: React.SyntheticEvent) => {
+    const field = e.target;
+    if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return;
+    requestAnimationFrame(() => {
+      const top = bar.current?.getBoundingClientRect().top;
+      if (top === undefined) return;
+      const visible = Math.min(top, window.visualViewport?.height ?? window.innerHeight);
+      const r = field.getBoundingClientRect();
+      if (r.bottom > visible - 8) scrollerOf(field).scrollBy({ top: r.bottom - visible + 16 });
+    });
+  };
+
   const kindOf = (name: string) => {
     const folded = name.toLowerCase();
     return (
@@ -1123,7 +1377,11 @@ function EntryEditor({
   };
 
   return (
-    <div className="space-y-5">
+    <div
+      className="space-y-5 [&_input]:scroll-mb-24 [&_textarea]:scroll-mb-24"
+      onFocus={keepClearOfBar}
+      onInput={keepClearOfBar}
+    >
       <div className="rounded-md border border-primary/30 bg-primary/6 px-3 py-2 text-sm">
         Editing. Nothing is sent until you review the LDIF and confirm it.
       </div>
@@ -1211,7 +1469,10 @@ function EntryEditor({
         }}
       />
 
-      <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-border bg-background/95 py-3 backdrop-blur">
+      <div
+        ref={bar}
+        className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-border bg-background/95 py-3 backdrop-blur"
+      >
         <p className="text-sm text-muted-foreground">
           {mods.length === 0
             ? "Nothing has changed yet."
@@ -1234,15 +1495,84 @@ function EntryEditor({
         change={change}
         open={change !== null}
         onOpenChange={(open) => !open && setChange(null)}
+        // Staged is kept, not lost: the edits now live in the changeset, so
+        // the editor closes and leaving the entry no longer asks.
+        onStaged={() => {
+          leaving.current = true;
+          onDone();
+        }}
         onApplied={(result) => {
+          leaving.current = true;
           onDone();
           // Where the entry actually is, which is not always where it was
           // addressed: a server may put its own position into the name.
           onNavigate(result.storedDn ?? result.dn);
         }}
       />
+
+      <Dialog
+        open={blocker.status === "blocked"}
+        onOpenChange={(open) => {
+          if (!open) blocker.reset?.();
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Leave with unsaved edits?</DialogTitle>
+            <DialogDescription>
+              {mods.length === 1 ? "1 modification" : `${mods.length} modifications`} to{" "}
+              <span className="font-dn">{safeText(rdnOf(entry.dn))}</span>{" "}
+              {mods.length === 1 ? "has" : "have"} not been
+              reviewed or applied. Leaving this entry discards them, unless you stage them
+              in the changeset first.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" autoFocus onClick={() => blocker.reset?.()}>
+              Keep editing
+            </Button>
+            {/*
+              Staging is not applying: the changeset plans what it holds and
+              shows the LDIF before anything is written, as the review here
+              would have.
+            */}
+            <Button
+              variant="outline"
+              onClick={() => {
+                changeset.add(
+                  { dn: entry.dn, type: "modify", mods },
+                  `Edit ${rdnOf(entry.dn)}: ${mods.length === 1 ? "1 modification" : `${mods.length} modifications`}`,
+                );
+                leaving.current = true;
+                blocker.proceed?.();
+              }}
+            >
+              <ListChecks />
+              Stage in changeset and leave
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                leaving.current = true;
+                blocker.proceed?.();
+              }}
+            >
+              Discard and leave
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
+}
+
+/** The nearest ancestor that scrolls vertically, or the window. */
+function scrollerOf(el: HTMLElement): HTMLElement | Window {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const y = getComputedStyle(p).overflowY;
+    if ((y === "auto" || y === "scroll") && p.scrollHeight > p.clientHeight) return p;
+  }
+  return window;
 }
 
 /* --- rename --------------------------------------------------------------- */
@@ -1252,24 +1582,38 @@ function RenameDialog({
   open,
   onOpenChange,
   onRenamed,
+  searchBase,
 }: {
   entry: EntryView;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onRenamed: (dn: string) => void;
+  /** Where the parent picker searches: the naming context the entry sits in. */
+  searchBase: string;
 }) {
   const [newRdn, setNewRdn] = useState(rdnOf(entry.dn));
   const [deleteOld, setDeleteOld] = useState(true);
-  const [newSuperior, setNewSuperior] = useState("");
+  const [parent, setParent] = useState(parentOf(entry.dn));
+  const [picking, setPicking] = useState(false);
   const [change, setChange] = useState<ChangeRequest | null>(null);
 
   useEffect(() => {
     if (open) {
       setNewRdn(rdnOf(entry.dn));
-      setNewSuperior("");
+      setParent(parentOf(entry.dn));
       setDeleteOld(true);
     }
   }, [open, entry.dn]);
+
+  const plan = planRename({ dn: entry.dn, newRdn, deleteOldRdn: deleteOld, parent });
+  // "Nothing changes" is the state the dialog opens in; saying so in red
+  // before anything was typed would read as a mistake already made.
+  const untouched = newRdn === rdnOf(entry.dn) && parent === parentOf(entry.dn);
+  const rdnIssue = !plan.ok && plan.field === "rdn" && !untouched ? plan.message : null;
+  const parentIssue = !plan.ok && plan.field === "parent" ? plan.message : null;
+  const review = () => {
+    if (plan.ok) setChange(plan.change);
+  };
 
   return (
     <>
@@ -1277,71 +1621,124 @@ function RenameDialog({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Rename or move</DialogTitle>
-            <DialogDescription className="font-dn">{entry.dn}</DialogDescription>
+            <DialogDescription className="font-dn">{safeText(entry.dn)}</DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 px-5 py-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="newrdn">New RDN</Label>
-              <Input
-                id="newrdn"
-                value={newRdn}
-                className="font-dn"
-                onChange={(e) => setNewRdn(e.target.value)}
-                placeholder="cn=new name"
-              />
-              <p className="text-xs text-muted-foreground">
-                One RDN, written as <code className="font-mono">attribute=value</code>.
-              </p>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="newsuperior">New parent (optional)</Label>
-              <Input
-                id="newsuperior"
-                value={newSuperior}
-                className="font-dn"
-                onChange={(e) => setNewSuperior(e.target.value)}
-                placeholder={parentOf(entry.dn)}
-              />
-              <p className="text-xs text-muted-foreground">
-                Leave empty to rename in place. Fill it in to move the entry.
-              </p>
-            </div>
-            <label className="flex items-start gap-2.5 text-sm">
-              <Checkbox
-                checked={deleteOld}
-                onCheckedChange={(v) => setDeleteOld(v === true)}
-                className="mt-0.5"
-              />
-              <span>
-                Remove the old RDN value
-                <span className="block text-xs text-muted-foreground">
-                  With this off, the entry keeps its previous naming value as an
-                  ordinary attribute.
+          <form
+            className="contents"
+            onSubmit={(e) => {
+              e.preventDefault();
+              review();
+            }}
+          >
+            <DialogBody className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="newrdn">New RDN</Label>
+                <Input
+                  id="newrdn"
+                  value={newRdn}
+                  className="font-dn"
+                  onChange={(e) => setNewRdn(e.target.value)}
+                  placeholder="cn=new name"
+                  aria-invalid={rdnIssue ? true : undefined}
+                  aria-describedby="newrdn-hint"
+                />
+                <p
+                  id="newrdn-hint"
+                  className={cn("text-xs", rdnIssue ? "text-destructive" : "text-muted-foreground")}
+                >
+                  {rdnIssue ?? (
+                    <>
+                      One RDN, written as <code className="font-mono">attribute=value</code>.
+                    </>
+                  )}
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="newsuperior">Parent</Label>
+                <div className="flex gap-2">
+                  <Input
+                    id="newsuperior"
+                    value={parent}
+                    className="font-dn"
+                    onChange={(e) => setParent(e.target.value)}
+                    aria-invalid={parentIssue ? true : undefined}
+                    aria-describedby="newsuperior-hint"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setPicking(true)}
+                    aria-haspopup="dialog"
+                  >
+                    <FolderSearch />
+                    Choose…
+                  </Button>
+                </div>
+                <p
+                  id="newsuperior-hint"
+                  className={cn("text-xs", parentIssue ? "text-destructive" : "text-muted-foreground")}
+                >
+                  {parentIssue ??
+                    (plan.ok && plan.moves ? (
+                      <>
+                        Moves the entry to{" "}
+                        <span className="font-dn">{safeText(plan.target)}</span>.{" "}
+                        <button
+                          type="button"
+                          className="underline underline-offset-2 hover:text-foreground"
+                          onClick={() => setParent(parentOf(entry.dn))}
+                        >
+                          Keep the current parent
+                        </button>
+                      </>
+                    ) : (
+                      "The current parent. Change it, or choose another container, to move the entry."
+                    ))}
+                </p>
+              </div>
+              <label className="flex items-start gap-2.5 text-sm">
+                <Checkbox
+                  checked={deleteOld}
+                  onCheckedChange={(v) => setDeleteOld(v === true)}
+                  className="mt-0.5"
+                />
+                <span>
+                  Remove the old RDN value
+                  <span className="block text-xs text-muted-foreground">
+                    With this off, the entry keeps its previous naming value as an
+                    ordinary attribute.
+                  </span>
                 </span>
-              </span>
-            </label>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={!newRdn.includes("=")}
-              onClick={() =>
-                setChange({
-                  dn: entry.dn,
-                  type: "modrdn",
-                  newRdn,
-                  deleteOldRdn: deleteOld,
-                  ...(newSuperior ? { newSuperior } : {}),
-                })
-              }
-            >
-              Review the change
-            </Button>
-          </DialogFooter>
+              </label>
+            </DialogBody>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={!plan.ok}>
+                {plan.ok && plan.moves ? "Review the move" : "Review the change"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
+
+      <DnPicker
+        open={picking}
+        onOpenChange={setPicking}
+        baseDn={searchBase}
+        title="Move to which container?"
+        suggestedFilter={containerFilter}
+        restrictionLabel="containers"
+        unavailable={(dn) =>
+          isAtOrBelow(dn, entry.dn)
+            ? normalDn(dn) === normalDn(entry.dn)
+              ? "this entry"
+              : "below this entry"
+            : null
+        }
+        onPick={(dn) => setParent(dn)}
+      />
 
       <ChangeDialog
         change={change}
@@ -1352,7 +1749,7 @@ function RenameDialog({
             onOpenChange(false);
           }
         }}
-        title="Rename this entry"
+        title={change?.type === "modrdn" && change.newSuperior ? "Move this entry" : "Rename this entry"}
         onApplied={(result) => onRenamed(result.dn)}
       />
     </>

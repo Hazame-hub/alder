@@ -39,11 +39,36 @@ export const SIGNATURE_LOOK: Record<DocumentSignature["status"], SignatureLook> 
   },
 };
 
-/** Who signed, in one line: the label they gave, else the key. */
+/** Who signed, in one line: the label they gave, else the key; when; and what was not checked. */
 export function signerLine(signer: DocumentSigner): string {
   const who = signer.signer?.trim() || shortKey(signer.keyId);
-  const when = signer.signedAt ? ` on ${signer.signedAt}` : "";
-  return `${who}${when}${signer.trusted ? "" : " (key not trusted)"}`;
+  const when = signer.signedAt ? ` on ${readableSignedAt(signer.signedAt)}` : "";
+  return `${who}${when}${signerCaveat(signer)}`;
+}
+
+/**
+ * What a signer's line cannot vouch for. A key the server does not trust was
+ * not checked at all; a trusted version 1 signature was checked over the
+ * document only, so the label and the time beside it are the file's word.
+ */
+export function signerCaveat(signer: DocumentSigner): string {
+  if (!signer.trusted) return " (key not trusted)";
+  if (signer.metadataSigned === false) return " (label and time not signed)";
+  return "";
+}
+
+/**
+ * An RFC 3339 time as a person reads it, in UTC so two people comparing a
+ * file see the same words. Text that is not a time is shown as it came.
+ */
+export function readableSignedAt(value: string): string {
+  const t = Date.parse(value);
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(value) || Number.isNaN(t)) return value;
+  const d = new Date(t);
+  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getUTCMonth()];
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${d.getUTCDate()} ${month} ${d.getUTCFullYear()}, ${hh}:${mm} UTC`;
 }
 
 /** The first and last of a key id, which is what a person compares by eye. */
@@ -54,4 +79,17 @@ export function shortKey(keyId: string): string {
 /** Whether a signature is worth showing at all: an unsigned document is ordinary. */
 export function worthShowing(signature?: DocumentSignature): signature is DocumentSignature {
   return !!signature && signature.status !== "unsigned";
+}
+
+/**
+ * A document the server was not given, unwrapped by hand: a signed envelope
+ * carries the document it signed as `payload`, and what the file is, is what
+ * the payload is. Verification is the server's; this only reads the shape,
+ * to name the file before it is sent.
+ */
+export function unwrapEnvelope(document: unknown): { payload: unknown; signatures: number } | null {
+  if (!document || typeof document !== "object" || Array.isArray(document)) return null;
+  const d = document as Record<string, unknown>;
+  if (d.format !== "alder-signed" || !("payload" in d)) return null;
+  return { payload: d.payload, signatures: Array.isArray(d.signatures) ? d.signatures.length : 0 };
 }

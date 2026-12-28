@@ -269,7 +269,11 @@ func writeHeader(b io.Writer, opts Options, entries int) {
 	if opts.Filter != "" {
 		_, _ = fmt.Fprintf(b, "# filter: %s\n", opts.Filter)
 	}
-	_, _ = fmt.Fprintf(b, "# %d entries\n", entries)
+	if entries == 1 {
+		_, _ = io.WriteString(b, "# 1 entry\n")
+	} else {
+		_, _ = fmt.Fprintf(b, "# %d entries\n", entries)
+	}
 	if opts.Truncated {
 		_, _ = fmt.Fprintf(b, "#\n# WARNING: the search stopped at %d entries, so this is part of the\n", opts.Limit)
 		_, _ = io.WriteString(b, "# subtree and not the whole of it.\n")

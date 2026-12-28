@@ -834,7 +834,7 @@ func (v *validation) checkSchema(ctx context.Context, item Item, out *ItemResult
 			return
 		}
 		switch {
-		case present != nil && sameDefinition(present, s.Definition):
+		case present != nil && sameDefinition(s.Element, present, s.Definition):
 			out.Status = StatusAlreadySatisfied
 			return
 		case present == nil && s.Op == SchemaReplace:
@@ -928,13 +928,14 @@ func (v *validation) definition(s *SchemaChange) *string {
 // sameDefinition compares what the target holds with what the package wants,
 // both canonicalised and without provenance, so a server's own X-ORIGIN does
 // not read as a difference.
-func sameDefinition(present *string, wanted string) bool {
+//
+// The element is the change's own. It used to be guessed by parsing the text
+// as an attribute type, which an object class passes -- its AUXILIARY and
+// MUST skipped as keywords the attribute grammar does not know -- so two
+// object classes compared by OID and name alone.
+func sameDefinition(element string, present *string, wanted string) bool {
 	if present == nil || wanted == "" {
 		return false
-	}
-	element := ElementAttributeType
-	if _, err := schema.ParseAttributeType(*present); err != nil {
-		element = ElementObjectClass
 	}
 	left, _, err := canonicalDefinition(element, *present)
 	if err != nil {

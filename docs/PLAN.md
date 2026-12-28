@@ -293,6 +293,137 @@ With `recovery: true` on `POST /changeset/apply`, or `?recovery=true` on
 `POST /changes/apply`, the result carries a recovery bundle for the changes that
 were applied. See [RECOVERY.md](RECOVERY.md).
 
+### The check and the write
+
+Checking a baseline and writing the change are two operations, and another
+administrator's write can land between them — typically someone applying a
+plan made from the same state. So the write carries its condition to the
+directory, which evaluates it in the same operation:
+
+- **Where the server advertises the LDAP Assertion control** (RFC 4528,
+  `1.3.6.1.1.12`; OpenLDAP does), the check reads the entry's `entryCSN` in
+  the same read, and the modify, delete or rename is sent exactly as reviewed
+  with a critical assertion `(entryCSN=<that value>)`. Any change to the entry
+  since moves it, and the server refuses the write with `assertionFailed`
+  (122).
+- **Where it does not, or returns no `entryCSN`** (389 Directory Server 3.1.2
+  offers neither), a modify is sent self-checking: each replacement
+  of an attribute whose values the check saw — and each removal of a whole
+  attribute — is preceded, in the same modify, by a deletion of exactly those
+  values. If somebody else has removed or changed any of them, the deletion
+  fails with `noSuchAttribute` and nothing is written. If they are all there,
+  the entry ends exactly as the reviewed change alone would leave it. Since
+  2026-12-28 an **add of values to an attribute that already holds up to 16**
+  is sent the same way: the held values deleted and added back with the new
+  ones, which fails if any of them is gone and otherwise leaves exactly what
+  the add alone would. A **delete** is preceded, right before it, by a modify
+  that deletes every value it can name and adds it straight back (up to 256
+  values, no naming or DN-valued attribute, no secret): it changes nothing
+  but the entry's modification time, and an edit that removed or changed any
+  of those values refuses it with `noSuchAttribute`, so the delete is not
+  sent. Refused for another reason -- a bind that may delete and not modify --
+  it proves nothing and the delete goes as before. A delete or a rename is
+  refused by the directory once the entry is gone or moved (`noSuchObject`),
+  and an add is refused when the entry exists. A delete's baseline binds
+  every user attribute of the entry, so an edit landed after the plan makes
+  it stale at the check.
+
+A write the directory refuses that way is answered as the check before it
+would have been: `409 conflict` with `cause: plan_stale`, nothing applied. An
+assertion failure is stale by definition; for the other refusals the baseline
+is checked once more, and only a baseline that no longer verifies makes the
+refusal stale — the same refusal with the entry unmoved is the directory's own
+error, reported as one. In a changeset, a write refused this way after earlier
+changes have run is reported in its outcome (`failed`, error `conflict`,
+`cause: plan_stale`), with the changes before it applied and the rest not
+attempted; refused at the first change, it is the same `409` as the check.
+
+The LDIF shown is the change the directory makes. The assertion is a
+precondition, not part of the change, and its value is read at apply time. The
+self-checking deletion names the values the baseline already binds, and it is
+only ever added where the result, when it succeeds, is exactly the reviewed
+change's. Neither is in the LDIF or the playbook, which stay the portable,
+reviewable change that can be run elsewhere.
+
+What is still not seen, on a server without the Assertion control:
+
+- a value **added** to a multi-valued attribute whose existing values were
+  left alone, or a value set on an attribute that was empty, between the check
+  and a replacement of that attribute — there is nothing to delete that would
+  fail, so the replacement replaces it, as the reviewed LDIF says. The same
+  goes for an add of values: another add beside it is not seen, though both
+  land and neither overwrites the other;
+- an add of values to an attribute that held none, to one holding more than
+  16, or to a DN-valued attribute (`member`, `uniqueMember`): it goes as
+  planned. A delete and re-add of members would make 389 DS's memberOf plugin
+  rewrite every member entry, a write on entries nobody reviewed; and an add
+  never overwrites a concurrent edit, it only lands beside it;
+- a replacement of an attribute that is part of the entry's name, has
+  options, is a secret, has an equality rule outside the set both servers
+  implement for every value (`caseIgnoreMatch`, `distinguishedNameMatch`,
+  `integerMatch`, `octetStringMatch` and the like; not certificates), or
+  holds more than 256 values — those go out as planned;
+- an edit to an entry landing between the precheck and its **delete**, a
+  round trip apart, or an edit the precheck cannot name: one to a DN-valued
+  or naming attribute, to a secret, to an attribute past the 256 values it
+  names, or one that only adds a value. Measured on the harness 389 DS before
+  2026-12-25, two applies racing a modify against a delete of the same entry
+  both succeeded in 8 of 10 trials; the 2026-12-25 final review measured 7 of
+  10 with the whole-entry baseline. A **rename**'s baseline binds only the
+  entry's existence, and an edit landing between its check and the rename is
+  not seen;
+- an entry of the schema or the configuration, which is never guarded on
+  either kind of server.
+
+Each of these is the window there was before, narrowed to the few
+milliseconds between the check and the write. On a server with the control,
+any change to the entry in that window refuses the write — including one to
+an attribute the change does not depend on, which the check alone would have
+let through. Planning again shows the same change and applies.
+
+A planned delete binds its entry, not the entries below it. Before the first
+change of a set runs, each container the set deletes is searched one level
+down, and every child found there must be one an earlier change in the same
+set deletes or moves away. A child added since the plan refuses the whole set
+as `409 conflict`, `cause: plan_stale`, with nothing written; before this, the
+set deleted the leaves and stopped at the container with
+`notAllowedOnNonLeaf`, half a subtree gone.
+
+That search runs once, and a child can still be added while the set is
+deleting the leaves. So the set looks again as it runs: before it deletes or
+moves a child of a container it deletes later -- before every child up to 32,
+and about 32 times in all past that -- and right before the container's own
+delete. A child that appeared stops the set there: `409 conflict`, `cause:
+plan_stale` when nothing has run yet, or, after some changes have run, a
+`failed` outcome with that cause whose message names the child and the
+container. A container delete the directory still refuses with
+`notAllowedOnNonLeaf` is reported the same way, naming what is below it.
+
+What remains, honestly:
+
+- **The last window.** A child added in the milliseconds between the last
+  look and the container's delete is still caught only by the directory's
+  refusal; the leaves before it are then gone. LDAP has no transaction across
+  entries, and no control makes a child's delete conditional on its parent's
+  state: an assertion is about the entry it is sent with, and adding a child
+  does not move the parent's `entryCSN` on OpenLDAP. Measured on the harness
+  OpenLDAP with 20 leaves and a child added 0 to 18 ms into the apply, two
+  runs of ten trials: 7 to 9 refused before any write, the others stopped
+  after one or two leaves, each naming the new child. Before, 2 of 10 tight races deleted all 20 leaves and
+  stopped with a bare `notAllowedOnNonLeaf`.
+- **Between looks.** Past 32 children a container is looked at about every
+  thirty-second of its children, so up to that many leaves can be deleted
+  after a child appears and before the set stops.
+- **Deeper levels.** A container's looks happen while its own children are
+  deleted; a child added to a grandparent while a deeper container is being
+  emptied is seen when the set reaches the grandparent's children.
+- **A stop is a stop.** What was deleted before it stays deleted. Ask for a
+  recovery bundle with the apply to be able to put it back.
+
+A second change to an entry an earlier change in the same set has already
+written is sent without a guard: it was checked against the entry before the
+set ran, and the set's own write would refuse it.
+
 ---
 
 ## Changes from a change package

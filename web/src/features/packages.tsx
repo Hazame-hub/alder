@@ -1,14 +1,18 @@
 import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { AlertTriangle, ListChecks, Package, Upload } from "lucide-react";
+import { AlertTriangle, FileUp, ListChecks, Package, Upload } from "lucide-react";
 import { api, ApiFailure, unwrap } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { ErrorNote } from "@/components/change-dialog";
 import { DownloadButton } from "@/components/ldif-block";
+import { SignatureDetails } from "@/components/signature-details";
+import { formatInstant } from "@/lib/values";
 import { changeset, useChangeset } from "@/lib/changeset";
 import { safeText } from "@/lib/display";
+import { EmptyState } from "@/components/empty-state";
+import { navigate } from "@/lib/navigate";
 import {
   changeLine,
   orderedItems,
@@ -121,7 +125,6 @@ export function PackagesPanel({ onReviewChangeset }: { onReviewChangeset: () => 
   return (
     <div className="screen-shell mx-auto max-w-6xl space-y-6 p-6">
       <header>
-        <p className="screen-kicker">Portable intent</p>
         <h2 className="text-2xl font-semibold tracking-tight">Change packages</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           A package describes what you mean to change, so the same intent can be carried to another
@@ -160,12 +163,6 @@ export function PackagesPanel({ onReviewChangeset }: { onReviewChangeset: () => 
             e.target.value = "";
           }}
         />
-        {staged.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            The changeset is empty. Stage changes from the editor, an import or a comparison, and they can
-            be exported as a package.
-          </p>
-        ) : null}
         {exportPackage.isError ? <ErrorNote title="The package could not be built" error={exportPackage.error} /> : null}
         {uploadError ? (
           <p className="rounded-md border border-destructive/40 bg-destructive/8 p-3 text-sm text-destructive">
@@ -181,6 +178,28 @@ export function PackagesPanel({ onReviewChangeset }: { onReviewChangeset: () => 
           validating={validate.isPending}
           error={validate.isError ? validate.error : null}
         />
+      ) : staged.length === 0 ? (
+        // Said where the eye lands after the card, not in small print under
+        // it: the export button is disabled, and this is why.
+        <EmptyState
+          icon={<Package />}
+          title="No package open, and nothing staged to make one from"
+          action={
+            <>
+              <Button variant="outline" size="sm" onClick={() => fileInput.current?.click()}>
+                <Upload />
+                Open a package
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => navigate({ view: "import" })}>
+                <FileUp />
+                Stage changes from an import
+              </Button>
+            </>
+          }
+        >
+          Stage changes from an entry, an import or a comparison to export them as a
+          package, or open a package exported from another directory.
+        </EmptyState>
       ) : null}
 
       {validation ? (
@@ -214,7 +233,7 @@ function PackageCard({
         <div>
           <h3 className="font-medium">{safeText(i.title) || "Untitled package"}</h3>
           <p className="font-mono text-xs text-muted-foreground">
-            {safeText(i.packageId)} · created {safeText(i.createdAt)} · {loaded.origin}
+            {safeText(i.packageId)} · created <span title={safeText(i.createdAt)}>{safeText(formatInstant(i.createdAt))}</span> · {loaded.origin}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -226,12 +245,15 @@ function PackageCard({
       </div>
       {i.description ? <p className="text-sm">{safeText(i.description)}</p> : null}
       <div className="flex flex-wrap gap-1 text-sm">
-        <Badge variant="outline">{c.changes} changes</Badge>
+        <Badge variant="outline">
+          {c.changes} {c.changes === 1 ? "change" : "changes"}
+        </Badge>
         <Badge variant="outline">{c.schema} schema</Badge>
         <Badge variant="outline">{c.data} data</Badge>
         {c.destructive > 0 ? <Badge variant="destructive">{c.destructive} destructive</Badge> : null}
         <Badge variant={i.integrity === "verified" ? "success" : "warning"}>checksum {i.integrity}</Badge>
       </div>
+      <SignatureDetails signature={i.signature} />
       {c.omitted > 0 ? (
         <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning-tint-foreground">
           <div className="mb-1 font-medium">

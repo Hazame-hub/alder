@@ -102,14 +102,36 @@ tasks:
     # The seed corpora run as ordinary unit tests; this gives them a short
     # random budget as well, which is where the interesting inputs have always
     # come from.
+    #
+    # This is the one list. CI runs this task rather than a copy of it: the
+    # copy it used to keep had ten targets while this had seven, and a target
+    # left out of a list is how FuzzDefinitionRoundTrip came to fail on its
+    # first random input without anyone seeing it. A new Fuzz function goes
+    # here, and only here; the first command fails the task when one is
+    # missing, so forgetting is caught on the next run rather than never.
     cmds:
-      - go test ./internal/dn -run FuzzParse -fuzz FuzzParse -fuzztime 30s
-      - go test ./internal/filter -run FuzzParse -fuzz FuzzParse -fuzztime 30s
-      - go test ./internal/schema -run FuzzParseObjectClass -fuzz FuzzParseObjectClass -fuzztime 30s
-      - go test ./internal/schema -run FuzzParseAttributeType -fuzz FuzzParseAttributeType -fuzztime 30s
-      - go test ./internal/ldif -run FuzzUnmarshal -fuzz FuzzUnmarshal -fuzztime 30s
-      - go test ./internal/project -run FuzzParseSearch -fuzz FuzzParseSearch -fuzztime 30s
-      - go test ./internal/indexadvice -run FuzzRead -fuzz FuzzRead -fuzztime 30s
+      - |
+        missing=0
+        for file in $(git grep -l -E '^func Fuzz[A-Za-z0-9_]*\(' -- '*_test.go'); do
+          dir="./$(dirname "$file")"
+          for name in $(sed -n -E 's/^func (Fuzz[A-Za-z0-9_]*)\(.*/\1/p' "$file"); do
+            if ! grep -qF -- "go test $dir -run '^\$' -fuzz '^$name\$'" Taskfile.yml; then
+              echo "$name in $dir is not in the fuzz task's list in Taskfile.yml" >&2
+              missing=1
+            fi
+          done
+        done
+        exit "$missing"
+      - go test ./internal/dn -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s
+      - go test ./internal/dn -run '^$' -fuzz '^FuzzKey$' -fuzztime 20s
+      - go test ./internal/filter -run '^$' -fuzz '^FuzzParse$' -fuzztime 30s
+      - go test ./internal/schema -run '^$' -fuzz '^FuzzParseObjectClass$' -fuzztime 30s
+      - go test ./internal/schema -run '^$' -fuzz '^FuzzParseAttributeType$' -fuzztime 30s
+      - go test ./internal/schema -run '^$' -fuzz '^FuzzDefinitionRoundTrip$' -fuzztime 30s
+      - go test ./internal/ldif -run '^$' -fuzz '^FuzzUnmarshal$' -fuzztime 30s
+      - go test ./internal/ldif -run '^$' -fuzz '^FuzzFormat$' -fuzztime 20s
+      - go test ./internal/project -run '^$' -fuzz '^FuzzParseSearch$' -fuzztime 20s
+      - go test ./internal/indexadvice -run '^$' -fuzz '^FuzzRead$' -fuzztime 20s
 
   vet:
     desc: Run go vet
@@ -248,8 +270,11 @@ tasks:
     # Behind a build tag so a plain `go test ./...` needs no Docker. It asserts
     # identical behaviour from one table; there is no per-vendor test file and
     # adding one would defeat the point.
+    #
+    # COVERPROFILE=<file> also records what the suite reached across every
+    # package, not just its own; CI merges that with the unit tests' profile.
     cmds:
-      - go test -tags conformance -count=1 -timeout 300s ./test/conformance/
+      - go test -tags conformance -count=1 -timeout 600s {{if .COVERPROFILE}}-coverpkg=./... -covermode=atomic -coverprofile={{.COVERPROFILE}}{{end}} ./test/conformance/
 
   test:conformance:up:
     desc: Bring the harness up, then run the conformance suite

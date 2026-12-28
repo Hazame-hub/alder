@@ -27,6 +27,13 @@
 // file out; the payload's own checksum still covers its content. The context
 // line means a signature over one kind of document can never be replayed as a
 // signature over another.
+//
+// A version 2 signature also covers its own record: the algorithm, the key
+// id, the signer label and signedAt. Version 1 signed the payload alone, so
+// anyone could edit the label and the time beside a valid signature. Version
+// 1 signatures still verify, because documents signed by earlier releases
+// must keep working, and a verifier reports that their label and time are
+// the file's word only (Signer.MetadataSigned).
 package signing
 
 import (
@@ -44,11 +51,18 @@ import (
 	"time"
 )
 
-// Format and Version identify a signed envelope.
+// Format and Version identify a signed envelope. Version is the highest this
+// build reads and the one it writes: an envelope is version 2 once it holds a
+// version 2 signature, and an envelope signed only by an earlier release
+// stays version 1.
 const (
 	Format  = "alder-signed"
-	Version = 1
+	Version = 2
 )
+
+// SignatureVersion is the version of the signatures this build makes. See
+// signedRecord for what each version covers.
+const SignatureVersion = 2
 
 // Algorithm is the one signature algorithm Alder makes or reads.
 //
@@ -57,9 +71,13 @@ const (
 // get right, and nothing needs one yet.
 const Algorithm = "ed25519"
 
-// context is prefixed to the payload before signing, so a signature is bound
-// to the format and version it was made for.
-const context = "alder-signed/1\n"
+// contextV1 and contextV2 are prefixed to what is signed, so a signature is
+// bound to the format and version it was made for: a version 2 signature
+// relabelled as version 1 (or the other way) no longer matches.
+const (
+	contextV1 = "alder-signed/1\n"
+	contextV2 = "alder-signed/2\n"
+)
 
 // Bounds. An envelope arrives from anywhere.
 const (
@@ -82,11 +100,15 @@ type Signature struct {
 	// whose.
 	KeyID string `json:"keyId"`
 	// Signer is what the person who signed called themselves. It is a label
-	// and nothing is decided by it.
+	// and nothing is decided by it. A version 2 signature covers it.
 	Signer string `json:"signer,omitempty"`
-	// SignedAt is when the signature was made, in RFC 3339. It is part of the
-	// signature's own record and not covered by it.
+	// SignedAt is when the signature was made, in RFC 3339, by the signer's
+	// clock. A version 2 signature covers it.
 	SignedAt string `json:"signedAt,omitempty"`
+	// Version is what the signature covers: absent (version 1, every release
+	// before 1.44) is the payload alone; 2 is the payload and every field of
+	// this record but Value.
+	Version int `json:"version,omitempty"`
 	// Value is the signature, base64.
 	Value string `json:"value"`
 }
@@ -149,6 +171,10 @@ type Signer struct {
 	Signer   string `json:"signer,omitempty"`
 	SignedAt string `json:"signedAt,omitempty"`
 	Trusted  bool   `json:"trusted"`
+	// MetadataSigned is a trusted signature that covers its signer label and
+	// signedAt (version 2). False for a version 1 signature, whose label and
+	// time anyone could have edited, and for one that was not checked.
+	MetadataSigned bool `json:"metadataSigned"`
 }
 
 // KeyID is the identity of a public key: sha256 over its DER encoding, hex.
@@ -175,10 +201,11 @@ func Sign(payload []byte, key ed25519.PrivateKey, signer string, now time.Time) 
 		return nil, fmt.Errorf("%w: the key is not an Ed25519 private key", ErrInvalid)
 	}
 	pub, _ := key.Public().(ed25519.PublicKey)
-	sig := ed25519.Sign(key, signed(payload))
+	s := Signature{Algorithm: Algorithm, KeyID: KeyID(pub), Signer: strings.TrimSpace(signer),
+		SignedAt: now.UTC().Format(time.RFC3339), Version: SignatureVersion}
+	s.Value = base64.StdEncoding.EncodeToString(ed25519.Sign(key, signedRecord(s, payload)))
 	return &Envelope{Format: Format, Version: Version, Payload: append(json.RawMessage(nil), payload...),
-		Signatures: []Signature{{Algorithm: Algorithm, KeyID: KeyID(pub), Signer: strings.TrimSpace(signer),
-			SignedAt: now.UTC().Format(time.RFC3339), Value: base64.StdEncoding.EncodeToString(sig)}}}, nil
+		Signatures: []Signature{s}}, nil
 }
 
 // AddSignature signs a payload that is already in an envelope, so two people
@@ -197,6 +224,9 @@ func AddSignature(e *Envelope, key ed25519.PrivateKey, signer string, now time.T
 		}
 	}
 	e.Signatures = append(e.Signatures, next.Signatures[0])
+	// A version 1 envelope that gains a version 2 signature becomes version
+	// 2; its earlier signatures keep their own version and still verify.
+	e.Version = Version
 	return nil
 }
 
@@ -208,8 +238,33 @@ func AddSignature(e *Envelope, key ed25519.PrivateKey, signer string, now time.T
 // it -- and nothing about a document's meaning lives there. Everything else,
 // including the order of keys and every escape, is signed as it stands.
 func signed(payload []byte) []byte {
+	return compactAfter(contextV1, payload)
+}
+
+// signedRecord is the byte string a signature of s's version covers.
+//
+// Version 1 is signed: the payload alone. Version 2 puts the signature's own
+// record between the context line and the payload: the version, algorithm,
+// key id, signer label and signedAt, each a JSON string on a line of its
+// own. A JSON string holds no raw line break, so no choice of label can move
+// a boundary, and a label or time edited after signing no longer matches.
+func signedRecord(s Signature, payload []byte) []byte {
+	if s.Version < 2 {
+		return signed(payload)
+	}
+	var head bytes.Buffer
+	head.WriteString(contextV2)
+	for _, field := range []string{fmt.Sprint(s.Version), s.Algorithm, s.KeyID, s.Signer, s.SignedAt} {
+		quoted, _ := json.Marshal(field)
+		head.Write(quoted)
+		head.WriteByte('\n')
+	}
+	return compactAfter(head.String(), payload)
+}
+
+func compactAfter(prefix string, payload []byte) []byte {
 	var compact bytes.Buffer
-	compact.WriteString(context)
+	compact.WriteString(prefix)
 	if err := json.Compact(&compact, payload); err != nil {
 		// Only reachable for a payload that is not JSON, which neither Sign
 		// nor Decode admits.
@@ -287,6 +342,14 @@ func Decode(data []byte) (*Envelope, error) {
 		if strings.TrimSpace(s.Value) == "" || strings.TrimSpace(s.KeyID) == "" {
 			return nil, fmt.Errorf("%w: signature %d has no key or no value", ErrInvalid, i+1)
 		}
+		switch {
+		case s.Version > SignatureVersion:
+			return nil, fmt.Errorf("%w: signature %d is version %d", ErrUnsupportedVersion, i+1, s.Version)
+		case s.Version < 0:
+			return nil, fmt.Errorf("%w: signature %d is version %d, which does not exist", ErrInvalid, i+1, s.Version)
+		case s.Version > e.Version:
+			return nil, fmt.Errorf("%w: signature %d is version %d, in an envelope of version %d", ErrInvalid, i+1, s.Version, e.Version)
+		}
 	}
 	return &e, nil
 }
@@ -299,7 +362,6 @@ func Decode(data []byte) (*Envelope, error) {
 // match is invalid whatever the trust list says, and a caller refuses such a
 // document.
 func Verify(e *Envelope, trusted map[string]ed25519.PublicKey) Result {
-	payload := signed(e.Payload)
 	result := Result{Status: Untrusted}
 	anyTrusted := false
 	for i, s := range e.Signatures {
@@ -319,12 +381,13 @@ func Verify(e *Envelope, trusted map[string]ed25519.PublicKey) Result {
 			result.Signers = append(result.Signers, Signer{KeyID: s.KeyID, Signer: s.Signer, SignedAt: s.SignedAt})
 			continue
 		}
-		if !ed25519.Verify(pub, payload, raw) {
+		if !ed25519.Verify(pub, signedRecord(s, e.Payload), raw) {
 			return Result{Status: Invalid,
 				Detail: fmt.Sprintf("signature %d does not match the document: it changed after it was signed, or the key it names is not the key that signed it", i+1)}
 		}
 		anyTrusted = true
-		result.Signers = append(result.Signers, Signer{KeyID: s.KeyID, Signer: s.Signer, SignedAt: s.SignedAt, Trusted: true})
+		result.Signers = append(result.Signers, Signer{KeyID: s.KeyID, Signer: s.Signer, SignedAt: s.SignedAt,
+			Trusted: true, MetadataSigned: s.Version >= 2})
 	}
 	if anyTrusted {
 		result.Status = Verified

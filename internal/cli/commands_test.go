@@ -19,7 +19,8 @@ func TestAWrongCommandLineExitsSevenAndSendsNothing(t *testing.T) {
 		{"diff needs two sides", []string{"diff", "a.json"}},
 		{"only one side is live", []string{"diff", "@live", "@live"}},
 		{"live flags need a live side", []string{"diff", "a.json", "b.json", "--scope", "one"}},
-		{"snapshot needs an output", []string{"snapshot", "--base", "dc=example,dc=test"}},
+		{"snapshot needs an output at a terminal", []string{"snapshot", "--base", "dc=example,dc=test"}},
+		{"replication needs an output at a terminal", []string{"replication"}},
 		{"snapshot needs a base", []string{"snapshot", "--output", "-"}},
 		{"snapshot scope", []string{"snapshot", "--base", "dc=example,dc=test", "--output", "-", "--scope", "everything"}},
 		{"plan needs an input", []string{"plan"}},
@@ -37,7 +38,7 @@ func TestAWrongCommandLineExitsSevenAndSendsNothing(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newStub(t)
-			r := s.run(t, runOpts{}, tc.args...)
+			r := s.run(t, runOpts{stdoutTerminal: true}, tc.args...)
 			expectCode(t, r, ExitUsage)
 			if n := len(s.called("POST /api/v1/session")); n != 0 {
 				t.Errorf("a session was opened for a command line that was wrong")

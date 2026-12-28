@@ -89,6 +89,18 @@ var seedAbsent = map[string][]struct{ dn, key, value string }{
 	},
 }
 
+// riskyLast are settings that have stopped a harness server when changed:
+// turning the audit log on at run time stopped 389 DS 3.1.2, and it would not
+// start again until dse.ldif was edited. They are proved last.
+var riskyLast = map[string]bool{"nsslapd-auditlog-logging-enabled": true}
+
+// answering reports whether the server still answers a read of an entry it
+// answered for a moment ago.
+func answering(t *testing.T, sess directory.Session, entry string) bool {
+	_, err := sess.Read(ctx(t), mustDN(t, entry), []string{"objectClass"})
+	return err == nil
+}
+
 func TestEverySettingAlderOffersToChangeRoundTrips(t *testing.T) {
 	eachServerForSchema(t, func(t *testing.T, s server, sess directory.Session) {
 		if !sess.Capabilities().Config.Readable {
@@ -137,12 +149,20 @@ func TestEverySettingAlderOffersToChangeRoundTrips(t *testing.T) {
 		if len(unproved) > 0 {
 			t.Fatalf("%s: listed as writable and not on the harness, so never proved: %v", s.name, unproved)
 		}
-		sort.Slice(writable, func(i, j int) bool { return writable[i].ID() < writable[j].ID() })
+		sort.Slice(writable, func(i, j int) bool {
+			// The settings that have stopped a server go last, so that if one
+			// does it again every other setting has already been proved.
+			ri, rj := riskyLast[strings.ToLower(writable[i].Key)], riskyLast[strings.ToLower(writable[j].Key)]
+			if ri != rj {
+				return rj
+			}
+			return writable[i].ID() < writable[j].ID()
+		})
 
 		proved := 0
 		for _, setting := range writable {
 			setting := setting
-			t.Run(setting.ID(), func(t *testing.T) {
+			ran := t.Run(setting.ID(), func(t *testing.T) {
 				alt, ok := alternateFor(setting.Key, setting.Values)
 				if !ok {
 					t.Fatalf("no safe alternate value for %s = %v; add one to the table", setting.Key, setting.Values)
@@ -150,7 +170,9 @@ func TestEverySettingAlderOffersToChangeRoundTrips(t *testing.T) {
 				target := mustDN(t, setting.DN)
 				original := setting.Values
 				t.Cleanup(func() {
-					// Put it back directly if anything below failed half way.
+					// Put it back directly if anything below failed half way,
+					// and say so loudly when that is not possible: the harness
+					// is shared, and a setting left changed outlives the run.
 					entry, err := sess.Read(ctx(t), target, []string{setting.Key})
 					if err == nil && sameStrings(entry.GetStrings(setting.Key), original) {
 						return
@@ -159,8 +181,12 @@ func TestEverySettingAlderOffersToChangeRoundTrips(t *testing.T) {
 					for _, v := range original {
 						vals = append(vals, []byte(v))
 					}
-					_ = sess.Apply(ctx(t), directory.ChangeRecord{DN: target, Type: directory.ChangeModify,
-						Mods: []directory.Mod{{Op: directory.ModReplace, Name: setting.Key, Values: vals}}})
+					if err := sess.Apply(ctx(t), directory.ChangeRecord{DN: target, Type: directory.ChangeModify,
+						Mods: []directory.Mod{{Op: directory.ModReplace, Name: setting.Key, Values: vals}}}); err != nil {
+						t.Errorf("%s: could not put %s on %s back to %v: %v. If the server has stopped, set it "+
+							"back in its persisted configuration (dse.ldif, or cn=config's LDIF) before starting it again.",
+							s.name, setting.Key, setting.DN, original, err)
+					}
 				})
 
 				// Change it: a document that wants the alternate value, compared
@@ -187,6 +213,11 @@ func TestEverySettingAlderOffersToChangeRoundTrips(t *testing.T) {
 					t.Fatalf("after restoring, %s holds %v, want %v", setting.Key, got, original)
 				}
 			})
+			if !ran && !answering(t, sess, setting.DN) {
+				t.Fatalf("%s stopped answering after %s; the settings after it were not tried, and "+
+					"that one may still hold its test value: check the server's persisted configuration",
+					s.name, setting.ID())
+			}
 			proved++
 		}
 		t.Logf("%s: %d settings written, read back and restored through Alder", s.name, proved)

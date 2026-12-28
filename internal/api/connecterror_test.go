@@ -91,6 +91,8 @@ func TestAFailedConnectionHasAHeadlineThatNamesTheFailure(t *testing.T) {
 		&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: connection refused")})
 	untrusted := fmt.Errorf("directory: connecting to ldaps://intranet:636: %w",
 		x509.UnknownAuthorityError{})
+	untrustedStartTLS := fmt.Errorf("directory: StartTLS on intranet:389: %w: %w",
+		ldapdriver.ErrCertificateRejected, errors.New("LDAP Result Code 200: TLS handshake failed (tls: failed to verify certificate)"))
 	wrongPassword := fmt.Errorf("directory: bind as cn=admin failed: %w",
 		&ldapdriver.Error{Code: 49, Message: "Invalid Credentials"})
 	locked := fmt.Errorf("directory: bind as cn=admin failed: %w",
@@ -108,6 +110,7 @@ func TestAFailedConnectionHasAHeadlineThatNamesTheFailure(t *testing.T) {
 		{"a wrong password", wrongPassword, connectHeadlineWrongBind, 49, "bind DN"},
 		{"a refused bind", locked, connectHeadlineRefusedBind, 53, "locked"},
 		{"an untrusted certificate", untrusted, connectHeadlineCertificate, 0, "CA certificate"},
+		{"an untrusted certificate over StartTLS", untrustedStartTLS, connectHeadlineCertificate, 0, "CA certificate"},
 		{"plaintext refused", ldapdriver.ErrPlaintextRefused, connectHeadlinePlaintext, 0, "StartTLS"},
 		{"a refused dial", refused, connectHeadlineUnreachable, 0, "port"},
 		// go-ldap's own numbers are not the directory's and are never shown.
@@ -143,5 +146,30 @@ func TestAFailedConnectionHasAHeadlineThatNamesTheFailure(t *testing.T) {
 				t.Errorf("the response repeats the address: %s", res.Body)
 			}
 		})
+	}
+}
+
+// The next step for a connection that went nowhere reads only the request, so
+// it can name a transport chosen against its port without saying anything
+// about the network.
+func TestTheHintNamesATransportChosenAgainstItsPort(t *testing.T) {
+	refused := fmt.Errorf("directory: connecting: %w",
+		&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: connection refused")})
+	cases := []struct {
+		tls  directory.TLSMode
+		port int
+		want string
+	}{
+		{directory.TLSModeLDAPS, 389, "LDAPS was chosen on port 389"},
+		{directory.TLSModeStartTLS, 636, "Port 636 is usually LDAPS"},
+		{directory.TLSModePlaintext, 636, "Port 636 is usually LDAPS"},
+		{directory.TLSModeLDAPS, 10389, "needs StartTLS or Plaintext instead"},
+		{directory.TLSModeStartTLS, 10389, "ldaps is usually port 636"},
+	}
+	for _, tc := range cases {
+		cfg := directory.ConnConfig{Host: "h", Port: tc.port, TLS: tc.tls}
+		if got := connectFailureHint(cfg, refused); !strings.Contains(got, tc.want) {
+			t.Errorf("%s on %d: hint is %q, want it to contain %q", tc.tls, tc.port, got, tc.want)
+		}
 	}
 }

@@ -200,3 +200,43 @@ func TestReconcileKeepsTheDN(t *testing.T) {
 		t.Errorf("the modification is addressed to %q", got.Change.DN.String())
 	}
 }
+
+// 389 DS writes back the superclasses of the classes it was given; OpenLDAP
+// keeps what it was given. A record that lists only its structural class is
+// settled on both once the entry holds that class, whichever superclasses
+// the directory wrote beside it. A class that is really missing, or really
+// extra, is still a change.
+func TestObjectClassesAreComparedWithTheirSuperclasses(t *testing.T) {
+	sch := testSchema(t)
+	cases := []struct {
+		name    string
+		want    []string
+		live    []string
+		changed bool
+	}{
+		{"389 DS added the superclasses", []string{"inetOrgPerson"}, []string{"top", "person", "inetOrgPerson"}, false},
+		{"OpenLDAP kept what it was given", []string{"inetOrgPerson"}, []string{"inetOrgPerson"}, false},
+		{"the record lists the chain, the entry its class", []string{"top", "person", "inetOrgPerson"}, []string{"inetOrgPerson"}, false},
+		{"case is not a class", []string{"INETORGPERSON"}, []string{"inetOrgPerson", "person", "top"}, false},
+		{"a structural class is missing", []string{"inetOrgPerson"}, []string{"top", "person"}, true},
+		{"an extra class on the entry", []string{"inetOrgPerson"}, []string{"top", "person", "inetOrgPerson", "organizationalUnit"}, true},
+		{"a class the schema does not know is compared by name", []string{"inetOrgPerson", "x-unknown"}, []string{"inetOrgPerson", "X-Unknown"}, false},
+		{"a missing unknown class", []string{"inetOrgPerson", "x-unknown"}, []string{"inetOrgPerson"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := addRecord(t, alice, append([]string{"objectClass"}, tc.want...))
+			live := liveEntry(t, alice, append([]string{"objectClass"}, tc.live...))
+			got := Reconcile(rec, live, sch)
+			if got.Changed != tc.changed {
+				t.Errorf("changed = %v, want %v (mods %+v)", got.Changed, tc.changed, got.Change.Mods)
+			}
+		})
+	}
+	// Without a schema nothing is implied, and the values must match.
+	rec := addRecord(t, alice, []string{"objectClass", "inetOrgPerson"})
+	live := liveEntry(t, alice, []string{"objectClass", "top", "person", "inetOrgPerson"})
+	if got := Reconcile(rec, live, nil); !got.Changed {
+		t.Error("without a schema, a different objectClass was called the same")
+	}
+}

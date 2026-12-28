@@ -47,17 +47,35 @@ export const DRIFT: Record<RecoveryDriftState, string> = {
   blocked: "not valid against the schema",
 };
 
+/**
+ * The lock attributes. Operational, so the server reports them as server-owned,
+ * but an administrator writes them -- that is what a lock is -- and saying "the
+ * server maintains this attribute" about one is wrong. The way back from a
+ * lock is Unlock, and the sentence says so.
+ */
+const lockAttributes = new Set(["nsaccountlock", "pwdaccountlockedtime"]);
+
 export function reasonText(reason: RecoveryReason): string {
+  if (reason.code === "server_owned_attribute" && reason.attribute && lockAttributes.has(reason.attribute.toLowerCase())) {
+    // Said the same way on a Lock and on an Unlock review: each is undone
+    // with the other, and neither from a bundle.
+    return `a lock (${safeText(reason.attribute)}) is set with Lock and cleared with Unlock, not from a bundle`;
+  }
   const text = REASON[reason.code] ?? reason.code;
   return reason.attribute ? `${text} (${safeText(reason.attribute)})` : text;
 }
 
-/** One line for an assessment: the label, then why it is not exact. */
+/**
+ * One line for an assessment: the label, then why it is not exact.
+ *
+ * Each reason is said once. A changeset's result gathers the reasons of every
+ * step, and deleting four users gave the same two sentences four times over.
+ */
 export function assessmentLine(assessment: RecoveryAssessment): string {
   const label = RECOVERABILITY[assessment.recoverability] ?? assessment.recoverability;
-  const reasons = assessment.reasons ?? [];
+  const reasons = [...new Set((assessment.reasons ?? []).map(reasonText))];
   if (reasons.length === 0) return label;
-  return `${label}: ${reasons.map(reasonText).join("; ")}`;
+  return `${label}: ${reasons.join("; ")}`;
 }
 
 /**

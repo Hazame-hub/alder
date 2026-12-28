@@ -22,6 +22,27 @@ import (
 // ErrInvalidDefinition reports a definition that cannot be rendered.
 var ErrInvalidDefinition = errors.New("schema: invalid definition")
 
+// unrecognized refuses a definition that carries keywords the parser did not
+// know. It skipped them and whatever followed them, so a definition written
+// from what is left would say less than the one it came from -- and would be
+// sent to a directory as though it were the same. Raw still holds the
+// original, for deleting or replacing it as published.
+func unrecognized(keywords []string) error {
+	if len(keywords) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: it carries %s, which Alder does not understand and cannot write back",
+		ErrInvalidDefinition, strings.Join(quoteAll(keywords), ", "))
+}
+
+func quoteAll(in []string) []string {
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = fmt.Sprintf("%q", s)
+	}
+	return out
+}
+
 // Definition renders the attribute type as an RFC 4512 AttributeTypeDescription.
 //
 // It does not return Raw even when one is present: Raw is what some server
@@ -31,6 +52,9 @@ var ErrInvalidDefinition = errors.New("schema: invalid definition")
 func (a AttributeType) Definition() (string, error) {
 	if err := validOID(a.OID); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrInvalidDefinition, err)
+	}
+	if err := unrecognized(a.Unrecognized); err != nil {
+		return "", err
 	}
 	if len(a.Names) == 0 {
 		return "", fmt.Errorf("%w: an attribute type needs at least one name", ErrInvalidDefinition)
@@ -94,6 +118,9 @@ func (a AttributeType) Definition() (string, error) {
 func (o ObjectClass) Definition() (string, error) {
 	if err := validOID(o.OID); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrInvalidDefinition, err)
+	}
+	if err := unrecognized(o.Unrecognized); err != nil {
+		return "", err
 	}
 	if len(o.Names) == 0 {
 		return "", fmt.Errorf("%w: an object class needs at least one name", ErrInvalidDefinition)

@@ -48,8 +48,12 @@ var viewSpecs = []viewSpec{
 		label:   "Users",
 		desc:    "Entries carrying a person or account class.",
 		anchors: []string{"person", "account", "posixAccount"},
+		// Ranked by how often a directory fills them: an audit found the
+		// telephoneNumber column empty on every row of both test servers,
+		// while uid, cn and mail are on nearly every account, and sn is required
+		// by person.
 		columns: []string{
-			"cn", "uid", "mail", "telephoneNumber", "uidNumber", "title", "sn",
+			"uid", "cn", "mail", "uidNumber", "sn", "displayName",
 		},
 	},
 	{
@@ -61,7 +65,9 @@ var viewSpecs = []viewSpec{
 		anchors: []string{
 			"groupOfNames", "groupOfUniqueNames", "posixGroup", "groupOfURLs",
 		},
-		columns: []string{"cn", "description", "gidNumber", "ou"},
+		// The member count is not an attribute; the web UI counts it from the
+		// membership values and adds it as a column of its own.
+		columns: []string{"cn", "description", "gidNumber"},
 	},
 	{
 		id:      ViewOrganizationalUnits,

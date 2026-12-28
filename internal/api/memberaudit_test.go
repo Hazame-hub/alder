@@ -132,6 +132,23 @@ func (a *auditTree) Search(_ context.Context, req directory.SearchRequest) (*dir
 	if rendered, _ := req.Filter.Render(); rendered == "(objectClass=referral)" {
 		return &directory.SearchResult{Referrals: a.referralObjects[key]}, nil
 	}
+	// A login lookup: the entries whose uid matches, regardless of case, as
+	// uid's equality rule does on both servers.
+	if rendered, _ := req.Filter.Render(); strings.HasPrefix(rendered, "(uid=") && rendered != "(uid=*)" {
+		want := strings.TrimSuffix(strings.TrimPrefix(rendered, "(uid="), ")")
+		var hits []*directory.Entry
+		for _, e := range a.entries {
+			if inScope(e.DN, req.BaseDN, req.Scope) {
+				for _, v := range e.Get("uid") {
+					if strings.EqualFold(string(v), want) {
+						hits = append(hits, e)
+						break
+					}
+				}
+			}
+		}
+		return &directory.SearchResult{Entries: hits}, nil
+	}
 	namesOnly := slices.Contains(req.Attributes, "1.1")
 	var matched []*directory.Entry
 	for _, e := range a.entries {
@@ -210,11 +227,11 @@ func refusalOf(t *testing.T, err error) *auditRefusal {
 
 func TestTheAuditReportsValuesNotFoundAndTheGroupsTheyWouldEmpty(t *testing.T) {
 	tree := newAuditTree(t)
-	tree.add(t, auditPerson("ana"), "top", "person")
+	tree.add(t, auditPerson("ana"), "top", "person").Set("uid", [][]byte{[]byte("ana")})
 	tree.group(t, "mixed", "groupOfNames", "member", auditPerson("ana"), auditPerson("gone"))
 	tree.group(t, "orphan", "groupOfNames", "member", auditPerson("never"))
 	tree.group(t, "unique", "groupOfUniqueNames", "uniqueMember", auditPerson("Never")+"#'0101'B")
-	tree.group(t, "posix", "posixGroup", "memberUid", "ana")
+	tree.group(t, "posix", "posixGroup", "memberUid", "ana", "ghost", "ANA")
 
 	audit := runAudit(t, tree)
 
@@ -233,9 +250,11 @@ func TestTheAuditReportsValuesNotFoundAndTheGroupsTheyWouldEmpty(t *testing.T) {
 		t.Errorf("unique = %+v", unique)
 	}
 	posix := groupNamed(t, audit, "posix")
-	if posix.ClassesRequireMember || len(posix.NotChecked) != 1 || posix.NotChecked[0].Reason != UncheckedNotADn ||
-		posix.Remaining != 1 {
-		t.Errorf("posix = %+v, want memberUid not checked and no required member", posix)
+	// A login is resolved through uid, exactly: ana is held, ghost is held by
+	// nobody, and ANA is not ana to memberUid's caseExactIA5Match.
+	if posix.ClassesRequireMember || len(posix.NotChecked) != 0 || len(posix.NotFound) != 2 ||
+		posix.NotFound[0].Value != "ghost" || posix.NotFound[1].Value != "ANA" || posix.Remaining != 1 {
+		t.Errorf("posix = %+v, want ghost and ANA not found, ana found, no required member", posix)
 	}
 
 	// Few names, so each was read on its own: ana, gone, never.
@@ -511,5 +530,24 @@ func TestTheAuditEndpoint(t *testing.T) {
 	}
 	if body := decode[MemberAudit](t, res); body.Bind != "cn=admin,dc=alder,dc=test" {
 		t.Errorf("bind = %q, want the session's identity", body.Bind)
+	}
+}
+
+// GAP-4: /members follows a memberUid login to the one entry holding it.
+func TestAMemberUidLoginIsExpandedToTheEntryHoldingIt(t *testing.T) {
+	tree := newAuditTree(t)
+	tree.add(t, auditPerson("ana"), "top", "person").Set("uid", [][]byte{[]byte("ana")})
+	tree.group(t, "posix", "posixGroup", "memberUid", "ana", "ghost")
+	group, err := tree.Read(context.Background(), dn.MustParse("cn=posix,ou=groups,"+auditSuffix), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := expandGroup(context.Background(), tree.Read, tree.sch, group, 100, newLoginResolver(tree, tree.sch))
+	if len(got.Members) != 1 || !strings.EqualFold(got.Members[0].Dn, auditPerson("ana")) ||
+		got.Members[0].Through == nil || *got.Members[0].Through != "memberUid" {
+		t.Errorf("members = %+v, want ana through memberUid", got.Members)
+	}
+	if len(got.Unresolvable) != 1 || got.Unresolvable[0] != "memberUid: ghost" {
+		t.Errorf("unresolvable = %v, want the login nobody holds", got.Unresolvable)
 	}
 }

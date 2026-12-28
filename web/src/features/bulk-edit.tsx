@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { Loader2, UserPlus } from "lucide-react";
 import { api, ApiFailure, unwrap } from "@/lib/api";
@@ -30,6 +30,7 @@ import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/misc";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -150,10 +151,44 @@ export function BulkEditDialog({
 
   const parents = [...new Set(dns.map(parentOf))];
 
+  // The dialog opens on the Attribute picker, the first thing to choose. It
+  // used to open on Cancel: the picker appears only once the schema has been
+  // read, so at opening Cancel was the only control there was. Focus moves
+  // to the picker when it appears, once per opening, and only if the reader
+  // has not gone somewhere else meanwhile.
+  const pickerRef = useRef<HTMLButtonElement>(null);
+  const pickerFocused = useRef(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) {
+      pickerFocused.current = false;
+      return;
+    }
+    const picker = pickerRef.current;
+    if (pickerFocused.current || !picker) return;
+    pickerFocused.current = true;
+    const active = document.activeElement;
+    const untouched =
+      !active ||
+      active === document.body ||
+      active.getAttribute("role") === "dialog" ||
+      active === cancelRef.current;
+    if (untouched) picker.focus();
+  });
+
   return (
     <>
       <Dialog open={open} onOpenChange={close}>
-        <DialogContent wide className="max-w-2xl">
+        <DialogContent
+          wide
+          className="max-w-2xl"
+          onOpenAutoFocus={(e) => {
+            if (!pickerRef.current) return;
+            e.preventDefault();
+            pickerFocused.current = true;
+            pickerRef.current.focus();
+          }}
+        >
           <DialogHeader>
             <DialogTitle>Edit an attribute on {entries.length === 1 ? "one entry" : `${entries.length} entries`}</DialogTitle>
             <DialogDescription>
@@ -169,7 +204,7 @@ export function BulkEditDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-sm">
+          <DialogBody className="space-y-4 text-sm">
             {refusal ? (
               <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2">{refusal}</p>
             ) : tooVaried ? (
@@ -195,7 +230,7 @@ export function BulkEditDialog({
                       setValues([""]);
                     }}
                   >
-                    <SelectTrigger aria-label="Attribute">
+                    <SelectTrigger ref={pickerRef} aria-label="Attribute">
                       <SelectValue placeholder="Choose an attribute" />
                     </SelectTrigger>
                     <SelectContent>
@@ -288,7 +323,8 @@ export function BulkEditDialog({
                     <AttributeEditor
                       name={chosen.kind.name}
                       // One field for an add or a removal: see takesOneValue.
-                      kind={takesOneValue(effectiveOp) ? { ...chosen.kind, singleValue: true } : chosen.kind}
+                      kind={chosen.kind}
+                      oneValue={takesOneValue(effectiveOp)}
                       required={false}
                       values={values}
                       onChange={setValues}
@@ -322,13 +358,13 @@ export function BulkEditDialog({
                 ) : null}
               </>
             )}
-          </div>
+          </DialogBody>
 
           <DialogFooter>
             <span className="mr-auto text-xs text-muted-foreground">
               Staged, not applied. The changeset plans every entry and shows the LDIF first.
             </span>
-            <Button variant="outline" onClick={() => close(false)}>
+            <Button ref={cancelRef} variant="outline" onClick={() => close(false)}>
               Cancel
             </Button>
             <Button disabled={!composition?.ok} onClick={stage}>

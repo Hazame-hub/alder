@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui";
 import { ReviewActions } from "@/components/review-actions";
 import { safeText } from "@/lib/display";
+import { blockedText } from "@/lib/diff-labels";
 import {
   filterSchemaItems,
   isChosen,
@@ -389,12 +390,14 @@ function SchemaItemRow({
           </label>
         ) : (
           <p className="mt-1 ml-6 text-xs text-muted-foreground">
-            Removal not offered: <code className="font-mono">{candidate?.blocked}</code>
+            Removal not offered{candidate?.blocked ? `: ${blockedText(candidate.blocked)} ` : "."}
+            {candidate?.blocked ? <code className="font-mono text-[11px]">({candidate.blocked})</code> : null}
           </p>
         )
       ) : candidate?.blocked ? (
         <p className="mt-1 ml-6 text-xs text-muted-foreground">
-          No change offered: <code className="font-mono">{candidate.blocked}</code>
+          No change offered: {blockedText(candidate.blocked)}{" "}
+          <code className="font-mono text-[11px]">({candidate.blocked})</code>
         </p>
       ) : null}
       {destructive && candidate?.impact?.length ? (

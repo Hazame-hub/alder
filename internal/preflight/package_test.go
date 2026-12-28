@@ -361,3 +361,23 @@ func TestVendorMismatchAloneDecidesNothing(t *testing.T) {
 		t.Fatalf("cross vendor %v overall %s\n%s", r.Target.CrossVendor, r.Overall, describe(r))
 	}
 }
+
+// N4 of the 2026-12-25 review: a package that does not record its source is
+// of an unknown product, not of a different one.
+func TestAnUnknownSourceIsNotADifferentProduct(t *testing.T) {
+	for _, tc := range []struct {
+		source, target string
+		want           bool
+	}{
+		{"", "OpenLDAP", false},
+		{"OpenLDAP", "", false},
+		{"", "", false},
+		{"OpenLDAP", "openldap", false},
+		{"OpenLDAP", "389 Project", true},
+	} {
+		got := targetInfo(directory.Capabilities{VendorName: tc.target}, tc.source).CrossVendor
+		if got != tc.want {
+			t.Errorf("source %q, target %q: crossVendor %v, want %v", tc.source, tc.target, got, tc.want)
+		}
+	}
+}

@@ -78,7 +78,7 @@ test("interrupted changeset that never arrived: planned again, then applied", as
   await page.getByRole("button", { name: "Check against the directory" }).click();
   await expect(applyButton(page)).toBeEnabled();
   await applyButton(page).click();
-  await expect(page.getByText("All 1 changes applied.")).toBeVisible();
+  await expect(page.getByText("The change applied.")).toBeVisible();
 
   expect(read(disposable.dn, ["description"])?.description).toEqual([value]);
 });

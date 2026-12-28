@@ -13,7 +13,7 @@
 # person reviewed:
 #
 #   save-plan  on the default branch: saves each environment's plan with
-#              --out, prints it in the job log and keeps it as an artifact.
+#              --output, prints it in the job log and keeps it as an artifact.
 #   apply      manual, one per environment: applies that saved file with
 #              --plan, or refuses it.
 #
@@ -41,7 +41,7 @@
   image: alpine:3.22
   variables:
     # Pin the client. 1.39.0 is the first release with saved plans
-    # (project plan --out, project apply --plan).
+    # (project plan --output, project apply --plan).
     ALDER_VERSION: "1.39.0"
     PROJECT: directory
   before_script:
@@ -64,7 +64,7 @@
     - status=0
     - >
       alder project plan --project "$PROJECT" --env "$ALDER_ENVIRONMENT"
-      --out "saved-plan-$ALDER_ENVIRONMENT.json" --detailed-exitcode || status=$?
+      --output "saved-plan-$ALDER_ENVIRONMENT.json" --detailed-exitcode || status=$?
     - |
       case "$status" in
         0) echo "$ALDER_ENVIRONMENT matches the repository; applying this plan writes nothing." ;;

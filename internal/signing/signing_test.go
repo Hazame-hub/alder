@@ -190,8 +190,8 @@ func TestAHostileEnvelopeIsRefusedRatherThanRead(t *testing.T) {
 		doc string
 		err error
 	}{
-		"an unknown field":           {strings.Replace(good, `"version": 1`, `"version": 1,`+"\n"+`  "trustMe": true`, 1), ErrInvalid},
-		"a version from the future":  {strings.Replace(good, `"version": 1`, `"version": 9`, 1), ErrUnsupportedVersion},
+		"an unknown field":           {strings.Replace(good, `"version": 2`, `"version": 2,`+"\n"+`  "trustMe": true`, 1), ErrInvalid},
+		"a version from the future":  {strings.Replace(good, `"version": 2`, `"version": 9`, 1), ErrUnsupportedVersion},
 		"no signatures":              {`{"format":"alder-signed","version":1,"payload":{"a":1},"signatures":[]}`, ErrInvalid},
 		"a payload that is not JSON": {`{"format":"alder-signed","version":1,"payload":"not a document","signatures":[{"algorithm":"ed25519","keyId":"x","value":"y"}]}`, nil},
 		"a second document":          {good + good, ErrInvalid},

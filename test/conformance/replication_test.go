@@ -154,13 +154,43 @@ func TestASupplierReportsWhatItLastSaidAboutEachLink(t *testing.T) {
 		if !sess.Capabilities().Config.Readable {
 			t.Skip("the configuration tree is not readable")
 		}
-		report := replicationOf(t, s, true)
-		suffix := suffixOf(t, report, suffix)
+		outgoingOf := func(report api.ReplicationReport) (api.ReplicatedSuffix, []api.ReplicationLink) {
+			found := suffixOf(t, report, suffix)
+			outgoing := []api.ReplicationLink{}
+			for _, link := range found.Links {
+				if link.Direction == api.ReplicationOutgoing {
+					outgoing = append(outgoing, link)
+				}
+			}
+			return found, outgoing
+		}
+		// Settled: every link has recorded a successful exchange. Only then
+		// is "the harness is in step, so the last word is a success" true.
+		settled := func(links []api.ReplicationLink) bool {
+			for _, link := range links {
+				if link.State != api.ReplicationStateOK || link.LastUpdate == nil {
+					return false
+				}
+			}
+			return true
+		}
 
-		outgoing := []api.ReplicationLink{}
-		for _, link := range suffix.Links {
-			if link.Direction == api.ReplicationOutgoing {
-				outgoing = append(outgoing, link)
+		report := replicationOf(t, s, true)
+		suffix, outgoing := outgoingOf(report)
+		if s.replicaPort != 0 && len(outgoing) > 0 {
+			// The consumer first catches up, then the supplier records the
+			// session that got it there. Polled for, up to thirty seconds,
+			// rather than a fixed pause: the assertions below are the same,
+			// and are made on the last report read either way.
+			waitInStep(t, sess, connect(t, replicaOf(s), false))
+			deadline := time.Now().Add(30 * time.Second)
+			for {
+				report = replicationOf(t, s, true)
+				suffix, outgoing = outgoingOf(report)
+				if settled(outgoing) || time.Now().After(deadline) {
+					break
+				}
+				time.Sleep(250 * time.Millisecond)
 			}
 		}
 		if len(outgoing) == 0 {

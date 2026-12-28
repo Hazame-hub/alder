@@ -1,0 +1,19 @@
+{
+  "format": "alder-signed",
+  "version": 1,
+  "payload": {
+    "format": "alder-snapshot",
+    "version": 1,
+    "kind": "config",
+    "checksum": "sha256:abc"
+  },
+  "signatures": [
+    {
+      "algorithm": "ed25519",
+      "keyId": "6460ffcd264278d5327ffc0770f24ae9880682f5b51a7de0bc2968215b6f5be8",
+      "signer": "ci",
+      "signedAt": "2026-12-25T00:26:11Z",
+      "value": "JdR8zVzT7n9uYZSYOGgpp4E5swGLfCQY5czDzSrTjQNIV8Lxxnb6Fkgr6kMeD3rX4FXX9SQVIs99vYyu22hbBQ=="
+    }
+  ]
+}

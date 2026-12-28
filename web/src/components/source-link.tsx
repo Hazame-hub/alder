@@ -42,10 +42,13 @@ export function SourceLink() {
           href={sourceUrl}
           target="_blank"
           rel="noreferrer noopener"
+          aria-label={`Source code of Alder ${version} (${license})`}
           className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
-          <Scale className="size-3.5" />
-          <span className="hidden lg:inline">{license}</span>
+          <Scale className="size-3.5" aria-hidden />
+          <span className="hidden 2xl:inline" aria-hidden>
+            {license}
+          </span>
         </a>
       </TooltipTrigger>
       <TooltipContent side="bottom">

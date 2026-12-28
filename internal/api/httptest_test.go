@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -58,6 +59,12 @@ type fakeSession struct {
 	searchErr error
 	readErr   error
 	applyErr  error
+	// onApply, when set, runs before a write is recorded, and its error is
+	// the write's. It is how a test plays somebody else changing the entry
+	// between Alder's check and its write.
+	onApply func(directory.ChangeRecord) error
+	// assertions records the RFC 4528 filter each write carried, "" for none.
+	assertions []string
 
 	// What the server answers for the Get Effective Rights control, for the
 	// sessions whose capabilities say it publishes one.
@@ -99,6 +106,10 @@ type fakeSession struct {
 	// that asks for ten thousand at once has to be given ten thousand at once,
 	// or it looks as frugal as one that asks a page at a time.
 	driverPaging bool
+	// binaryCookies makes the paging cookie bytes that are not text, as
+	// OpenLDAP's are once its counter passes 127, and refuses one that does
+	// not come back byte for byte.
+	binaryCookies bool
 	// searches counts the calls, which is how a test tells one round trip from
 	// several.
 	//
@@ -174,7 +185,12 @@ func (f *fakeSession) Search(ctx context.Context, req directory.SearchRequest) (
 		}
 		start := 0
 		if len(req.Cookie) > 0 {
-			if n, err := strconv.Atoi(string(req.Cookie)); err == nil {
+			if f.binaryCookies {
+				if len(req.Cookie) != 8 || req.Cookie[7] != 0xff {
+					return nil, &ldapdriver.Error{Code: 2, Message: "Protocol Error"}
+				}
+				start = int(binary.LittleEndian.Uint32(req.Cookie[:4]))
+			} else if n, err := strconv.Atoi(string(req.Cookie)); err == nil {
 				start = n
 			}
 		}
@@ -191,11 +207,29 @@ func (f *fakeSession) Search(ctx context.Context, req directory.SearchRequest) (
 		out := &directory.SearchResult{Entries: f.entries[start:end], Referrals: f.referrals}
 		if end < len(f.entries) {
 			out.Cookie = []byte(strconv.Itoa(end))
+			if f.binaryCookies {
+				out.Cookie = make([]byte, 8)
+				binary.LittleEndian.PutUint32(out.Cookie, uint32(end))
+				out.Cookie[7] = 0xff
+			}
 			out.Truncated = true
 		}
 		return out, nil
 	}
 
+	// A one-level search asking for no attributes is the changeset's check
+	// that a container it deletes gained no child; it gets the children of
+	// its base and nothing else. Every other search gets everything, as tests
+	// written before it expect.
+	if req.Scope == directory.ScopeOneLevel && len(req.Attributes) == 1 && req.Attributes[0] == "1.1" {
+		var kids []*directory.Entry
+		for _, e := range f.entries {
+			if e.DN.IsChildOf(req.BaseDN) {
+				kids = append(kids, e)
+			}
+		}
+		return &directory.SearchResult{Entries: kids}, nil
+	}
 	return &directory.SearchResult{Entries: f.entries, Referrals: f.referrals}, nil
 }
 
@@ -208,10 +242,22 @@ func (f *fakeSession) Read(_ context.Context, target dn.DN, _ []string) (*direct
 		if e, ok := f.byDN[strings.ToLower(target.String())]; ok {
 			return e, nil
 		}
+		// The suffix and ou=people stand, as in the harness, so a planned add
+		// under them is not refused for a missing parent by every test that
+		// is about something else.
+		if standingParents[strings.ToLower(target.String())] {
+			e := directory.NewEntry(target)
+			e.Set("objectClass", [][]byte{[]byte("top")})
+			return e, nil
+		}
 		return nil, &ldapdriver.Error{Code: 32, Message: "No Such Object"}
 	}
 	return f.entry, nil
 }
+
+// standingParents are the entries a fakeSession with byDN holds whether or not
+// a test names them.
+var standingParents = map[string]bool{"dc=alder,dc=test": true, "ou=people,dc=alder,dc=test": true}
 
 func (f *fakeSession) VisibilityOf(_ context.Context, target dn.DN, attribute string) (directory.AttributeVisibility, error) {
 	key := strings.ToLower(target.String() + "|" + attribute)
@@ -226,10 +272,22 @@ func (f *fakeSession) SchemaDefinitions(_ context.Context, target string, kind d
 	return f.schemaDefs[strings.ToLower(target)+"|"+string(kind)], nil
 }
 
-func (f *fakeSession) Apply(_ context.Context, ch directory.ChangeRecord) error {
+func (f *fakeSession) Apply(ctx context.Context, ch directory.ChangeRecord) error {
+	return f.ApplyAsserting(ctx, ch, "")
+}
+
+// ApplyAsserting is only reached when the capabilities say the server offers
+// the Assertion control, as with the real driver.
+func (f *fakeSession) ApplyAsserting(_ context.Context, ch directory.ChangeRecord, assertion string) error {
 	if f.applyErr != nil {
 		return f.applyErr
 	}
+	if f.onApply != nil {
+		if err := f.onApply(ch); err != nil {
+			return err
+		}
+	}
+	f.assertions = append(f.assertions, assertion)
 	f.applied = append(f.applied, ch)
 	return nil
 }
@@ -289,7 +347,7 @@ func newRig(t testing.TB, cfg Config, fake *fakeSession) *testRig {
 	s := NewServer(slog.New(slog.DiscardHandler), cfg)
 	t.Cleanup(s.sessions.Close)
 
-	app := fiber.New(fiber.Config{DisableStartupMessage: true})
+	app := fiber.New(fiber.Config{DisableStartupMessage: true, ErrorHandler: ErrorHandler(s.logger)})
 	s.Register(app)
 
 	sess, err := s.sessions.Add(fake, directory.ConnConfig{

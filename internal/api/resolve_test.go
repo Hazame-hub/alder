@@ -99,7 +99,7 @@ func TestABareNameResolvesToASearch(t *testing.T) {
 		t.Fatalf("got %v, want one search", kinds(got))
 	}
 	f := *got[0].Filter
-	for _, want := range []string{"cn=*platform*", "uid=*platform*", "mail=*platform*"} {
+	for _, want := range []string{"cn=*platform*", "uid=*platform*", "mail=*platform*", "ou=*platform*", "displayName=*platform*"} {
 		if !strings.Contains(f, want) {
 			t.Errorf("the filter does not look in %q: %s", want, f)
 		}

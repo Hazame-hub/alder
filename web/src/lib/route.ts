@@ -44,6 +44,25 @@ const views: AppView[] = [
   "preflight",
 ];
 
+/**
+ * What each destination is called, for the screen's heading and the jump
+ * palette's "Go to" commands, so the two cannot name a page differently.
+ */
+export const viewTitles: Record<AppView, string> = {
+  overview: "Overview",
+  browse: "Directory",
+  users: "Users",
+  groups: "Groups",
+  organizationalUnits: "Organizational units",
+  search: "Search",
+  schema: "Schema",
+  changeset: "Changeset",
+  import: "Import",
+  snapshots: "Snapshots & drift",
+  packages: "Packages",
+  preflight: "Preflight",
+};
+
 export type SearchScope = "base" | "one" | "sub";
 
 export type AppSearch = {

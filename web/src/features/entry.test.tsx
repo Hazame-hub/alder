@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { driftedAttributes, groupAttributes } from "./entry";
-import type { EntryAttribute } from "@/lib/api";
+import { contextualActions, driftedAttributes, groupAttributes } from "./entry";
+import type { EntryAttribute, EntryView } from "@/lib/api";
 
 // Where each attribute is filed in the viewer.
 //
@@ -130,5 +130,52 @@ describe("what counts as the entry having changed underneath", () => {
   it("says nothing when nothing moved", () => {
     const same = { cn: ["Alice"] };
     expect(driftedAttributes(same, { cn: ["Alice"] }, same, OPERATIONAL)).toEqual([]);
+  });
+});
+
+// Which actions sit in the bar rather than in "More": what the entry is
+// usually opened for, and never more than fits beside Edit and Delete.
+
+describe("the actions an entry shows in its bar", () => {
+  const entry = (over: Partial<EntryView>): EntryView => ({
+    dn: "cn=x,dc=alder,dc=test",
+    attributes: [],
+    ...over,
+  });
+  const shown = (e: EntryView, password = true) =>
+    Object.entries(contextualActions(e, password))
+      .filter(([, on]) => on)
+      .map(([name]) => name)
+      .sort();
+
+  it("offers members on a group", () => {
+    expect(shown(entry({ objectClasses: ["groupOfNames"], membershipAttributes: ["member"] }))).toEqual([
+      "addMember",
+      "members",
+    ]);
+  });
+
+  it("offers a password and the groups that name it on an account", () => {
+    expect(shown(entry({ objectClasses: ["top", "inetOrgPerson"] }))).toEqual(["password", "referencedBy"]);
+  });
+
+  it("leaves the password out where the server cannot set one", () => {
+    expect(shown(entry({ objectClasses: ["inetOrgPerson"] }), false)).toEqual(["referencedBy"]);
+  });
+
+  it("offers a child under a container", () => {
+    expect(shown(entry({ objectClasses: ["organizationalUnit"] }))).toEqual(["child"]);
+    expect(shown(entry({ objectClasses: ["device"], hasChildren: true }))).toEqual(["child"]);
+  });
+
+  it("offers nothing extra on an entry that is none of these", () => {
+    expect(shown(entry({ objectClasses: ["device"] }))).toEqual([]);
+  });
+
+  it("never offers more than three", () => {
+    for (const classes of [["groupOfNames", "person"], ["organizationalUnit", "inetOrgPerson"]]) {
+      const n = shown(entry({ objectClasses: classes, membershipAttributes: ["member"], hasChildren: true })).length;
+      expect(n).toBeLessThanOrEqual(3);
+    }
   });
 });

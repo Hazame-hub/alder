@@ -139,3 +139,68 @@ func TestAReplaceIsNotARemoval(t *testing.T) {
 		t.Errorf("data change: %+v", p.Items[0].Problem)
 	}
 }
+
+// BUG-10 of the 2026-12-24 review: an add redefining a core OID, reusing a
+// core name, or taking an object class's OID for an attribute type was
+// planned as an ordinary modify.
+func TestAnAddThatCollidesWithADefinedOIDOrNameIsAConflict(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mod  directory.Mod
+		want string
+	}{
+		"a core OID again": {defMod(directory.ModAdd, "attributeTypes",
+			"( 2.5.4.3 NAME 'alderCn' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )"), "2.5.4.3 (cn)"},
+		"a core name again": {defMod(directory.ModAdd, "attributeTypes",
+			"( 1.3.6.1.4.1.99999.1.9 NAME 'cn' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )"), "cn"},
+		"a class's OID for an attribute": {defMod(directory.ModAdd, "attributeTypes",
+			"( 1.3.6.1.4.1.99999.2.1 NAME 'alderOther' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )"), "1.3.6.1.4.1.99999.2.1 (alderEmployee)"},
+	} {
+		p := check(t, schemaItem(t, tc.mod))
+		it := p.Items[0]
+		if it.Action != ActionConflict || it.Problem == nil || it.Problem.Code != ProblemDefinitionExists ||
+			it.Problem.Attribute != tc.want || p.Counts.Conflict != 1 {
+			t.Errorf("%s: %s %+v, want definition_exists naming %q", name, it.Action, it.Problem, tc.want)
+		}
+	}
+
+	// A replacement deletes the old value and adds the new one: not a collision.
+	replace := schemaItem(t,
+		defMod(directory.ModDelete, "attributeTypes", "( 1.3.6.1.4.1.99999.1.1 NAME 'alderTeam' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )"),
+		defMod(directory.ModAdd, "attributeTypes", "( 1.3.6.1.4.1.99999.1.1 NAME 'alderTeam' DESC 'x' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )"))
+	if p := check(t, replace); p.Items[0].Action != ActionModify {
+		t.Errorf("a replacement: %s %+v", p.Items[0].Action, p.Items[0].Problem)
+	}
+	// Nor is a new definition, or one the same set added and another adds again.
+	fresh := defMod(directory.ModAdd, "attributeTypes", "( 1.3.6.1.4.1.99999.1.8 NAME 'alderFresh' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )")
+	if p := check(t, schemaItem(t, fresh)); p.Items[0].Action != ActionModify {
+		t.Errorf("a new definition: %s %+v", p.Items[0].Action, p.Items[0].Problem)
+	}
+	if p := check(t, schemaItem(t, fresh), schemaItem(t, fresh)); p.Items[1].Action != ActionConflict {
+		t.Errorf("the same definition added twice in a set: %s", p.Items[1].Action)
+	}
+}
+
+// Where the change is written to the subschema subentry itself, an add with
+// the same OID and names is how a definition is replaced in place, and goes
+// through. Written to a configuration entry, the same add redefines what
+// another entry already defines: the review's own repro.
+func TestASameNamedAddIsAReplacementOnlyInTheSubschemaEntry(t *testing.T) {
+	def := defMod(directory.ModAdd, "attributeTypes", "( 2.5.4.3 NAME 'cn' SYNTAX 1.3.6.1.4.1.1466.115.121.1.15 )")
+	if p := check(t, schemaItem(t, def)); p.Items[0].Action != ActionModify {
+		t.Errorf("in the subschema entry: %s %+v", p.Items[0].Action, p.Items[0].Problem)
+	}
+	config := mustParse(t, "cn={4}alder,cn=schema,cn=config")
+	item := Item{DN: config, Action: ActionModify, Baseline: "token",
+		Record: directory.ChangeRecord{DN: config, Type: directory.ChangeModify, Mods: []directory.Mod{
+			{Op: directory.ModAdd, Name: "olcAttributeTypes", Values: def.Values}}}}
+	p := Plan{Items: []Item{item}, Counts: Counts{Examined: 1, Modify: 1}}
+	CheckSchemaDependencies(&p, liveSchema(t), func(target dn.DN, attribute string) (directory.SchemaDefKind, bool) {
+		if target.Key() == config.Key() && strings.EqualFold(attribute, "olcAttributeTypes") {
+			return directory.SchemaDefAttributeType, true
+		}
+		return "", false
+	})
+	if it := p.Items[0]; it.Action != ActionConflict || it.Problem == nil || it.Problem.Code != ProblemDefinitionExists {
+		t.Errorf("in a configuration entry: %s %+v, want definition_exists", it.Action, it.Problem)
+	}
+}

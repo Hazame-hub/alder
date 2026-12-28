@@ -20,6 +20,7 @@ export type Toast = {
 };
 
 const lifetimeMs = 6000;
+const actionLifetimeMs = 20000;
 let toasts: Toast[] = [];
 let next = 1;
 const listeners = new Set<() => void>();
@@ -34,7 +35,9 @@ export const toast = {
     // At most three at once: an apply of many changes says so once, not N times.
     toasts = [...toasts.slice(-2), { tone: "success", ...t, id }];
     emit();
-    setTimeout(() => toast.dismiss(id), lifetimeMs);
+    // A toast with something to do stays long enough to do it: Undo that
+    // vanishes while the reader is still finding it is no Undo.
+    setTimeout(() => toast.dismiss(id), t.action ? actionLifetimeMs : lifetimeMs);
     return id;
   },
   dismiss(id: number) {

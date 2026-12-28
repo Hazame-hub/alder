@@ -7,6 +7,7 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -25,8 +26,11 @@ func (r *remote) refusal(ctx context.Context, what string, res *http.Response, b
 	var apiErr apiclient.Error
 	if isJSON(res.Header) && json.Unmarshal(body, &apiErr) == nil && apiErr.Error != "" {
 		e := &ExitError{Code: ExitFailed, Server: compactJSON(body), Message: describeAPIError(what, apiErr)}
-		if planNoLongerHolds(apiErr) {
+		switch {
+		case planNoLongerHolds(apiErr):
 			e.Code = ExitStale
+		case malformedInput(apiErr):
+			e.Code = ExitUsage
 		}
 		return e
 	}
@@ -42,11 +46,40 @@ func (r *remote) refusal(ctx context.Context, what string, res *http.Response, b
 	return failf("unexpected_response", "Alder answered %s with HTTP %d and no error description", what, res.StatusCode)
 }
 
+// malformedInput is a refusal of what the command was given -- a DN, a
+// filter, an LDIF, snapshot, package or recovery document that does not
+// parse -- rather than of what the directory holds. It exits 7, as a wrong
+// command line does: the fix is in what was typed or named, and running the
+// command again unchanged gives the same answer. Nothing was written.
+//
+// A document that parses but fails its checksum, or comes from a newer
+// format, is not here: the file is well formed, and something else is wrong.
+func malformedInput(e apiclient.Error) bool {
+	switch e.Error {
+	case apiclient.ErrorErrorBadRequest, apiclient.ErrorErrorLdifModeMismatch,
+		apiclient.ErrorErrorSnapshotInvalid, apiclient.ErrorErrorPackageInvalid,
+		apiclient.ErrorErrorRecoveryInvalid:
+		return true
+	}
+	return false
+}
+
 func planNoLongerHolds(e apiclient.Error) bool {
 	if e.Error == apiclient.ErrorErrorPlanMismatch {
 		return true
 	}
 	return e.Error == apiclient.ErrorErrorConflict && e.Cause != nil && *e.Cause == apiclient.ErrorCausePlanStale
+}
+
+// cliHint says a server's next step in the client's words. The server's hints
+// are written for the connection screen; where one names a control there,
+// the flag that does the same is named instead.
+func cliHint(hint string) string {
+	if strings.Contains(hint, "under Certificate options") {
+		return "Give the CA certificate that issued it with --ca-file, or with --server-name " +
+			"a server name the certificate covers."
+	}
+	return hint
 }
 
 func describeAPIError(what string, e apiclient.Error) string {
@@ -65,7 +98,7 @@ func describeAPIError(what string, e apiclient.Error) string {
 		writef(&b, "\n  %s", safe(*e.Detail))
 	}
 	if e.Hint != nil && *e.Hint != "" {
-		writef(&b, "\n  %s", safe(*e.Hint))
+		writef(&b, "\n  %s", safe(cliHint(*e.Hint)))
 	}
 	if e.Affected != nil {
 		for i, a := range *e.Affected {
@@ -86,6 +119,20 @@ func transportFailure(ctx context.Context, what string, err error) *ExitError {
 		return failf("interrupted", "interrupted while %s", what)
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return failf("timeout", "gave up while %s: --timeout elapsed", what)
+	}
+	if connectionRefused(err) {
+		// Nothing listens there: the commonest cause is that no alder serve
+		// was started, which the dial error does not say.
+		var urlErr *url.Error
+		where := ""
+		if errors.As(err, &urlErr) {
+			if u, parseErr := url.Parse(urlErr.URL); parseErr == nil {
+				where = " at " + u.Scheme + "://" + u.Host
+			}
+		}
+		return failf("unreachable", "could not reach Alder while %s: nothing is listening%s.\n"+
+			"  Is alder serve running there? The client works through one: start it, or point --api-url (ALDER_API_URL) at it.",
+			what, where)
 	}
 	return failf("unreachable", "could not reach Alder while %s: %v", what, err)
 }

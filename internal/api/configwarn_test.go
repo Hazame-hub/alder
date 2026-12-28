@@ -83,6 +83,14 @@ func TestConfigWarnings(t *testing.T) {
 			want:   []string{"listens for connections", "server's console"},
 		},
 		{
+			// Turning it on stopped 389 DS 3.1.2, which would not start again
+			// until dse.ldif was edited by hand.
+			name:   "turning the audit log on says what it has done to a server",
+			record: modify(t, "cn=config", "nsslapd-auditlog-logging-enabled", directory.ModReplace),
+			caps:   capsWithConfig(""),
+			want:   []string{"nsslapd-auditlog-logging-enabled", "dse.ldif", "server's console"},
+		},
+		{
 			name:   "changing the suffix is called out",
 			record: modify(t, "olcDatabase={1}mdb,cn=config", "olcSuffix", directory.ModReplace),
 			caps:   capsWithConfig(""),

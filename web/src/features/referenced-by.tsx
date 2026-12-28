@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -18,6 +19,7 @@ import {
 import { ChangeDialog, ErrorNote } from "@/components/change-dialog";
 import { rdnOf } from "@/lib/values";
 import { safeText } from "@/lib/display";
+import { ActionTrigger } from "@/components/action-menu";
 
 /**
  * What names this entry, and by which attribute.
@@ -54,15 +56,13 @@ export function ReferencedByButton({
 
   return (
     <>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => setOpen(true)}
+      <ActionTrigger
+        icon={<Link2 />}
+        onSelect={() => setOpen(true)}
         title="Find every entry that names this one"
       >
-        <Link2 />
         Referenced by
-      </Button>
+      </ActionTrigger>
       {open ? (
         <ReferencedByDialog
           dn={dn}
@@ -136,7 +136,7 @@ function ReferencedByDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+          <DialogBody className="space-y-3">
             {query.isPending ? (
               <p className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
                 <Loader2 className="size-4 animate-spin" />
@@ -258,7 +258,7 @@ function ReferencedByDialog({
                 ) : null}
               </>
             ) : null}
-          </div>
+          </DialogBody>
 
           <DialogFooter>
             {onSearch ? (

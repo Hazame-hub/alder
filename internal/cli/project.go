@@ -18,7 +18,7 @@ import (
 func projectCmd(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "project",
-		Short: "Check, plan, apply and format an Alder project: a directory's intended state, kept in a repository",
+		Short: "Start, check, plan, apply and format an Alder project: a directory's intended state, kept in a repository",
 		Long: "An Alder project is an alder.yaml naming the subtrees a repository is\n" +
 			"responsible for, the LDIF files that describe them, and the environments the\n" +
 			"project is planned against. See docs/PROJECT.md.\n\n" +
@@ -26,7 +26,7 @@ func projectCmd(env *Env) *cobra.Command {
 			"deleted, and nothing about a project is stored anywhere: every plan is made\n" +
 			"against the directory as it is.",
 	}
-	cmd.AddCommand(projectValidateCmd(env), projectPlanCmd(env), projectApplyCmd(env), projectFmtCmd(env), projectSearchCmd(env))
+	cmd.AddCommand(projectInitCmd(env), projectValidateCmd(env), projectPlanCmd(env), projectApplyCmd(env), projectFmtCmd(env), projectSearchCmd(env))
 	return cmd
 }
 
@@ -78,33 +78,80 @@ func projectValidateCmd(env *Env) *cobra.Command {
 			"number found is said.\n\n" +
 			"Every problem is listed, not only the first. The schema is not checked: it\n" +
 			"belongs to a directory, which is what alder project plan is for.\n\n" +
+			"--json writes {\"valid\": true, \"file\", \"entries\", \"managed\", \"environments\",\n" +
+			"\"searches\", \"rebase\"}; a project that is not valid writes the error\n" +
+			"document, with every problem under \"problems\" as {file, line, message}.\n\n" +
 			"Exit status: 0 valid, 3 not valid, 7 usage, 8 a file could not be read.",
 		Args: argsBetween(0, 0, "no arguments; name the project with --project"),
 	}, func(_ context.Context, _ []string) error {
-		p, err := loadProject(env, o.path)
-		if err != nil {
-			return err
-		}
-		writef(env.Stdout, "%s: valid. %s in %s; environments: %s\n",
-			safe(p.File), plural(p.Entries(), "entry", "entries"),
-			plural(len(p.Managed), "managed subtree", "managed subtrees"),
-			safe(strings.Join(p.EnvironmentNames(), ", ")))
-		if len(p.Searches) > 0 {
-			writef(env.Stdout, "  %s: %s\n", plural(len(p.Searches), "saved search", "saved searches"),
-				safe(strings.Join(p.SearchNames(), ", ")))
-		}
-		// Said here too, so a review of the project sees which environments
-		// will not hold the names the files are written with.
-		for _, name := range p.EnvironmentNames() {
-			if from, to, ok := p.Rebasing(name); ok {
-				writef(env.Stdout, "  environment %s: suffix %s -> %s\n", safe(name), safe(from.String()), safe(to.String()))
-			}
-		}
-		return nil
+		return runProjectValidate(env, o)
 	})
 	o.registerPath(cmd)
-	envflags.Exclude(cmd.Flags(), "project")
+	cmd.Flags().BoolVar(&o.json, "json", false, "write JSON to standard output")
+	envflags.Exclude(cmd.Flags(), "project", "json")
 	return cmd
+}
+
+// validation is project validate --json: what the project holds, or, as the
+// error document, every problem with it.
+type validation struct {
+	Valid        bool              `json:"valid"`
+	File         string            `json:"file"`
+	Entries      int               `json:"entries"`
+	Managed      []string          `json:"managed"`
+	Environments []string          `json:"environments"`
+	Searches     []string          `json:"searches"`
+	Rebase       []validatedRebase `json:"rebase,omitempty"`
+}
+
+type validatedRebase struct {
+	Environment string `json:"environment"`
+	From        string `json:"from"`
+	To          string `json:"to"`
+}
+
+func runProjectValidate(env *Env, o projectOptions) (err error) {
+	defer func() { err = asJSON(env, o.json, err) }()
+	p, err := loadProject(env, o.path)
+	if err != nil {
+		return err
+	}
+	if o.json {
+		v := validation{Valid: true, File: p.File, Entries: p.Entries(), Managed: []string{},
+			Environments: p.EnvironmentNames(), Searches: append([]string{}, p.SearchNames()...)}
+		for _, st := range p.Managed {
+			v.Managed = append(v.Managed, st.Base.String())
+		}
+		for _, name := range p.EnvironmentNames() {
+			if from, to, ok := p.Rebasing(name); ok {
+				v.Rebase = append(v.Rebase, validatedRebase{Environment: name, From: from.String(), To: to.String()})
+			}
+		}
+		doc, err := json.Marshal(v)
+		if err != nil {
+			return failf("output", "cannot encode the result: %v", err)
+		}
+		if err := writeDocument(env.Stdout, doc); err != nil {
+			return failf("output", "cannot write to standard output: %v", err)
+		}
+		return nil
+	}
+	writef(env.Stdout, "%s: valid. %s in %s; environments: %s\n",
+		safe(p.File), plural(p.Entries(), "entry", "entries"),
+		plural(len(p.Managed), "managed subtree", "managed subtrees"),
+		safe(strings.Join(p.EnvironmentNames(), ", ")))
+	if len(p.Searches) > 0 {
+		writef(env.Stdout, "  %s: %s\n", plural(len(p.Searches), "saved search", "saved searches"),
+			safe(strings.Join(p.SearchNames(), ", ")))
+	}
+	// Said here too, so a review of the project sees which environments
+	// will not hold the names the files are written with.
+	for _, name := range p.EnvironmentNames() {
+		if from, to, ok := p.Rebasing(name); ok {
+			writef(env.Stdout, "  environment %s: suffix %s -> %s\n", safe(name), safe(from.String()), safe(to.String()))
+		}
+	}
+	return nil
 }
 
 func projectPlanCmd(env *Env) *cobra.Command {
@@ -156,6 +203,7 @@ func projectPlanCmd(env *Env) *cobra.Command {
 	f.BoolVar(&o.force, "force", false, "replace --output if it already exists")
 	f.DurationVar(&o.timeout, "timeout", 10*time.Minute, "give up on the whole command after this long; 0 waits indefinitely")
 	envflags.Exclude(f, "project", "env", "json", "summary", "output", "out", "force")
+	_ = cmd.RegisterFlagCompletionFunc("env", projectEnvironments)
 	registerDetailedExitcode(cmd, &o.detailedExitcode)
 	return cmd
 }
@@ -220,6 +268,7 @@ func projectApplyCmd(env *Env) *cobra.Command {
 	f.BoolVar(&o.summary, "summary", false, "print the counts and not each change")
 	f.DurationVar(&o.timeout, "timeout", 10*time.Minute, "give up on the whole command after this long; 0 waits indefinitely")
 	envflags.Exclude(f, "project", "env", "yes", "recovery-out", "force", "plan", "trusted-keys", "min-signers", "json", "summary")
+	_ = cmd.RegisterFlagCompletionFunc("env", projectEnvironments)
 	return cmd
 }
 
@@ -280,13 +329,6 @@ func runProjectApply(ctx context.Context, env *Env, o projectOptions) (err error
 			return err
 		}
 	}
-	// Refused before connecting: a run that will not be allowed to apply has
-	// no business opening a session on production to find that out.
-	if !o.yes && !env.Interactive() {
-		return &ExitError{Code: ExitNotConfirmed, Local: "confirmation_required",
-			Message: "not applied: there is no terminal to ask for confirmation, and --yes was not given. " +
-				"Review with alder project plan, then run apply with --yes"}
-	}
 	if saved != nil {
 		return applySaved(ctx, env, p, saved, o, conn, &envelope)
 	}
@@ -336,6 +378,8 @@ func runProjectApply(ctx context.Context, env *Env, o projectOptions) (err error
 		yes:         o.yes,
 		recoveryOut: o.recoveryOut,
 		force:       o.force,
+		canAsk:      env.Interactive(),
+		review:      "Review with alder project plan, then run apply with --yes.",
 	}, out, &envelope)
 }
 
@@ -518,13 +562,29 @@ func loadProjectWith(env *Env, path string, load func(string) (*project.Project,
 		// terminal -- or by the CI log, where a line of its own can be a
 		// workflow command. So the whole line goes through safe, newlines
 		// included.
+		//
+		// A YAML library's error is one headline and an indented line per
+		// field; those breaks print as breaks, not as a literal \x0a (see
+		// problemLines).
 		for _, problem := range invalid.Problems {
-			writef(env.Stderr, "%s\n", safe(problem.String()))
+			writef(env.Stderr, "%s\n", problemLines(problem.String()))
+		}
+		// The problems are listed just above; the last line counts them
+		// rather than repeating the one there was.
+		message := "the project is not valid: " + plural(len(invalid.Problems), "problem, listed above", "problems, listed above")
+		if strings.HasSuffix(invalid.Error(), " problems") && !strings.HasSuffix(invalid.Error(), fmt.Sprintf(" %d problems", len(invalid.Problems))) {
+			message = safe(invalid.Error()) + "; the first are listed above"
+		}
+		problems := make([]problemDoc, 0, len(invalid.Problems))
+		for _, problem := range invalid.Problems {
+			problems = append(problems, problemDoc{File: problem.File, Line: problem.Line, Message: problem.Message})
 		}
 		return nil, &ExitError{
-			Code:    ExitNotApplicable,
-			Local:   "project_invalid",
-			Message: safe(invalid.Error()),
+			Code:            ExitNotApplicable,
+			Local:           "project_invalid",
+			Message:         message,
+			DocumentMessage: "the project is not valid: " + plural(len(problems), "problem", "problems") + ", under problems",
+			Problems:        problems,
 		}
 	case errors.As(err, &tooLarge):
 		// The server would refuse its document; said before anything is
@@ -593,7 +653,7 @@ func applySaved(ctx context.Context, env *Env, p *project.Project, saved *savedP
 		envelope.Plan = compactJSON(raw)
 		renderPlan(out, plan, !o.summary)
 		return &ExitError{Code: ExitStale, Local: "saved_plan_stale",
-			Message: fmt.Sprintf("not applied: the plan saved in %s no longer holds: %s. Nothing was written; plan again and review",
+			Message: fmt.Sprintf("not applied: the plan saved in %s no longer holds: %s. Nothing was written; plan again and review.",
 				safe(o.plan), why)}
 	}
 	return applyReviewed(ctx, env, r, plan, raw, saved.Changes, applySettings{
@@ -602,5 +662,7 @@ func applySaved(ctx context.Context, env *Env, p *project.Project, saved *savedP
 		yes:         o.yes,
 		recoveryOut: o.recoveryOut,
 		force:       o.force,
+		canAsk:      env.Interactive(),
+		review:      "Review with alder project plan, then run apply with --yes.",
 	}, out, envelope)
 }

@@ -104,7 +104,7 @@ func TestSigningNeedsNoServer(t *testing.T) {
 	if err := json.Unmarshal(signed, &envelope); err != nil {
 		t.Fatalf("%v:\n%s", err, signed)
 	}
-	if envelope.Format != "alder-signed" || envelope.Version != 1 || len(envelope.Signatures) != 1 {
+	if envelope.Format != "alder-signed" || envelope.Version != 2 || len(envelope.Signatures) != 1 {
 		t.Fatalf("envelope: %+v", envelope)
 	}
 	if envelope.Signatures[0].Algorithm != "ed25519" || envelope.Signatures[0].Signer != "alice" {
@@ -212,7 +212,7 @@ func TestTwoPeopleCanSignOneDocument(t *testing.T) {
 	expectCode(t, newStub(t).run(t, runOpts{noConnection: true}, "sign", doc, "--key", first, "--signer", "alice", "--output", once), ExitOK)
 	r := newStub(t).run(t, runOpts{noConnection: true}, "sign", once, "--key", second, "--signer", "bob", "--output", twice)
 	expectCode(t, r, ExitOK)
-	if !strings.Contains(r.stderr, "2 signature(s)") {
+	if !strings.Contains(r.stderr, "2 signatures on the document") {
 		t.Errorf("stderr: %s", r.stderr)
 	}
 
@@ -242,4 +242,118 @@ func TestSigningRefusesWhatIsNotADocument(t *testing.T) {
 	doc := writeTemp(t, dir, "snapshot.json", signableDoc)
 	expectCode(t, newStub(t).run(t, runOpts{noConnection: true}, "sign", doc, "--key", missing,
 		"--output", filepath.Join(dir, "out.json")), ExitFailed)
+}
+
+// A document signed by 1.43 still verifies; the report marks its label and
+// time as not signed, and --require-signed-labels refuses it.
+func TestVerifyMarksAnOlderSignaturesLabelAsNotSigned(t *testing.T) {
+	doc, pub := "../signing/testdata/v1.signed.json", "../signing/testdata/v1.pub.pem"
+	r := newStub(t).run(t, runOpts{noConnection: true}, "verify", doc, "--trusted-keys", pub)
+	expectCode(t, r, ExitOK)
+	if !strings.Contains(r.stderr, "label and time not signed") {
+		t.Errorf("the older signature's label is not marked:\n%s", r.stderr)
+	}
+	r = newStub(t).run(t, runOpts{noConnection: true}, "verify", doc, "--trusted-keys", pub, "--require-signed-labels")
+	expectCode(t, r, ExitNotApplicable)
+	if !strings.Contains(r.stderr, "--require-signed-labels") {
+		t.Errorf("stderr: %s", r.stderr)
+	}
+	r = newStub(t).run(t, runOpts{noConnection: true}, "verify", doc)
+	expectCode(t, r, ExitNotApplicable)
+	if !strings.Contains(r.stderr, "no --trusted-keys was given") {
+		t.Errorf("verify without keys does not say none were given:\n%s", r.stderr)
+	}
+
+	// A signature made now covers its label: editing it is caught.
+	dir := t.TempDir()
+	key := filepath.Join(dir, "k.pem")
+	expectCode(t, newStub(t).run(t, runOpts{noConnection: true}, "key", "generate", "--output", key), ExitOK)
+	signedFile := filepath.Join(dir, "s.json")
+	expectCode(t, newStub(t).run(t, runOpts{noConnection: true}, "sign", "../signing/testdata/v1.signed.json",
+		"--key", key, "--signer", "ci2", "--output", signedFile), ExitOK)
+	data, err := os.ReadFile(signedFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := filepath.Join(dir, "edited.json")
+	if err := os.WriteFile(edited, []byte(strings.Replace(string(data), `"ci2"`, `"cx2"`, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r = newStub(t).run(t, runOpts{noConnection: true}, "verify", edited, "--trusted-keys", filepath.Join(dir, "k.pub.pem"))
+	expectCode(t, r, ExitFailed)
+}
+
+// sign takes -o, writes to a pipe without it, and needs -o at a terminal.
+func TestSignOutputFollowsTheTerminal(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "k.pem")
+	expectCode(t, newStub(t).run(t, runOpts{noConnection: true}, "key", "generate", "-o", key), ExitOK)
+	doc := writeTemp(t, dir, "doc.json", `{"format":"alder-snapshot","version":1}`)
+	r := newStub(t).run(t, runOpts{noConnection: true}, "sign", doc, "--key", key)
+	expectCode(t, r, ExitOK)
+	if !strings.Contains(r.stdout, `"alder-signed"`) {
+		t.Errorf("stdout is not the signed document:\n%s", r.stdout)
+	}
+	r = newStub(t).run(t, runOpts{noConnection: true, stdoutTerminal: true}, "sign", doc, "--key", key)
+	expectCode(t, r, ExitUsage)
+	out := filepath.Join(dir, "s.json")
+	expectCode(t, newStub(t).run(t, runOpts{noConnection: true, stdoutTerminal: true}, "sign", doc, "--key", key, "-o", out), ExitOK)
+}
+
+// verify --min-signers is apply --plan's two-person rule, asked offline: a CI
+// step can check that two reviewers signed before anything is applied.
+func TestVerifyMinSignersCountsDistinctTrustedKeys(t *testing.T) {
+	dir := t.TempDir()
+	first, firstPub := generateKey(t, dir, "first")
+	second, secondPub := generateKey(t, dir, "second")
+	doc := writeTemp(t, dir, "package.json", signableDoc)
+	once := filepath.Join(dir, "once.json")
+	twice := filepath.Join(dir, "twice.json")
+	expectCode(t, newStub(t).run(t, runOpts{noConnection: true}, "sign", doc, "--key", first, "--output", once), ExitOK)
+	expectCode(t, newStub(t).run(t, runOpts{noConnection: true}, "sign", once, "--key", second, "--output", twice), ExitOK)
+	verify := func(args ...string) result {
+		return newStub(t).run(t, runOpts{noConnection: true}, append([]string{"verify"}, args...)...)
+	}
+
+	expectCode(t, verify(twice, "--trusted-keys", firstPub, "--trusted-keys", secondPub, "--min-signers", "2"), ExitOK)
+
+	r := verify(once, "--trusted-keys", firstPub, "--trusted-keys", secondPub, "--min-signers", "2")
+	expectCode(t, r, ExitNotApplicable)
+	if !strings.Contains(r.stderr, "signed by 1 key --trusted-keys names, and --min-signers asks for 2") {
+		t.Errorf("stderr: %s", r.stderr)
+	}
+	j := verify(once, "--trusted-keys", firstPub, "--trusted-keys", secondPub, "--min-signers", "2", "--json")
+	expectCode(t, j, ExitNotApplicable)
+	if !strings.Contains(j.stdout, `"detail": "signed by 1 key`) {
+		t.Errorf("--json does not say why: %s", j.stdout)
+	}
+
+	// One key named twice is still one reviewer.
+	expectCode(t, verify(twice, "--trusted-keys", firstPub, "--trusted-keys", firstPub, "--min-signers", "2"), ExitUsage)
+	expectCode(t, verify(twice, "--min-signers", "2"), ExitUsage)
+	expectCode(t, verify(twice, "--trusted-keys", firstPub, "--min-signers", "-1"), ExitUsage)
+}
+
+// p-6: a refusal is said once, not as a report line and again as the error.
+func TestVerifySaysARefusalOnce(t *testing.T) {
+	dir := t.TempDir()
+	_, public := generateKey(t, dir, "mine")
+	doc := writeTemp(t, dir, "snapshot.json", signableDoc)
+	r := newStub(t).run(t, runOpts{noConnection: true}, "verify", doc, "--trusted-keys", public)
+	expectCode(t, r, ExitNotApplicable)
+	if n := strings.Count(r.stderr, "carries no signature"); n != 1 {
+		t.Errorf("said %d times:\n%s", n, r.stderr)
+	}
+}
+
+// p-7: key show names the mix-up, not trust and PEM block types.
+func TestKeyShowSaysAPrivateKeyIsThePrivateHalf(t *testing.T) {
+	dir := t.TempDir()
+	private, _ := generateKey(t, dir, "mine")
+	r := newStub(t).run(t, runOpts{noConnection: true}, "key", "show", private)
+	expectCode(t, r, ExitFailed)
+	if strings.Contains(r.stderr, "trusted key") || strings.Contains(r.stderr, "PEM block") ||
+		!strings.Contains(r.stderr, "private key") {
+		t.Errorf("stderr: %s", r.stderr)
+	}
 }

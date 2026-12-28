@@ -101,6 +101,11 @@ type Report struct {
 	// which includes a lock it does not recognise -- a change invented for
 	// one of those would be a change nobody asked for.
 	Unlock *Unlock `json:"unlock,omitempty"`
+	// Lock is the change that would lock an account that is not locked, where
+	// the server would enforce it. LockUnavailable says why there is none,
+	// when the account is not locked and none is offered.
+	Lock            *Lock  `json:"lock,omitempty"`
+	LockUnavailable string `json:"lockUnavailable,omitempty"`
 }
 
 // Disclaimer is what this report is and is not, in one sentence, so the API,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { JumpButton } from "./app";
+import { ConnectionPill, JumpButton } from "./app";
 
 // The header is where an audit went looking for a way to search and found
 // nothing, then discovered Ctrl+K by guessing. What is checked here is that
@@ -31,5 +31,36 @@ describe("reaching the jump palette without knowing it exists", () => {
 
   it("renders it as a <kbd>, not as ordinary text", () => {
     expect(header()).toContain("<kbd");
+  });
+});
+
+// The connection, in one pill: which server, as whom, and how safely.
+
+describe("the connection pill", () => {
+  const pill = (over: object) =>
+    textOf(
+      renderToStaticMarkup(
+        <ConnectionPill
+          info={{ connected: true, host: "ldap.example", port: 636, bindDn: "cn=admin", tls: "ldaps", verified: true, ...over }}
+        />,
+      ),
+    );
+
+  it("names the server and the bind DN", () => {
+    expect(pill({})).toContain("ldap.example:636");
+    expect(pill({})).toContain("cn=admin");
+  });
+
+  it("says unencrypted for plaintext, not unverified TLS", () => {
+    expect(pill({ tls: "plaintext", verified: false })).toContain("unencrypted");
+    expect(pill({ tls: "plaintext", verified: false })).not.toContain("unverified");
+  });
+
+  it("says when the certificate was not verified", () => {
+    expect(pill({ verified: false })).toContain("unverified TLS");
+  });
+
+  it("says anonymous for an anonymous bind", () => {
+    expect(pill({ bindDn: undefined })).toContain("anonymous");
   });
 });

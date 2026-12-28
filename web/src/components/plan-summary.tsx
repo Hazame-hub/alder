@@ -40,7 +40,7 @@ const LOOK: Record<
   add: {
     label: "Add",
     icon: CirclePlus,
-    className: "text-emerald-600 dark:text-emerald-400",
+    className: "text-success-tint-foreground",
   },
   modify: {
     label: "Modify",
@@ -75,21 +75,31 @@ const LOOK: Record<
 const PROBLEM: Record<PlanProblemCode, string> = {
   entry_missing: "the entry it needs does not exist",
   entry_exists: "the entry already exists",
-  has_children: "the entry has children",
+  has_children:
+    "the entry has children that nothing earlier in the set deletes",
   rename_target_exists: "the new name is already taken",
-  parent_missing: "the entry it would move under does not exist",
+  parent_missing:
+    "the entry it would go under does not exist, and nothing earlier in the set creates it",
+  depends_on_earlier:
+    "an earlier change moves an entry above it; apply up to that change, then plan this one again",
   expected_state_differs:
     "the entry is no longer as the change expects: the directory has changed since the change was made",
   dependency_required:
     "a schema definition it names would not be defined when it runs",
   referenced_by_schema:
     "the schema would still refer to the definition it removes",
+  definition_exists:
+    "the schema already defines that OID or name, and the change does not replace it",
   object_class_undefined: "an object class is not defined by the schema",
   attribute_undefined: "an attribute is not defined by the schema",
   attribute_not_permitted: "no object class on the entry permits the attribute",
   single_value_violation:
     "a single-valued attribute would hold more than one value",
   missing_required_attribute: "a required attribute is missing",
+  empty_value:
+    "an attribute would hold an empty value its syntax does not allow",
+  invalid_dn_value: "a value that has to be a DN is not one",
+  invalid_integer_value: "a value that has to be a whole number is not one",
 };
 
 function plural(n: number, one: string, many = `${one}s`) {

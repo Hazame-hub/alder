@@ -18,6 +18,8 @@ import { ErrorNote } from "@/components/change-dialog";
 import { AlderMark } from "@/components/mark";
 import * as recent from "@/lib/recent-connection";
 import { safeText } from "@/lib/display";
+import { cn } from "@/lib/utils";
+import { dnProblem } from "@/lib/rename";
 
 type Tls = "ldaps" | "starttls" | "plaintext";
 
@@ -84,6 +86,9 @@ export function ConnectScreen({ onConnected }: { onConnected: (s: SessionInfo) =
   };
 
   const [saved, setSaved] = useState(() => recent.listSaved());
+  const [bindDnChecked, setBindDnChecked] = useState(false);
+  const bindDnIssue = bindDn.trim() === "" ? null : dnProblem(bindDn.trim());
+  const showBindDnIssue = bindDnChecked && bindDnIssue !== null;
 
   const connect = useMutation<SessionInfo, ApiFailure>({
     mutationFn: async () =>
@@ -113,8 +118,10 @@ export function ConnectScreen({ onConnected }: { onConnected: (s: SessionInfo) =
       onConnected(info);
     },
     // A refused password is retyped, so the cursor goes where the fix is.
+    // A bind DN the server could not parse is fixed in its own field.
     onError: (error) => {
       if (error.ldapCode === 49) document.getElementById("password")?.focus();
+      else if (/bind DN is not/i.test(error.message)) document.getElementById("binddn")?.focus();
     },
   });
 
@@ -124,7 +131,8 @@ export function ConnectScreen({ onConnected }: { onConnected: (s: SessionInfo) =
   };
 
   return (
-    <div className="connect-screen grid min-h-full place-items-center p-6">
+    // The page's one landmark, so nothing on it sits outside one.
+    <main className="connect-screen grid min-h-full place-items-center p-6">
       <div className="screen-shell w-full max-w-xl">
         <div className="mb-6 flex items-center gap-3">
           <AlderMark className="size-9" />
@@ -142,6 +150,13 @@ export function ConnectScreen({ onConnected }: { onConnected: (s: SessionInfo) =
           className="space-y-4 rounded-lg border border-border bg-card p-5 shadow-sm"
           onSubmit={(e) => {
             e.preventDefault();
+            // A user name typed where a DN goes is caught here, beside the
+            // field, rather than coming back as the DN parser's own words.
+            if (bindDnIssue) {
+              setBindDnChecked(true);
+              document.getElementById("binddn")?.focus();
+              return;
+            }
             connect.mutate();
           }}
         >
@@ -192,9 +207,10 @@ export function ConnectScreen({ onConnected }: { onConnected: (s: SessionInfo) =
                 {/* One flex item, so the flag wraps with the sentence instead of
                     standing as a column of its own. */}
                 <span>
-                  Your bind password will cross the network in the clear. Alder
-                  refuses this unless it was started with{" "}
-                  <code className="font-mono">--i-know-this-is-insecure</code>.
+                  Your bind password will cross the network in the clear. This
+                  works only on an Alder started with{" "}
+                  <code className="font-mono">--i-know-this-is-insecure</code>; any
+                  other refuses the connection and says so.
                 </span>
               </p>
             ) : null}
@@ -208,10 +224,18 @@ export function ConnectScreen({ onConnected }: { onConnected: (s: SessionInfo) =
               placeholder="cn=admin,dc=example,dc=test"
               className="font-dn"
               autoComplete="username"
+              aria-invalid={showBindDnIssue ? true : undefined}
+              aria-describedby="binddn-hint"
               onChange={(e) => setBindDn(e.target.value)}
+              onBlur={() => setBindDnChecked(bindDn.trim() !== "")}
             />
-            <p className="text-xs text-muted-foreground">
-              Leave empty to bind anonymously.
+            <p
+              id="binddn-hint"
+              className={cn("text-xs", showBindDnIssue ? "text-destructive" : "text-muted-foreground")}
+            >
+              {showBindDnIssue
+                ? `Not a DN: ${bindDnIssue} Give the full DN of the account, such as cn=admin,dc=example,dc=org, not a user name.`
+                : "Leave empty to bind anonymously."}
             </p>
           </div>
 
@@ -380,7 +404,7 @@ export function ConnectScreen({ onConnected }: { onConnected: (s: SessionInfo) =
           </p>
         )}
       </div>
-    </div>
+    </main>
   );
 }
 

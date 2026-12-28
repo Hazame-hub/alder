@@ -3,6 +3,7 @@ import { Check, Copy, Download } from "lucide-react";
 import { Button, type ButtonProps } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { safeText } from "@/lib/display";
+import { ScrollPre } from "@/components/scroll-pre";
 
 /**
  * LdifBlock renders an LDIF document with light syntax colouring.
@@ -17,8 +18,11 @@ export function LdifBlock({
   className,
   filename,
   language = "ldif",
+  label,
 }: {
   text: string;
+  /** What the block holds, for the tab stop it gains when it scrolls. */
+  label?: string;
   className?: string;
   filename?: string;
   language?: "ldif" | "yaml" | "shell";
@@ -29,13 +33,16 @@ export function LdifBlock({
         <CopyButton text={text} />
         {filename ? <DownloadButton text={text} filename={filename} /> : null}
       </div>
-      <pre className="max-h-[55vh] overflow-auto rounded-md border border-border bg-muted/40 p-3 pr-20 font-mono text-[12.5px] leading-relaxed">
+      <ScrollPre
+        label={label ?? `${language === "yaml" ? "Ansible" : language === "shell" ? "Command" : "LDIF"}, scrollable`}
+        className="max-h-[55vh] overflow-auto rounded-md border border-border bg-muted/40 p-3 pr-20 font-mono text-[12.5px] leading-relaxed"
+      >
         <code>
           {text.split("\n").map((line, i) => (
             <LdifLine key={i} line={safeText(line)} language={language} />
           ))}
         </code>
-      </pre>
+      </ScrollPre>
     </div>
   );
 }

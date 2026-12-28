@@ -292,3 +292,72 @@ func TestASearchThatFailsMidStreamDoesNotLookComplete(t *testing.T) {
 		t.Error("the abandoned document still claims a truncation, which reads as a short answer")
 	}
 }
+
+// A paging cookie is bytes, not text. Carried as a JSON string, OpenLDAP's
+// counter cookie lost every byte above 0x7f and the next page failed with a
+// protocol error; carried as base64url it comes back exactly.
+func TestABinaryPagingCookieRoundTrips(t *testing.T) {
+	rig := newRig(t, Config{}, &fakeSession{
+		caps: defaultCaps(), sch: testSchema(t),
+		entries: bulkExportEntries(t, 30), pageSize: 10, binaryCookies: true,
+	})
+
+	seen := 0
+	var cookie *string
+	for range 5 {
+		body := strings.TrimSuffix(searchBody(10, 10), "}")
+		if cookie != nil {
+			body += fmt.Sprintf(`,"cookie":%q`, *cookie)
+		}
+		out := decode[SearchResponse](t, postSearch(t, rig, body+"}"))
+		seen += len(out.Entries)
+		cookie = out.Cookie
+		if cookie == nil {
+			break
+		}
+	}
+	if seen != 30 {
+		t.Errorf("%d entries across the pages, want 30", seen)
+	}
+
+	bad := strings.TrimSuffix(searchBody(10, 10), "}") + `,"cookie":"not base64!"}`
+	res := rig.do(t, http.MethodPost, "/api/v1/search", strings.NewReader(bad))
+	if res.Status != http.StatusBadRequest {
+		t.Errorf("a cookie Alder did not issue: %d, want 400", res.Status)
+	}
+}
+
+// NEW-F3: a continuation is refused with 409 when it is sent a second time, or
+// with a search it was not issued for, before its cookie reaches the server.
+// 389 DS answered both by misapplying the cookie: the page after the one asked
+// for, or a page of another listing.
+func TestAContinuationIsRefusedOnReplayOrAnotherSearch(t *testing.T) {
+	rig := newRig(t, Config{}, &fakeSession{
+		caps: defaultCaps(), sch: testSchema(t),
+		entries: bulkExportEntries(t, 30), pageSize: 10,
+	})
+	with := func(body, cookie string) string {
+		return strings.TrimSuffix(body, "}") + fmt.Sprintf(`,"cookie":%q}`, cookie)
+	}
+	first := decode[SearchResponse](t, postSearch(t, rig, searchBody(10, 10)))
+	if first.Cookie == nil {
+		t.Fatal("the first page carries no continuation")
+	}
+	other := strings.Replace(searchBody(10, 10), `(objectClass=*)`, `(cn=*)`, 1)
+	if other == searchBody(10, 10) {
+		t.Fatal("the test's other search is the same search")
+	}
+	res := rig.do(t, http.MethodPost, "/api/v1/search", strings.NewReader(with(other, *first.Cookie)))
+	if res.Status != http.StatusConflict || !strings.Contains(res.Body, "another listing") {
+		t.Fatalf("a continuation sent with another filter: %d %s, want 409", res.Status, res.Body)
+	}
+
+	second := decode[SearchResponse](t, postSearch(t, rig, with(searchBody(10, 10), *first.Cookie)))
+	if len(second.Entries) != 10 {
+		t.Fatalf("the second page holds %d entries", len(second.Entries))
+	}
+	res = rig.do(t, http.MethodPost, "/api/v1/search", strings.NewReader(with(searchBody(10, 10), *first.Cookie)))
+	if res.Status != http.StatusConflict || !strings.Contains(res.Body, "already been used") {
+		t.Fatalf("a continuation sent twice: %d %s, want 409", res.Status, res.Body)
+	}
+}

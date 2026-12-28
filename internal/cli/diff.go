@@ -162,7 +162,7 @@ func runDiff(ctx context.Context, env *Env, conn *connection, o diffOptions, fla
 		// of the request itself.
 		trimmed := bytes.TrimSpace(data)
 		if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
-			return failf("snapshot_not_json", "%s is not a JSON document, so it is not an Alder snapshot", name)
+			return malformedf("snapshot_not_json", "%s is not a JSON document, so it is not an Alder snapshot", name)
 		}
 		sides[i] = diffSide{name: name, raw: trimmed}
 	}
@@ -384,8 +384,9 @@ func stageSelected(env *Env, d apiclient.Diff, body []byte, o diffOptions) error
 	}, nil); err != nil {
 		return err
 	}
-	writef(env.Stderr, "Wrote %d change request(s) for %d selected difference(s) to %s.\n"+
-		"Review them with: alder plan --changes %s\n", len(changes), len(indexes), o.changesOut, o.changesOut)
+	writef(env.Stderr, "Wrote %s for %s to %s.\n"+
+		"Review them with: alder plan --changes %s\n", plural(len(changes), "change request", "change requests"),
+		plural(len(indexes), "selected difference", "selected differences"), o.changesOut, o.changesOut)
 	return nil
 }
 

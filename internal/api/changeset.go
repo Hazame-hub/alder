@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/go-ldap/ldap/v3"
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/hazame-hub/alder/internal/ansible"
@@ -108,9 +109,33 @@ func (s *Server) ApplyChangeset(c *fiber.Ctx) error {
 			"affected", len(*refusal.Affected))
 		return c.Status(status).JSON(refusal)
 	}
+	// A planned delete binds its entry, not its children: a child added
+	// since the plan would stop the set at its container, after the leaves
+	// below it were gone. Checked here, before anything runs, like a baseline.
+	moved, watch, movedErr := containersMoved(ctx, sess.Conn, records, reads)
+	if movedErr != nil {
+		return s.fail(c, movedErr)
+	}
+	if len(moved) > 0 {
+		refusal := staleRefusal(moved)
+		refusal.Detail = ptr(fmt.Sprintf("%s this set deletes now %s children it does not delete, "+
+			"added after the plan, starting with change %d (%s). Deleting the rest would leave the "+
+			"subtree half gone. Plan again to see what these changes would do now.",
+			plural(len(moved), "entry", "entries"), pick(len(moved) == 1, "has", "have"),
+			moved[0].Index+1, moved[0].Dn))
+		s.logger.InfoContext(c.UserContext(), "changeset refused before anything ran",
+			"reason", "children_added", "changes", len(records), "affected", len(moved))
+		return c.Status(fiber.StatusConflict).JSON(refusal)
+	}
 
 	result := ChangesetResult{Outcomes: make([]ChangesetOutcome, 0, len(records))}
 	failed := -1
+	// The entries changes in this run have already written. A later change to
+	// one of them was checked against the entry before the run, so its guard
+	// names a state the run itself has since moved on from; it is sent
+	// unguarded, covered by the check alone, rather than refused by its own
+	// set.
+	written := map[string]bool{}
 
 	for i, record := range records {
 		// Everything after a failure is reported as not applied rather than
@@ -134,8 +159,67 @@ func (s *Server) ApplyChangeset(c *fiber.Ctx) error {
 		// The state recovery is derived from is read before the change runs,
 		// never after: an entry read once the change has been applied describes
 		// the change, not what it replaced.
+		// A subtree the set is deleting is looked at again as the run goes:
+		// a child added from elsewhere since the check before the run stops
+		// the set here, before it deletes more of the subtree.
+		appeared, watchErr := watch.before(ctx, sess.Conn, i, record)
+		if watchErr != nil {
+			s.logger.WarnContext(c.UserContext(), "changeset could not re-check a container it deletes",
+				"error", watchErr.Error(), "at", i)
+		}
+		if appeared != nil {
+			if result.AppliedCount == 0 {
+				s.logger.InfoContext(c.UserContext(), "changeset refused at its first write: a container gained a child",
+					"changes", len(records))
+				return c.Status(fiber.StatusConflict).JSON(appearedRefusal(i, record, appeared))
+			}
+			failed = i
+			result.Outcomes = append(result.Outcomes, ChangesetOutcome{
+				Index:   i,
+				Dn:      record.DN.String(),
+				Applied: false,
+				State:   ptr(ChangesetOutcomeStateFailed),
+				Summary: ptr(record.Summary()),
+				Error:   ptr(appearedOutcome(i, record, appeared)),
+			})
+			continue
+		}
+
 		pre := recorder.before(ctx, record, reads[i])
-		if applyErr := sess.Conn.Apply(ctx, record); applyErr != nil {
+		verified := reads[i]
+		if writtenAbove(written, record.DN) {
+			verified = nil
+		}
+		if applyErr := applyVerified(ctx, sess.Conn, record, verified); applyErr != nil {
+			stale := !errors.Is(applyErr, directory.ErrWriteOutcomeUnknown) &&
+				s.staleAtWrite(ctx, sess, body.Changes[i], record, verified, applyErr)
+			// The race the looks did not catch: the container's delete met a
+			// child that arrived after the last one. Said as what it is.
+			if !stale && record.Type == directory.ChangeDelete && isNotAllowedOnNonLeaf(applyErr) {
+				if got := watch.appearedBelow(ctx, sess.Conn, record.DN); got != nil && reads[i] != nil {
+					if result.AppliedCount == 0 {
+						return c.Status(fiber.StatusConflict).JSON(appearedRefusal(i, record, got))
+					}
+					failed = i
+					result.Outcomes = append(result.Outcomes, ChangesetOutcome{
+						Index:   i,
+						Dn:      record.DN.String(),
+						Applied: false,
+						State:   ptr(ChangesetOutcomeStateFailed),
+						Summary: ptr(record.Summary()),
+						Error:   ptr(appearedOutcome(i, record, got)),
+					})
+					continue
+				}
+			}
+			if stale && i == 0 {
+				// Nothing has run, so this is the answer the check before the
+				// first change gives, and a client handles it the same way.
+				s.logger.InfoContext(c.UserContext(), "changeset refused at its first write: the entry moved after its check",
+					"changes", len(records))
+				return c.Status(fiber.StatusConflict).JSON(
+					staleRefusal([]ErrorAffected{{Index: 0, Dn: record.DN.String()}}))
+			}
 			failed = i
 			// "failed" is a claim, and there is one case where Alder cannot
 			// support it: the connection died with the change in flight, so
@@ -145,15 +229,34 @@ func (s *Server) ApplyChangeset(c *fiber.Ctx) error {
 			if errors.Is(applyErr, directory.ErrWriteOutcomeUnknown) {
 				state = ChangesetOutcomeStateUnknown
 			}
+			outcomeErr := errorBody(applyErr, record, sess.Conn.Capabilities())
+			if stale {
+				// Not staleRefusal: its "nothing was applied" is false here,
+				// because the changes before this one were.
+				outcomeErr = Error{
+					Error: ErrorErrorConflict,
+					Cause: ptr(ErrorCausePlanStale),
+					Message: "This entry was changed by somebody else after Alder checked it, " +
+						"so this change was not applied.",
+					Detail: ptr(fmt.Sprintf("The directory refused change %d (%s) in the same operation "+
+						"as the write. The changes before it were applied. Plan again to see what this "+
+						"one and the rest would do now.", i+1, record.DN)),
+					Affected: &[]ErrorAffected{{Index: i, Dn: record.DN.String()}},
+				}
+			}
 			result.Outcomes = append(result.Outcomes, ChangesetOutcome{
 				Index:   i,
 				Dn:      record.DN.String(),
 				Applied: false,
 				State:   ptr(state),
 				Summary: ptr(record.Summary()),
-				Error:   ptr(errorBody(applyErr, record, sess.Conn.Capabilities())),
+				Error:   ptr(outcomeErr),
 			})
 			continue
+		}
+		written[foldDN(record.DN)] = true
+		if target, err := record.Target(); err == nil {
+			written[foldDN(target)] = true
 		}
 		recorder.after(ctx, i, record, pre)
 		result.Outcomes = append(result.Outcomes, ChangesetOutcome{
@@ -382,6 +485,20 @@ func changesetWarnings(records []directory.ChangeRecord) []string {
 
 func foldDN(d dn.DN) string { return strings.ToLower(d.String()) }
 
+// writtenAbove reports whether a change earlier in the run wrote target or an
+// entry above it.
+func writtenAbove(written map[string]bool, target dn.DN) bool {
+	if len(written) == 0 {
+		return false
+	}
+	for d := target; !d.IsEmpty(); d = d.Parent() {
+		if written[foldDN(d)] {
+			return true
+		}
+	}
+	return false
+}
+
 func joinInts(ns []int) string {
 	parts := make([]string, len(ns))
 	for i, n := range ns {
@@ -424,6 +541,9 @@ func errorBody(err error, record directory.ChangeRecord, caps directory.Capabili
 			code := int(ldapErr.Code)
 			body.LdapCode = &code
 		}
+		if ldapErr.Diagnostic != "" {
+			body.ServerMessage = ptr(ldapErr.Diagnostic)
+		}
 		if hint := ldapHint(ldapErr.Code, record, caps); hint != "" {
 			body.Hint = &hint
 		}
@@ -435,4 +555,50 @@ func errorBody(err error, record directory.ChangeRecord, caps directory.Capabili
 		}
 	}
 	return body
+}
+
+// appearedOutcome is the outcome of a change a set stopped at because a
+// container it deletes gained a child while it ran. The changes before it
+// were applied, so it is not staleRefusal, whose "nothing was applied" would
+// be false.
+func appearedOutcome(i int, record directory.ChangeRecord, a *subtreeAppeared) Error {
+	return Error{
+		Error: ErrorErrorConflict,
+		Cause: ptr(ErrorCausePlanStale),
+		Message: fmt.Sprintf("Somebody added %s below %s while this set was deleting it, so the set "+
+			"stopped here.", a.names(), a.container),
+		Detail: ptr(fmt.Sprintf("Change %d (%s) and the changes after it were not applied; the changes "+
+			"before it were. What is left of the subtree holds the new %s. Plan again to see what "+
+			"deleting the rest would do now.", i+1, record.DN, pick(len(a.children) == 1, "entry", "entries"))),
+		Affected: &[]ErrorAffected{{Index: i, Dn: record.DN.String()}},
+	}
+}
+
+// appearedRefusal is the same, met before anything was applied.
+func appearedRefusal(i int, record directory.ChangeRecord, a *subtreeAppeared) *Error {
+	refusal := staleRefusal([]ErrorAffected{{Index: i, Dn: record.DN.String()}})
+	refusal.Detail = ptr(fmt.Sprintf("Somebody added %s below %s after the plan, which change %d (%s) "+
+		"would have had to delete too. Plan again to see what these changes would do now.",
+		a.names(), a.container, i+1, record.DN))
+	return refusal
+}
+
+// isNotAllowedOnNonLeaf reports the directory's refusal to delete an entry
+// that still has children.
+func isNotAllowedOnNonLeaf(err error) bool {
+	var ldapErr *ldapdriver.Error
+	return errors.As(err, &ldapErr) && !ldapErr.IsClientSide() && ldapErr.Code == ldap.LDAPResultNotAllowedOnNonLeaf
+}
+
+// plural is a count with its noun: "1 entry", "3 entries".
+func plural(n int, one, many string) string {
+	return fmt.Sprintf("%d %s", n, pick(n == 1, one, many))
+}
+
+// pick is a when cond holds, and b otherwise.
+func pick(cond bool, a, b string) string {
+	if cond {
+		return a
+	}
+	return b
 }

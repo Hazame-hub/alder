@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -12,12 +12,14 @@ import {
   Minus,
   ShieldAlert,
   Trash2,
+  Undo2,
   X,
 } from "lucide-react";
 import { api, ApiFailure, unwrap } from "@/lib/api";
 import type { ChangeOutcome, ChangeRequest, ChangesetResult, Plan } from "@/lib/api";
 import { changeset, useChangeset, useChangesetOrigin } from "@/lib/changeset";
 import { changesFromPlan } from "@/lib/plan";
+import { focusAfterMove, focusAfterRemove, type FocusTarget } from "@/lib/changeset-focus";
 import {
   appliedIds,
   heldBy,
@@ -31,17 +33,20 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/misc";
 import { LdifBlock } from "@/components/ldif-block";
 import { AppliesTo } from "@/components/applies-to";
 import { PlanSummary } from "@/components/plan-summary";
+import { BulkReferenceCleanup } from "@/components/reference-cleanup";
 import { ErrorNote } from "@/components/change-dialog";
 import { UnknownOutcome } from "@/components/unknown-outcome";
 import { DownloadButton } from "@/components/ldif-block";
 import { assessmentLine, bundleText, overallRecovery, recoveryFilename } from "@/lib/recovery";
 import { RecoveryLoader } from "@/features/recovery-loader";
 import { SavedPlanHeading, SavedPlanLoader } from "@/features/saved-plan-loader";
+import { SavePlanButton } from "@/features/save-plan";
 import { savedPlanRefusal, sessionMismatch } from "@/lib/saved-plan";
 import { ProjectHeading } from "@/features/project";
 import { BulkEditHeading } from "@/features/bulk-edit";
 import { ManyMembersStaleNote } from "@/components/many-members-note";
 import { safeText } from "@/lib/display";
+import { recoveryByDefault, undo } from "@/lib/undo";
 
 /**
  * The changeset view: several staged changes, read as one document and applied
@@ -80,10 +85,65 @@ export function ChangesetView({
     // redraws the panel in the empty layout, and the answer must survive it.
     outcome?: ChangeOutcome;
   } | null>(null);
-  const [prepareRecovery, setPrepareRecovery] = useState(false);
+  // null until the operator touches the box. The default is the single-change
+  // dialog's rule over the whole set: a changeset holding a modification, a
+  // delete or a rename prepares a bundle unless told not to. It used to start
+  // unticked, so the path a delete review recommends -- stage the group
+  // cleanup with the delete and apply them together -- was the one path that
+  // lost the recovery bundle, and the Undo with it.
+  const [recoveryChoice, setPrepareRecovery] = useState<boolean | null>(null);
+  const prepareRecovery = recoveryChoice ?? staged.some((s) => recoveryByDefault(s.change.type));
   // Set when a recovery bundle or a saved plan has just been staged, so the
   // plan is made as soon as the staged changes have rendered.
-  const [pendingCheck, setPendingCheck] = useState(false);
+  // An undo of several changes stages them and comes here asking for the plan.
+  const [pendingCheck, setPendingCheck] = useState(() => changeset.takeCheckRequest());
+
+  // Moving or removing a row takes the pressed button away from under the
+  // keyboard (a removed row, or an arrow that turns disabled at either end),
+  // and focus would fall to <body>. The control that takes over is picked
+  // when the button is pressed and focused once the list has redrawn; the
+  // new order or the removal is read out by a polite live region.
+  const [pendingFocus, setPendingFocus] = useState<FocusTarget | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!pendingFocus) return;
+    setPendingFocus(null);
+    if (pendingFocus.kind === "heading") {
+      headingRef.current?.focus();
+      return;
+    }
+    const el = document.querySelector<HTMLElement>(
+      `[data-staged-row="${CSS.escape(pendingFocus.id)}"] [data-row-control="${pendingFocus.control}"]`,
+    );
+    if (el) el.focus();
+    else headingRef.current?.focus();
+  }, [pendingFocus, staged]);
+  const announce = (text: string) =>
+    // The same sentence twice in a row is a change a screen reader notices
+    // only if the text differs, so the repeat carries an invisible space.
+    setAnnouncement((prev) => (prev === text ? `${text}\u00a0` : text));
+  const moveRow = (id: string, index: number, delta: number) => {
+    const next = focusAfterMove(id, index, delta, staged.length);
+    if (!next) return;
+    changeset.move(id, delta);
+    setPendingFocus(next.target);
+    announce(next.announce);
+  };
+  const removeRow = (id: string, index: number) => {
+    const next = focusAfterRemove(
+      staged.map((s) => s.id),
+      index,
+    );
+    changeset.remove(id);
+    setPendingFocus(next.target);
+    announce(next.announce);
+  };
+  const liveRegion = (
+    <div role="status" aria-live="polite" className="sr-only">
+      {announcement}
+    </div>
+  );
 
   const body = { changes: staged.map((s) => s.change) };
 
@@ -178,6 +238,7 @@ export function ChangesetView({
       void queryClient.invalidateQueries({ queryKey: ["entry"] });
       void queryClient.invalidateQueries({ queryKey: ["tree"] });
       void queryClient.invalidateQueries({ queryKey: ["search"] });
+      void queryClient.invalidateQueries({ queryKey: ["references"] });
       // Keep what did not apply, in order. The basket ends up holding exactly
       // the work still to do.
       changeset.removeApplied(appliedIds(res, run));
@@ -193,7 +254,9 @@ export function ChangesetView({
   // pulling it out by name is the form exhaustive-deps can see that in.
   const { mutate: runCheck } = check;
   useEffect(() => {
-    if (pendingCheck && staged.length > 0) {
+    // The request can also arrive while this view is open: an Undo from the
+    // result panel below stages its changes into the list on screen.
+    if (staged.length > 0 && (pendingCheck || changeset.takeCheckRequest())) {
       setPendingCheck(false);
       runCheck();
     }
@@ -239,13 +302,17 @@ export function ChangesetView({
 
   if (staged.length === 0) {
     return (
+      <>
+      {liveRegion}
       <div className="mx-auto max-w-2xl px-6 py-16">
         {resultPanel}
         <RecoveryLoader canStage onStaged={() => setPendingCheck(true)} />
         <SavedPlanLoader onStaged={() => setPendingCheck(true)} />
         <div className="rounded-lg border border-dashed p-10 text-center">
           <ListChecks className="mx-auto mb-3 size-8 text-muted-foreground" />
-          <h2 className="text-base font-medium">The changeset is empty</h2>
+          <h2 ref={headingRef} tabIndex={-1} className="text-base font-medium outline-none">
+            The changeset is empty
+          </h2>
           <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
             Every change dialog has an <strong>Add to changeset</strong> button
             next to Apply. A table's selection can stage its deletions, and a
@@ -261,17 +328,17 @@ export function ChangesetView({
           </p>
         </div>
       </div>
+      </>
     );
   }
 
   return (
+      <>
+      {liveRegion}
       <div className="screen-shell mx-auto max-w-6xl px-6 py-8">
-        <div className="mb-6 flex items-end justify-between gap-4 border-b border-border pb-5">
-          <div className="screen-kicker">Review workspace</div>
-        </div>
         <div className="mb-4 flex items-baseline justify-between gap-4">
         <div>
-          <h2 className="text-lg font-medium">
+          <h2 ref={headingRef} tabIndex={-1} className="text-lg font-medium outline-none">
             {staged.length} staged change{staged.length === 1 ? "" : "s"}
           </h2>
           <p className="text-sm text-muted-foreground">
@@ -304,6 +371,7 @@ export function ChangesetView({
         {staged.map((item, i) => (
           <li
             key={item.id}
+            data-staged-row={item.id}
             className="flex items-center gap-3 rounded-md border bg-card px-3 py-2"
           >
             <span className="w-5 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
@@ -322,7 +390,8 @@ export function ChangesetView({
                 size="icon"
                 disabled={i === 0}
                 title="Move earlier"
-                onClick={() => changeset.move(item.id, -1)}
+                data-row-control="earlier"
+                onClick={() => moveRow(item.id, i, -1)}
               >
                 <ArrowUp />
               </Button>
@@ -331,7 +400,8 @@ export function ChangesetView({
                 size="icon"
                 disabled={i === staged.length - 1}
                 title="Move later"
-                onClick={() => changeset.move(item.id, 1)}
+                data-row-control="later"
+                onClick={() => moveRow(item.id, i, 1)}
               >
                 <ArrowDown />
               </Button>
@@ -339,7 +409,8 @@ export function ChangesetView({
                 variant="ghost"
                 size="icon"
                 title="Remove from the changeset"
-                onClick={() => changeset.remove(item.id)}
+                data-row-control="remove"
+                onClick={() => removeRow(item.id, i)}
               >
                 <X />
               </Button>
@@ -405,6 +476,14 @@ export function ChangesetView({
       ) : null}
 
       {current ? <PlanSummary plan={current} whole={origin?.kind === "saved-plan"} /> : null}
+      {current && origin?.kind !== "saved-plan" ? (
+        <BulkReferenceCleanup
+          plan={current}
+          staged={body.changes}
+          onStaged={() => setPendingCheck(true)}
+        />
+      ) : null}
+      {current && origin?.kind !== "saved-plan" ? <SavePlanButton plan={current} staged={body.changes} /> : null}
       {wholePlan ? <p className="mb-4 text-xs text-warning-tint-foreground">{wholePlan}</p> : null}
       {needsPlan && !current ? (
         <p className="mb-4 text-xs text-warning-tint-foreground">
@@ -548,6 +627,7 @@ export function ChangesetView({
         </Button>
       </div>
     </div>
+    </>
   );
 }
 
@@ -566,7 +646,7 @@ export function ChangesetView({
 function headline(result: ChangesetResult, hasUnknown: boolean): string {
   const stoppedAt = (result.failedIndex ?? 0) + 1;
   if (result.failedIndex === undefined) {
-    return `All ${result.appliedCount} changes applied.`;
+    return result.appliedCount === 1 ? "The change applied." : `All ${result.appliedCount} changes applied.`;
   }
   if (hasUnknown) {
     return result.appliedCount === 0
@@ -615,7 +695,7 @@ function ResultPanel({
       <div className="flex items-start justify-between gap-3">
         <div
           className={`flex items-center gap-1.5 text-sm font-medium ${
-            failed ? "text-warning-tint-foreground" : "text-success"
+            failed ? "text-warning-tint-foreground" : "text-success-tint-foreground"
           }`}
         >
           {failed ? (
@@ -648,6 +728,18 @@ function ResultPanel({
             label="Download recovery bundle"
             mime="application/json"
           />
+          {/* The same Undo as the single-change toast: the compensating
+              changes are opened for review, never applied from here. */}
+          {result.recovery.recoverability !== "unavailable" ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => result.recovery && undo.request(result.recovery)}
+            >
+              <Undo2 />
+              Undo
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
@@ -680,7 +772,17 @@ function ResultPanel({
                   may already have been applied
                 </span>
               ) : o.error ? (
-                <span className="ml-2 text-destructive">{safeText(o.error.message)}</span>
+                <>
+                  <span className="ml-2 text-destructive">
+                    {safeText(o.error.message)}
+                    {o.error.serverMessage ? ` — ${safeText(o.error.serverMessage)}` : null}
+                  </span>
+                  {/* What to do about it, which the server works out from the
+                      code and the change; the code alone rarely says. */}
+                  {o.error.hint ? (
+                    <span className="mt-0.5 block text-xs text-foreground/80">{safeText(o.error.hint)}</span>
+                  ) : null}
+                </>
               ) : !o.applied ? (
                 <span className="ml-2 text-muted-foreground">
                   not attempted

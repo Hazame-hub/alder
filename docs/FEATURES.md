@@ -158,8 +158,10 @@ creating, renaming, moving or deleting one, setting a password, changing a group
 adding a schema definition or a configuration setting: the confirmation dialog
 plans the change against the directory, shows what it does and what it touches
 beside the exact LDIF, and applies what was reviewed with the plan's token. If
-somebody else changed the entry in the meantime nothing is written, and the
-dialog asks you to recompute the plan and look again. A change that would do
+somebody else changed the entry in the meantime nothing is written — even when
+their change lands between Alder's last check and its write ([the cases a server
+without the Assertion control cannot see](PLAN.md#the-check-and-the-write)) —
+and the dialog asks you to recompute the plan and look again. A change that would do
 nothing says so and offers nothing to apply.
 
 **Stage a changeset.** Every confirmation dialog can queue its change instead of

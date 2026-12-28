@@ -89,6 +89,8 @@ export class ApiFailure extends Error {
   readonly ldapCode?: number;
   /** What the result code usually means for what was attempted. */
   readonly hint?: string;
+  /** The directory's own words about a refused write. Untrusted text. */
+  readonly serverMessage?: string;
   /**
    * A more precise reason beside the code, where the code has to stay what an
    * earlier release sent — `plan_stale` rides beside `conflict`.
@@ -109,6 +111,7 @@ export class ApiFailure extends Error {
     this.detail = body?.detail;
     this.ldapCode = body?.ldapCode;
     this.hint = body?.hint;
+    this.serverMessage = body?.serverMessage;
     this.cause = body?.cause;
     this.affected = body?.affected;
     this.remedy = body?.remedy;

@@ -223,6 +223,10 @@ func (s *Server) GetPasswordPolicy(c *fiber.Ctx, params GetPasswordPolicyParams)
 			Attributes: u.Attributes, Why: u.Why, Change: changeRequest(u.Record),
 		}
 	}
+	if l := report.Lock; l != nil {
+		out.Lock = &AccountLock{Attributes: l.Attributes, Why: l.Why, Change: changeRequest(l.Record)}
+	}
+	out.LockUnavailable = ptrIfSet(report.LockUnavailable)
 	return c.JSON(out)
 }
 

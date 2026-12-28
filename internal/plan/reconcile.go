@@ -65,6 +65,9 @@ func Reconcile(add directory.ChangeRecord, live *directory.Entry, sch *schema.Sc
 		if SameValues(liveValues(live, attr.Name), attr.Values) {
 			continue
 		}
+		if strings.EqualFold(base, "objectClass") && SameClasses(sch, liveValues(live, attr.Name), attr.Values) {
+			continue
+		}
 		out.Change.Mods = append(out.Change.Mods, directory.Mod{
 			Op:     directory.ModReplace,
 			Name:   attr.Name,
@@ -74,6 +77,60 @@ func Reconcile(add directory.ChangeRecord, live *directory.Entry, sch *schema.Sc
 
 	out.Changed = len(out.Change.Mods) > 0
 	return out
+}
+
+// SameClasses compares two objectClass values as the classes they imply. A
+// directory may add the superclasses of what it was given -- 389 DS writes
+// back top, person and organizationalPerson beside an inetOrgPerson nobody
+// else named, OpenLDAP keeps what it was given -- so a record listing only
+// its structural class compared byte for byte never matched on 389 DS, and
+// every plan replaced objectClass again. Each side is closed under SUP by
+// the schema, and the classes are compared by identity (OID where the schema
+// knows the class, the name in any case where it does not). Without a schema
+// nothing can be implied, and the values must be the same.
+func SameClasses(sch *schema.Schema, live, want [][]byte) bool {
+	if sch == nil {
+		return false
+	}
+	a, b := classClosure(sch, live), classClosure(sch, want)
+	if len(a) != len(b) {
+		return false
+	}
+	for id := range a {
+		if !b[id] {
+			return false
+		}
+	}
+	return true
+}
+
+// classClosure is the set of classes values names, with every superclass the
+// schema gives them.
+func classClosure(sch *schema.Schema, values [][]byte) map[string]bool {
+	out := map[string]bool{}
+	for _, v := range values {
+		name := strings.TrimSpace(string(v))
+		oc := sch.ObjectClass(name)
+		if oc == nil {
+			out["name:"+strings.ToLower(name)] = true
+			continue
+		}
+		out[classID(oc)] = true
+		for _, sup := range sch.Supers(oc) {
+			out[classID(sup)] = true
+		}
+	}
+	return out
+}
+
+func classID(oc *schema.ObjectClass) string {
+	if oc.OID != "" {
+		return "oid:" + oc.OID
+	}
+	if len(oc.Names) > 0 {
+		return "name:" + strings.ToLower(oc.Names[0])
+	}
+	return "raw:" + oc.Raw
 }
 
 // AppendNew adds the names not already present, so one attribute skipped in

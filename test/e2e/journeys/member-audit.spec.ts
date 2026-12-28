@@ -73,7 +73,7 @@ test("member audit: remove a value not found from the Groups view", async ({ ald
     const apply = page.getByRole("button", { name: /^Apply .* in order$/ });
     await expect(apply).toBeEnabled();
     await apply.click();
-    await expect(page.getByText("All 1 changes applied.")).toBeVisible();
+    await expect(page.getByText("The change applied.")).toBeVisible();
 
     // Verify, without asking Alder.
     const members = (read(group, ["member"])?.member ?? []).map((m) => m.toLowerCase());

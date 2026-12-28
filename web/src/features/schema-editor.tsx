@@ -1,3 +1,4 @@
+import * as React from "react";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
@@ -21,6 +22,7 @@ import {
 } from "@/components/ui/select";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -29,6 +31,7 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/misc";
 import { ErrorNote } from "@/components/change-dialog";
+import { ScrollPre } from "@/components/scroll-pre";
 
 /**
  * The form that authors a schema definition.
@@ -264,7 +267,7 @@ export function SchemaEditorDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+        <DialogBody className="space-y-4">
           {/*
             Only worth asking when there is a choice. Where the schema is a
             single entry there is exactly one place a definition can go, and a
@@ -274,7 +277,7 @@ export function SchemaEditorDialog({
             <div className="space-y-1.5">
               <Label>Which collection</Label>
               <Select value={targetDn} onValueChange={setTargetDn}>
-                <SelectTrigger>
+                <SelectTrigger aria-label="Which collection">
                   <SelectValue placeholder="Choose one" />
                 </SelectTrigger>
                 <SelectContent>
@@ -302,9 +305,12 @@ export function SchemaEditorDialog({
                 anything still depends on it.
               </p>
               {request?.raw ? (
-                <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">
+                <ScrollPre
+                  label="The definition to remove, scrollable"
+                  className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-xs"
+                >
                   {request.raw}
-                </pre>
+                </ScrollPre>
               ) : null}
             </div>
           ) : (
@@ -343,7 +349,7 @@ export function SchemaEditorDialog({
                             set("classKind", v as DefinitionForm["classKind"])
                           }
                         >
-                          <SelectTrigger>
+                          <SelectTrigger aria-label="Kind">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -381,6 +387,7 @@ export function SchemaEditorDialog({
                       >
                         <div className="flex gap-2">
                           <Input
+                            aria-label="Syntax"
                             value={form.syntax}
                             placeholder={directoryString}
                             onChange={(e) => set("syntax", e.target.value)}
@@ -467,7 +474,7 @@ export function SchemaEditorDialog({
           {error ? (
             <ErrorNote title="This definition cannot be used" error={error} />
           ) : null}
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
@@ -496,11 +503,23 @@ function Field({
   hint?: string;
   children: React.ReactNode;
 }) {
+  const id = React.useId();
+  const hintId = `${id}-hint`;
+  // A lone Input is tied to the label and hint here. A field holding
+  // anything else names its own control (aria-label on it).
+  const control =
+    React.isValidElement<React.ComponentProps<typeof Input>>(children) && children.type === Input
+      ? React.cloneElement(children, { id, "aria-describedby": hint ? hintId : undefined })
+      : children;
   return (
     <div className="space-y-1.5">
-      <Label>{label}</Label>
-      {children}
-      {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+      <Label htmlFor={control === children ? undefined : id}>{label}</Label>
+      {control}
+      {hint ? (
+        <p id={hintId} className="text-xs text-muted-foreground">
+          {hint}
+        </p>
+      ) : null}
     </div>
   );
 }

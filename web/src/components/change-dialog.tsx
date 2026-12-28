@@ -1,10 +1,9 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CircleCheck, ListChecks, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
+import { AlertTriangle, CircleCheck, ListChecks, Loader2, RefreshCw, ShieldAlert, Trash2 } from "lucide-react";
 import { api, ApiFailure, unwrap } from "@/lib/api";
 import type { ApplyResult, ChangeRequest } from "@/lib/api";
 import { reviewSingleChange } from "@/lib/single-plan";
-import { assessmentLine, bundleText, recoveryFilename } from "@/lib/recovery";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -14,9 +13,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogBody,
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/misc";
-import { DownloadButton, LdifBlock } from "@/components/ldif-block";
+import { LdifBlock } from "@/components/ldif-block";
 import { PlanImpactList, PlanRow } from "@/components/plan-summary";
 import { changeset } from "@/lib/changeset";
 import { canNavigate, navigate } from "@/lib/navigate";
@@ -28,6 +28,8 @@ import { bench } from "@/lib/snapshot-bench";
 import { toast } from "@/lib/toast";
 import { AppliesTo } from "@/components/applies-to";
 import { ManyMembersStaleNote } from "@/components/many-members-note";
+import { recoveryByDefault, undo } from "@/lib/undo";
+import { ReferenceCleanup } from "@/components/reference-cleanup";
 
 /**
  * ChangeDialog is the confirmation step every single change goes through.
@@ -43,9 +45,12 @@ import { ManyMembersStaleNote } from "@/components/many-members-note";
  * A refused plan is never replanned and applied in one step. The operator asks
  * for a new plan, sees it, and only then can apply it.
  *
- * With "Prepare a recovery bundle" ticked, the server returns a bundle once the
- * change has applied, and the dialog stays open to offer it for download. Alder
- * keeps no copy: a bundle not downloaded here is gone.
+ * With "Prepare a recovery bundle" ticked -- the default for a modification, a
+ * delete and a rename -- the server returns a bundle once the change has
+ * applied. The dialog closes and the "Change applied" toast offers Undo, which
+ * opens the compensating change in this same review (components/undo-dialog),
+ * where the bundle can also be downloaded. Alder keeps no copy: a bundle is
+ * gone with the toast unless Undo was opened.
  */
 export function ChangeDialog({
   change,
@@ -55,6 +60,8 @@ export function ChangeDialog({
   onStaged,
   title,
   destructive,
+  aside,
+  onDeleteWithContents,
 }: {
   change: ChangeRequest | null;
   open: boolean;
@@ -63,14 +70,20 @@ export function ChangeDialog({
   onStaged?: () => void;
   title?: string;
   destructive?: boolean;
+  /** Shown above the plan: what this change is part of, when that matters. */
+  aside?: ReactNode;
+  /**
+   * For a delete the plan refuses because the entry has children: the way to
+   * the action that deletes them too. Offered in place of staging a change
+   * the plan already knows will be refused.
+   */
+  onDeleteWithContents?: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [prepareRecovery, setPrepareRecovery] = useState(false);
-  // An applied change whose bundle is still on offer. onApplied is held back
-  // until the dialog closes, because what it does -- navigating away from a
-  // renamed or deleted entry -- can unmount the dialog and the bundle with it.
-  const [applied, setApplied] = useState<ApplyResult | null>(null);
-
+  // null until the operator touches the box, so the default follows the change
+  // the dialog is showing rather than the one it was first mounted with.
+  const [recoveryChoice, setRecoveryChoice] = useState<boolean | null>(null);
+  const prepareRecovery = recoveryChoice ?? recoveryByDefault(change?.type);
   const planned = useQuery({
     queryKey: ["change-plan", change],
     enabled: open && change !== null,
@@ -108,33 +121,45 @@ export function ChangeDialog({
       );
     },
     onSuccess: (result) => {
+      // An entry that is gone, or under another name, is not read again: a
+      // refetch of it is a 404 in the console after every delete and rename.
+      if (change && (change.type === "delete" || change.type === "modrdn")) {
+        queryClient.removeQueries({ queryKey: ["entry", change.dn], exact: true });
+      }
       void queryClient.invalidateQueries({ queryKey: ["entry"] });
       void queryClient.invalidateQueries({ queryKey: ["tree"] });
       void queryClient.invalidateQueries({ queryKey: ["search"] });
+      // Member of, Referenced by and the cleanup offer all read this.
+      void queryClient.invalidateQueries({ queryKey: ["references"] });
       // A comparison on the snapshots screen has "the directory now" on one
       // side, and the directory has just moved. Said here as well as in the
       // changeset, because a single change -- an unlock, an index, an edit
       // -- never passes through the changeset at all, and the comparison
       // has no other way of knowing.
       bench.markStale();
-      if (result.recovery) {
-        setApplied(result);
-        return;
-      }
-      // The dialog closes, so something has to say the change went in.
-      toast.show({ title: "Change applied", description: preview?.summary ?? item?.dn });
+      // The dialog closes, so something has to say the change went in. Undo is
+      // one click from here: it opens the compensating change for review, and
+      // nothing is written until that review is applied.
+      const bundle = result.recovery;
+      toast.show({
+        title: "Change applied",
+        description: preview?.summary ?? item?.dn,
+        action:
+          bundle && bundle.recoverability !== "unavailable"
+            ? { label: "Undo", run: () => undo.request(bundle) }
+            : undefined,
+      });
+      setRecoveryChoice(null);
+      apply.reset();
       onOpenChange(false);
       onApplied?.(result);
     },
   });
 
   const close = () => {
-    const done = applied;
-    setApplied(null);
-    setPrepareRecovery(false);
+    setRecoveryChoice(null);
     apply.reset();
     onOpenChange(false);
-    if (done) onApplied?.(done);
   };
 
   const planError = planned.error as ApiFailure | null;
@@ -150,7 +175,17 @@ export function ChangeDialog({
   const outcomeUnknown = applyError?.code === "write_outcome_unknown";
   const canApply =
     review?.state === "apply" && !apply.isPending && !replanning && !stale && !outcomeUnknown;
-  const bundle = applied?.recovery;
+  // A rename the plan already says cannot happen (the new name is taken, the
+  // new parent is missing) is not worth queueing either: Apply is disabled for
+  // it, and Add to changeset staged it anyway, to be refused later. An add
+  // stays stageable, because the usual fix for its conflict -- a missing
+  // parent -- is to stage the parent in front of it.
+  const renameConflict = change?.type === "modrdn" && review?.state === "blocked";
+  // A delete of an entry with children is refused by the directory, and the
+  // plan says so. Staging it only queued that refusal; the action that does
+  // what was meant is Delete with contents.
+  const hasChildren =
+    change?.type === "delete" && review?.state === "blocked" && item?.problem?.code === "has_children";
 
   return (
     <Dialog
@@ -162,7 +197,7 @@ export function ChangeDialog({
     >
       <DialogContent wide>
         <DialogHeader>
-          <DialogTitle>{bundle ? "Change applied" : (title ?? "Review this change")}</DialogTitle>
+          <DialogTitle>{title ?? "Review this change"}</DialogTitle>
           <DialogDescription>
             {preview ? (
               <span className="font-dn">{safeText(preview.summary)}</span>
@@ -174,41 +209,9 @@ export function ChangeDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {bundle ? (
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-            <div className="flex items-start gap-2 rounded-md border border-success/40 bg-success/10 p-3 text-sm">
-              <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" />
-              <div className="font-medium">The change was applied.</div>
-            </div>
-            <div className="space-y-2 rounded-md border p-3 text-sm">
-              <div className="font-medium">Recovery bundle</div>
-              <p className={bundle.recoverability === "exact" ? "text-muted-foreground" : "text-warning-tint-foreground"}>
-                {assessmentLine({
-                  recoverability: bundle.recoverability,
-                  reasons: bundle.steps.flatMap((s) => s.reasons ?? []),
-                })}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                It describes the compensating changes Alder could derive from the
-                entry as it was immediately before this change. It is not a
-                backup and is not kept anywhere: download it now. Loading it later
-                in the Changeset view turns it into changes you plan and review
-                before anything is applied.
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <DownloadButton
-                  text={bundleText(bundle)}
-                  filename={recoveryFilename(bundle)}
-                  label="Download recovery bundle"
-                  mime="application/json"
-                />
-                <UndoButton bundle={bundle} onStaged={close} />
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <DialogBody className="space-y-4">
             <AppliesTo />
+            {aside}
             {replanning ? (
               <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
                 <Loader2 className="size-4 animate-spin" />
@@ -229,19 +232,32 @@ export function ChangeDialog({
                   <PlanImpactList plan={planned.data} />
                 </div>
 
+                {/* The fix for what the impact line above counts, staged with
+                    the change rather than applied beside it. */}
+                {change && review?.state === "apply" && canNavigate() ? (
+                  <ReferenceCleanup
+                    change={change}
+                    onStaged={() => {
+                      close();
+                      navigate({ view: "changeset" });
+                    }}
+                  />
+                ) : null}
+
                 {review?.state === "apply" && recoverable ? (
                   <label className="flex items-start gap-2 rounded-md border p-3 text-sm">
                     <input
                       type="checkbox"
                       className="mt-0.5 size-4 accent-primary"
                       checked={prepareRecovery}
-                      onChange={(e) => setPrepareRecovery(e.target.checked)}
+                      onChange={(e) => setRecoveryChoice(e.target.checked)}
                     />
                     <span>
                       <span className="font-medium">Prepare a recovery bundle</span>
                       <span className="block text-xs text-muted-foreground">
-                        Offered for download once the change has applied. Recovering
-                        from it is a new change, planned and reviewed like this one.
+                        Lets you undo from the confirmation once the change has
+                        applied, and download the bundle. Undoing is a new change,
+                        planned and reviewed like this one.
                       </span>
                     </span>
                   </label>
@@ -266,6 +282,27 @@ export function ChangeDialog({
                     <div>
                       <div className="font-medium">This change would not apply as things stand.</div>
                       {item.reason ? <p className="text-warning-tint-foreground/90">{item.reason}</p> : null}
+                      {hasChildren ? (
+                        <p className="mt-1 text-warning-tint-foreground/90">
+                          {onDeleteWithContents
+                            ? "To delete it with everything under it, use Delete with contents, which stages every entry below it, deepest first."
+                            : "To delete it with everything under it, use More → Delete with contents on the entry."}
+                        </p>
+                      ) : null}
+                      {hasChildren && onDeleteWithContents ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="mt-2 text-destructive hover:bg-destructive/10"
+                          onClick={() => {
+                            close();
+                            onDeleteWithContents();
+                          }}
+                        >
+                          <Trash2 />
+                          Delete with contents…
+                        </Button>
+                      ) : null}
                     </div>
                   </div>
                 ) : null}
@@ -310,9 +347,13 @@ export function ChangeDialog({
                     <TabsContent value="ldif">
                       <LdifBlock text={preview.ldif} filename="change.ldif" />
                       <p className="mt-2 text-xs text-muted-foreground">
-                        The exact change record this plan will send, rendered by the
-                        server from the plan itself. The download is folded at 76
-                        columns as RFC 2849 asks; what you see here is not.
+                        {change?.type === "setpassword"
+                          ? "A password is set by an extended operation, which has no LDIF; this is the equivalent ldappasswd command, without the password."
+                          : "The exact change record this plan will send, rendered by the server from the plan itself."}
+                        {/* Folding is worth a word only where a line is long enough to fold. */}
+                        {change?.type !== "setpassword" && preview.ldif.split("\n").some((l) => l.length > 76)
+                          ? " The download is folded at 76 columns as RFC 2849 asks; what you see here is not."
+                          : null}
                       </p>
                     </TabsContent>
 
@@ -382,14 +423,10 @@ export function ChangeDialog({
                 <ErrorNote title="The directory refused this change" error={applyError} />
               )
             ) : null}
-          </div>
-        )}
+          </DialogBody>
 
         <DialogFooter>
-          {bundle ? (
-            <Button onClick={close}>Done</Button>
-          ) : (
-            <>
+          <>
               <Button variant="outline" onClick={close}>
                 Cancel
               </Button>
@@ -401,10 +438,18 @@ export function ChangeDialog({
               <Button
                 variant="outline"
                 disabled={
-                  !review || review.state === "nothing" || apply.isPending || replanning || outcomeUnknown
+                  !review || review.state === "nothing" || apply.isPending || replanning || outcomeUnknown ||
+                  renameConflict || hasChildren
+                }
+                title={
+                  renameConflict
+                    ? "The plan found a conflict for this rename; staging it would only stage a refusal."
+                    : hasChildren
+                      ? "The entry has children, so the directory would refuse this delete; staging it would only stage a refusal."
+                      : undefined
                 }
                 onClick={() => {
-                  changeset.add(change as ChangeRequest, preview?.summary ?? item?.dn ?? "change");
+                  changeset.add(change as ChangeRequest, stagedLabel(change as ChangeRequest, preview?.summary, item?.dn));
                   close();
                   onStaged?.();
                 }}
@@ -424,69 +469,10 @@ export function ChangeDialog({
                     ? "Apply and delete"
                     : "Apply to the directory"}
               </Button>
-            </>
-          )}
+          </>
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-/**
- * Undo, as Alder does it: the bundle's compensating changes are staged in the
- * changeset, where they are planned and reviewed like any others. Nothing is
- * written from here, and the bundle is still worth downloading -- the staged
- * changes go with this tab.
- */
-function UndoButton({
-  bundle,
-  onStaged,
-}: {
-  bundle: NonNullable<ApplyResult["recovery"]>;
-  onStaged: () => void;
-}) {
-  const [problem, setProblem] = useState<string | null>(null);
-  const undo = useMutation({
-    mutationFn: async () => unwrap(await api.POST("/recovery/inspect", { body: bundle })),
-    onSuccess: (inspection) => {
-      if (!inspection.originMatches) {
-        setProblem("This bundle names another directory than this session's, so it is not staged here.");
-        return;
-      }
-      if (inspection.changes.length === 0) {
-        setProblem("Nothing in this change can be put back from the bundle.");
-        return;
-      }
-      const outcome = changeset.addMany(
-        inspection.changes.map((c) => ({ change: c, label: `Undo: ${c.type} ${c.dn}` })),
-      );
-      if (outcome.staged === 0) {
-        setProblem(`The changeset has room for ${outcome.capacity} more changes, and the undo has ${outcome.refused}.`);
-        return;
-      }
-      toast.show({
-        title: "Undo staged in the changeset",
-        description: "Review its plan there before anything is written.",
-        tone: "info",
-        action: canNavigate() ? { label: "Open changeset", run: () => navigate({ view: "changeset" }) } : undefined,
-      });
-      onStaged();
-    },
-  });
-  if (bundle.recoverability === "unavailable") return null;
-  return (
-    <>
-      <Button variant="outline" disabled={undo.isPending} onClick={() => undo.mutate()}>
-        {undo.isPending ? <Loader2 className="animate-spin" /> : null}
-        Undo: stage for review
-      </Button>
-      {problem ? <p className="w-full text-xs text-warning-tint-foreground">{safeText(problem)}</p> : null}
-      {undo.error instanceof ApiFailure ? (
-        <div className="w-full">
-          <ErrorNote title="The undo could not be prepared" error={undo.error} />
-        </div>
-      ) : null}
-    </>
   );
 }
 
@@ -500,9 +486,31 @@ export function ErrorNote({
   /** The title already is the server's message, so it is not repeated below. */
   messageInTitle?: boolean;
 }) {
+  // A failure that is not an ApiFailure never reached Alder: the browser's
+  // fetch failed, and its own words ("Failed to fetch") say nothing about
+  // which server is down. Alder's are put in front of them.
+  if (!(error instanceof ApiFailure)) {
+    return (
+      <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/8 p-3">
+        <div className="flex items-center gap-1.5 text-sm font-medium text-destructive-tint-foreground">
+          <ShieldAlert className="size-4" />
+          {messageInTitle ? safeText(title) : title}
+        </div>
+        <p className="mt-1 text-sm">
+          Alder did not answer, so nothing reached the directory. The Alder
+          server or the network to it is down; try again once it is back.
+        </p>
+        {!messageInTitle && (error as unknown) instanceof Error && (error as Error).message ? (
+          <p className="mt-1 font-mono text-xs text-muted-foreground">{safeText((error as Error).message)}</p>
+        ) : null}
+      </div>
+    );
+  }
   return (
-    <div className="rounded-md border border-destructive/40 bg-destructive/8 p-3">
-      <div className="flex items-center gap-1.5 text-sm font-medium text-destructive">
+    // An alert, so a screen reader says it when it appears: focus moves to
+    // the field for a wrong password and nowhere at all for the rest.
+    <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/8 p-3">
+      <div className="flex items-center gap-1.5 text-sm font-medium text-destructive-tint-foreground">
         <ShieldAlert className="size-4" />
         {messageInTitle ? safeText(title) : title}
       </div>
@@ -513,6 +521,11 @@ export function ErrorNote({
         is what the reader wants first.
       */}
       {error.hint ? <p className="mt-1.5 text-sm">{safeText(error.hint)}</p> : null}
+      {error.serverMessage ? (
+        <p className="mt-1 text-sm">
+          The directory said: <q>{safeText(error.serverMessage)}</q>
+        </p>
+      ) : null}
       {error.detail ? (
         <p className="mt-1 font-mono text-xs text-muted-foreground">{safeText(error.detail)}</p>
       ) : null}
@@ -570,4 +583,16 @@ function RemedyAction({ remedy }: { remedy: NonNullable<ApiFailure["remedy"]> })
       {remedy.kind === "policy" ? <PolicyDialog dn={dn} open={open} onOpenChange={setOpen} /> : null}
     </div>
   );
+}
+
+/**
+ * The changeset row's label for a change staged from this dialog. A delete
+ * reads "Delete <DN>", as from a table's selection or Delete with contents;
+ * the plan's summary for it said "delete <DN>", and a delete the plan found a
+ * conflict for had no summary and was labelled with the bare DN. Exported
+ * for its test.
+ */
+export function stagedLabel(change: ChangeRequest, summary?: string, dn?: string): string {
+  if (change.type === "delete") return `Delete ${change.dn}`;
+  return summary ?? dn ?? change.dn ?? "change";
 }

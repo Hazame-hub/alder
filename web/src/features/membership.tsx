@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -30,6 +31,7 @@ import {
 } from "@/lib/group-members";
 import { displayText, rdnOf } from "@/lib/values";
 import { safeText } from "@/lib/display";
+import { ActionTrigger } from "@/components/action-menu";
 
 /**
  * Adding and removing a member, as one action rather than an edit.
@@ -52,12 +54,19 @@ export function MembershipActions({
   readOnly,
   pickerBase,
   onChanged,
+  part = "all",
 }: {
   entry: EntryView;
   readOnly: boolean;
   /** Where the picker searches, normally the entry's own naming context. */
   pickerBase: string;
   onChanged: () => void;
+  /**
+   * Which of the actions to offer. The entry page shows "Add member" in its
+   * bar and the rest in its "More" menu, as two instances of this: each owns
+   * the dialogs its own actions open, so neither needs the other's state.
+   */
+  part?: "all" | "primary" | "secondary";
 }) {
   const attributes = entry.membershipAttributes ?? [];
   const [attribute, setAttribute] = useState(attributes[0] ?? "");
@@ -75,37 +84,41 @@ export function MembershipActions({
 
   return (
     <>
-      <Button variant="outline" size="sm" onClick={() => setPicking(true)}>
-        <UserPlus />
-        Add member
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={current.length === 0}
-        title={
-          current.length === 0 ? "This group holds no members yet" : undefined
-        }
-        onClick={() => setRemoving(true)}
-      >
-        <UserMinus />
-        Remove
-      </Button>
+      {part === "secondary" ? null : (
+        <ActionTrigger variant="outline" icon={<UserPlus />} onSelect={() => setPicking(true)}>
+          Add member
+        </ActionTrigger>
+      )}
+      {part === "primary" ? null : (
+        <ActionTrigger
+          variant="outline"
+          icon={<UserMinus />}
+          disabled={current.length === 0}
+          title={
+            current.length === 0 ? "This group holds no members yet" : undefined
+          }
+          onSelect={() => setRemoving(true)}
+        >
+          Remove member
+        </ActionTrigger>
+      )}
       {pickable ? (
         <>
-          <Button variant="outline" size="sm" onClick={() => setMany("add")}>
-            <Users />
-            Add members…
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={current.length === 0}
-            onClick={() => setMany("remove")}
-          >
-            <UserMinus />
-            Remove members…
-          </Button>
+          {part === "primary" ? null : (
+            <>
+              <ActionTrigger variant="outline" icon={<Users />} onSelect={() => setMany("add")}>
+                Add members…
+              </ActionTrigger>
+              <ActionTrigger
+                variant="outline"
+                icon={<UserMinus />}
+                disabled={current.length === 0}
+                onSelect={() => setMany("remove")}
+              >
+                Remove members…
+              </ActionTrigger>
+            </>
+          )}
           <GroupMembersDialog
             open={many !== null}
             onOpenChange={(open) => !open && setMany(null)}
@@ -275,13 +288,12 @@ function AddMemberDialog({
     <Dialog open onOpenChange={(o) => !o && onClose()}>
 <DialogContent className="screen-shell">
   <DialogHeader className="border-b border-border pb-4">
-  <p className="screen-kicker">Directory access</p>
   <DialogTitle className="text-xl tracking-tight">Add a member</DialogTitle>
           <DialogDescription>
             to <span className="font-dn">{safeText(entry.dn)}</span>
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-4 px-5 py-4">
+        <DialogBody className="space-y-4">
           <AttributeChoice
             attributes={attributes}
             attribute={attribute}
@@ -302,7 +314,7 @@ function AddMemberDialog({
               </p>
             </div>
           )}
-        </div>
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel
@@ -348,7 +360,7 @@ function RemoveMemberDialog({
             from <span className="font-dn">{safeText(entry.dn)}</span>
           </DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+        <DialogBody className="space-y-3">
           <AttributeChoice
             attributes={attributes}
             attribute={attribute}
@@ -401,7 +413,7 @@ function RemoveMemberDialog({
             Removing names only the member you chose, so it cannot disturb anyone
             added since this page was loaded.
           </p>
-        </div>
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel

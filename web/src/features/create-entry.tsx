@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Check, Loader2 } from "lucide-react";
 import { api, unwrap } from "@/lib/api";
@@ -16,6 +16,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogBody,
 } from "@/components/ui/dialog";
 import { ChangeDialog } from "@/components/change-dialog";
 import { AddAttribute, AttributeEditor } from "@/components/attribute-editor";
@@ -63,6 +64,11 @@ export function CreateEntryDialog({
   /** The view whose classes are on offer, or null for the whole schema. */
   const [kind, setKind] = useState<ObjectView | null>(null);
   const [browsingAll, setBrowsingAll] = useState(false);
+  // The full schema is read for the auxiliary list as well as for "browse
+  // every class". The two used to share browsingAll, so asking for the
+  // auxiliaries switched the class step to the whole schema and the kind
+  // chosen on the first step was ignored.
+  const [needSchema, setNeedSchema] = useState(false);
   const [structural, setStructural] = useState("");
   const [auxiliary, setAuxiliary] = useState<string[]>([]);
   const [rdnAttr, setRdnAttr] = useState("");
@@ -76,6 +82,7 @@ export function CreateEntryDialog({
     setStep("kind");
     setKind(null);
     setBrowsingAll(false);
+    setNeedSchema(false);
     setStructural("");
     setAuxiliary([]);
     setRdnAttr("");
@@ -94,9 +101,12 @@ export function CreateEntryDialog({
 
   const schema = useQuery({
     queryKey: ["schema"],
-    enabled: open && browsingAll,
+    enabled: open && (browsingAll || needSchema),
     queryFn: async () => unwrap(await api.GET("/schema")),
   });
+
+  // Stable, because ClassStep asks for it from an effect on mount.
+  const needAuxiliaries = useCallback(() => setNeedSchema(true), []);
 
   const classes = useMemo(
     () => [structural, ...auxiliary].filter((c) => c !== ""),
@@ -166,7 +176,6 @@ export function CreateEntryDialog({
       <Dialog open={open && change === null} onOpenChange={onOpenChange}>
 <DialogContent wide className="screen-shell">
   <DialogHeader className="border-b border-border pb-4">
-  <p className="screen-kicker">Directory authoring</p>
   <DialogTitle className="text-xl tracking-tight">New entry</DialogTitle>
             <DialogDescription>
               under <span className="font-dn">{safeText(parentDN)}</span>
@@ -175,7 +184,7 @@ export function CreateEntryDialog({
 
           <StepBar current={stepIndex} />
 
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <DialogBody className="space-y-4">
             {step === "kind" ? (
               <KindStep
                 views={views.data?.views ?? []}
@@ -185,7 +194,12 @@ export function CreateEntryDialog({
                 onPick={(v) => {
                   setKind(v);
                   setBrowsingAll(false);
-                  setStructural("");
+                  // A kind that offers one structural class has made the
+                  // choice already; the step still shows it, and the
+                  // auxiliaries, but Next is not held back for a click.
+                  const only = v.createClasses ?? [];
+                  setStructural(only.length === 1 ? (only[0] as string) : "");
+                  setRdnAttr("");
                   setStep("class");
                 }}
                 onBrowseAll={() => {
@@ -210,7 +224,7 @@ export function CreateEntryDialog({
                   .filter((c) => c.kind === "AUXILIARY")
                   .map((c) => c.name)
                   .sort()}
-                needAuxiliaries={() => setBrowsingAll(true)}
+                needAuxiliaries={needAuxiliaries}
                 structural={structural}
                 auxiliary={auxiliary}
                 onStructural={(name) => {
@@ -247,7 +261,7 @@ export function CreateEntryDialog({
                 pickerBase={parentDN}
               />
             )}
-          </div>
+          </DialogBody>
 
           <DialogFooter>
             <Button variant="outline" onClick={() => onOpenChange(false)}>
@@ -564,6 +578,7 @@ function DetailsStep({
         <div className="flex items-center gap-2">
           <select
             value={rdnAttr}
+            aria-label="Naming attribute"
             onChange={(e) => onRdnAttr(e.target.value)}
             className="h-9 rounded-md border border-input bg-card px-2 font-dn text-sm shadow-xs focus:outline-none focus:ring-2 focus:ring-ring"
           >
@@ -580,6 +595,7 @@ function DetailsStep({
             value={rdnValue}
             className="font-dn"
             placeholder="the value that names this entry"
+            aria-label={`Value of ${rdnAttr || "the naming attribute"}`}
             onChange={(e) => onRdnValue(e.target.value)}
           />
         </div>

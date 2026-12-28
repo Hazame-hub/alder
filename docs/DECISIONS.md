@@ -2229,7 +2229,7 @@ to contradict the plan — add an entry.
 - **Exit codes are a small stable table.** 0 done or no differences, 1 differences,
   2 incomplete (winning over 1), 3 not applicable as written, 4 the plan no longer
   holds (`plan_stale` or `plan_mismatch`), 5 not confirmed, 6 stopped partway,
-  7 usage, 8 anything else. Differences are not a failure, and a partial
+  7 usage (a malformed input among it, since 2026-12-28), 8 anything else. Differences are not a failure, and a partial
   comparison is never reported as "no differences".
 - **Apply always plans, and applies that plan.** What is sent is the web
   interface's rule from `web/src/lib/plan.ts`, ported and tested case for case: an
@@ -6081,7 +6081,10 @@ the build:
   both call. The limits are `/plan`'s: an 8 MiB document and 2,000 records,
   under a 16 MiB request. An environment's `suffix` is not applied: the
   plan is under the names the files are written with, as no environment is
-  chosen.
+  chosen. For the same reason a project that declares no environment is
+  planned here, where `alder project validate` refuses it: the rule exists
+  because the command line has nowhere to plan without one, and the web
+  always has the session. Declared environments are still checked.
 - **The response names the directory as the client does.** `host` is
   `host:port`, the client's form, beside `bindDn`, both from the session;
   `project` carries the subtrees with their matched files and counts, and
@@ -7309,3 +7312,588 @@ a second way in for the shapes a site creates every week.
   belongs in the changeset), templates inside an Alder project, a CLI
   command, and client-certificate login (still an open question).
 
+
+### 2026-12-25 — a refused write carries the server's own words
+
+The 2026-09-04 entry withheld every server diagnostic and stood by it. A
+review then showed what that costs on a write: `ldapadd` says "attribute
+'mail' not allowed", Alder said "Object Class Violation (code 65)" and a
+generic hint. This narrows it rather than reversing it.
+
+- **Kept for a refused write only, and only for codes about the change's
+  content**: 16 to 21, 53, 64 to 67 and 69. There the diagnostic describes
+  the bound user's own request, to that user, and it is what they need to fix
+  it. It goes out as `serverMessage` on the error, beside `hint`, never
+  inside it.
+- **Still withheld for binds, reads, access refusals (50) and missing entries
+  (32)**, which is where a diagnostic can name an entry the caller may not
+  know exists or tell apart two refusals the code keeps together.
+- **Printable, trimmed and bounded** to about 300 characters, and not part of
+  the driver error's `Error()`, so it reaches neither a log line nor any
+  message that was not written to carry it.
+
+### 2026-12-25 — interrupts at the apply question, and an empty apply without --yes
+
+The 2026-12-24 CLI review found Ctrl+C at `apply`'s `[y/N]` question ignored:
+the read sat in the foreground while the signal cancelled the command's
+context, so a `y` typed afterwards sent an apply that was already cancelled,
+and the person was told some changes "may have been written" when none were.
+It also found an idempotent CI job failing for want of `--yes` when there was
+nothing to apply.
+
+- **The question reads on a goroutine and gives way to the context**, as the
+  password prompt already did. Ctrl+C or SIGTERM at the question exits 5
+  (`interrupted`, "nothing was written"), the code that already means "not
+  confirmed, nothing written"; no new exit code under the 1.x promise. The
+  context is checked again just before the apply is sent.
+- **An apply already sent is waited for.** The server does not learn that a
+  client left, so abandoning the request only turns a known outcome into an
+  unknown one. The first interrupt says the command is waiting for the answer;
+  a second stops waiting and reports `outcome_unknown`. `--timeout` still
+  bounds it.
+- **SIGTERM is handled as Ctrl+C is**, so a CI cancel or a container stop
+  closes the session instead of leaking it until it times out.
+- **Without a terminal and without `--yes`, the command plans before it
+  refuses.** This narrows the 2026-09-05 "refuses before connecting" rule and
+  the matching line of the project entry: a plan is a read, and "nothing is
+  sent unconfirmable" still holds for the apply itself. A plan with nothing to
+  apply exits 0; one with something to apply exits 5 as before.
+
+### 2026-12-25 — a signature covers its signer label and time
+
+The 2026-12-24 CLI review edited the `signer` and `signedAt` of a signed plan
+and `alder verify` still printed the edited name and time beside "trusted":
+version 1 signed `alder-signed/1\n` and the compact payload, nothing else,
+while SIGNING.md said `signedAt` was inside the signed record. A report that
+reads "signed by alice, today" must not be editable by whoever holds the file.
+
+- **A versioned signature, not a changed one.** New signatures carry
+  `"version": 2` and sign `alder-signed/2\n`, then the signature's version,
+  algorithm, key id, signer and signedAt, each JSON-quoted on its own line,
+  then the compact payload. A JSON string holds no raw line break, so no label
+  can move a field boundary. Removing or changing `version` changes the
+  context line, so a version 2 signature cannot be passed off as version 1.
+- **Version 1 still verifies.** Documents signed by 1.15-1.43 sit in
+  repositories and CI caches; refusing them would break every pipeline that
+  adopted signing. `verify` marks a trusted version 1 signature "label and
+  time not signed", the result carries `metadataSigned`, and
+  `--require-signed-labels` refuses it for a site that has re-signed. Trust
+  and `--min-signers` still count keys, never labels, so neither depends on
+  the version.
+- **The envelope becomes version 2 when it holds a version 2 signature.** An
+  older release then refuses it as a version it does not read, rather than
+  verifying it and showing a label it believes is covered. A version 2
+  signature inside an envelope that says version 1 is refused as invalid.
+  Co-signing a version 1 document keeps the first signature as it is.
+- **The web view is not changed here**: the server's signature object does not
+  yet carry `metadataSigned`, so the web interface shows a version 1 label as
+  it did. The command line, where signed plans are applied, says it.
+
+### 2026-12-25 — `alder get` and `alder search`, as built
+
+The 2026-12-24 CLI review found no ad-hoc read in the client: the only one was
+`project search NAME --env`, which needs a project. `alder get DN` and
+`alder search FILTER --base DN` are that read without a project.
+
+- **No new endpoint and no client-side LDAP.** They send exactly what a saved
+  search sends: `GET /export/ldif` for LDIF, `POST /search` for `--json`. The
+  code is the saved search's, given a base, scope, filter, attributes and
+  limit from the command line instead of a file. The 2026-09 condition for
+  the client -- it implements none of what the endpoints do -- holds.
+- **They need a running `alder serve`**, like every directory command. A
+  serverless mode is a separate question, not answered here.
+- **Output is chosen with `--json`, not `-o ldif|json`.** `-o` names a file
+  on every other command, and `--json` is how every other command asks for
+  JSON; reads go to standard output.
+- **`get` of a missing entry exits 3**, so a script can tell "not there" from
+  a failure (8). A `search` that matches nothing is an answer, exit 0, as for
+  a saved search.
+
+### 2026-12-25 — The tree reaches every child, a page at a time
+
+The 2026-12-24 review found the tree stopped at the first 500 children of a
+node ("more children than were listed") with no way to the rest (GAP-3).
+
+- **A "Show more children…" row, not a bigger page.** The tree reads 500
+  children per request and the next 500 only when asked, so opening a
+  container of 100,000 costs one page. The row is a tree item: the arrow keys
+  reach it, Enter or Space reads the next page, and focus moves to the first
+  child it brought. It also says to press Ctrl K (⌘K) to find an entry by
+  name, which is usually what somebody that far down wants.
+- **The continuation carries an offset beside the server's cookie.** A
+  paged-results cookie belongs to the connection, and OpenLDAP keeps one
+  paged search per connection: any search in between (the search page, the
+  jump box, another big container) and the tree's cookie is refused (502 in
+  the conformance case without this). So `/tree`'s `cookie` is now opaque
+  base64url of a version byte, the number of children already listed and the
+  server's cookie. When the server refuses the cookie, the listing starts
+  over and steps past that many children a page at a time, keeping none, and
+  continues. 389 DS keeps several paged searches per connection and never
+  takes that path, but nothing here asks which server it is.
+- **Pages are sorted within themselves, not across.** Re-sorting everything
+  on each page would move children already on screen. A container that
+  changes between pages can show a child twice or not at all until it is
+  reopened, as any paging over a live directory does.
+- **`hiddenChildren` counts every page listed so far**, not only the last;
+  before, a last page on a server publishing `numSubordinates` would have
+  called the earlier pages hidden.
+- A server without the paged results control still lists one page and says
+  the rest are reachable by search: there is no cookie to continue with.
+
+### 2026-12-25 — the baseline holds when the write lands
+
+The 2026-12-24 feature review raced two sessions applying plans made from the
+same state: both were applied in fourteen trials of fifteen, the second
+silently replacing the first. The baseline check read the entry and compared;
+the write followed as a separate operation, and a write landing between them
+was invisible to both. The 2026-09-12 entry's "every baseline is checked
+before the first change runs" was true and was not the guarantee FEATURES.md
+states.
+
+- **The condition goes to the directory, not a lock in Alder.** A per-entry
+  lock inside one process would have fixed the review's exact repro, two
+  sessions on one Alder, and nothing else: a second Alder, a script or another
+  tool writes past it. Only the directory sees every writer, so the write
+  carries its condition there and the server evaluates it in the same
+  operation. The conformance case races two separate Alder instances, each
+  with its own plan key, for that reason.
+- **Where the server advertises the Assertion control (RFC 4528), the write
+  asserts the entry's `entryCSN`.** It is read in the same read the baseline
+  is checked against -- read separately it could describe a change made after
+  the check, and asserting it would let exactly that change be overwritten.
+  The control is always critical: a non-critical assertion is one a server
+  may skip. Asserting the baseline's own attribute values was the review's
+  suggestion and was not taken: a filter cannot say "these values and no
+  others", an attribute without an equality rule makes the filter undefined
+  and every write fail, and a secret cannot be put in one. The cost of the CSN
+  is that a change to an unrelated attribute in the milliseconds between the
+  check and the write also refuses it; planning again shows the same change
+  and applies.
+- **Without the control, a modify is made self-checking, and only where its
+  effect cannot change.** A replacement of an attribute whose values the
+  check saw is preceded in the same modify by a deletion of exactly those
+  values, so a concurrent change to any of them fails the modify with
+  `noSuchAttribute`. Considered and rejected: turning the replacement into
+  delete-old plus *add*-new, which leaves a value somebody added meanwhile in
+  place and so writes something other than the reviewed change; turning a
+  replacement of an empty single-valued attribute into an add, which a value
+  the bind cannot read would refuse forever. The rule is that a guard may
+  only ever turn a write into no write, and a unit test pins it by applying
+  both forms to the checked entry and to moved ones.
+- **The LDIF shown stays the change, and the guard is not in it.** The
+  charter asks for the exact change to be shown before any write, and the
+  change -- what the directory ends up holding -- is exactly the reviewed one
+  whenever the write succeeds. The assertion is a precondition whose value is
+  read at apply time, after the review; the self-checking deletion names the
+  values the baseline already binds. Putting either in the LDIF would make
+  the reviewed, exported, re-runnable artifact carry one apply's
+  precondition, and planning the guarded form instead was ruled out because
+  the interface sends the staged copy of an exact change, which the plan's
+  record would then no longer match. PLAN.md says what goes on the wire.
+- **A refused write is stale only when the baseline says so.** An assertion
+  failure is stale by definition. `noSuchAttribute`, `attributeOrValueExists`,
+  `noSuchObject` and `entryAlreadyExists` are also what a change that was
+  never going to work produces, so for those the baseline is checked again
+  and only one that no longer verifies turns the refusal into `plan_stale`.
+  Otherwise "plan again" would get the operator the same refusal.
+- **Stale at the write answers like stale at the check.** `409 conflict`,
+  `cause: plan_stale`, nothing applied. In a set after earlier changes have
+  run, the outcome carries the same code and cause with a message that does
+  not claim nothing was applied, because something was.
+- **What remains is written down, not implied away.** On a server without the
+  control: a value added to a multi-valued attribute whose other values were
+  left alone, or set on an empty one, between check and replacement; and the
+  attributes the self-checking form does not touch (naming attributes,
+  options, secrets, rules outside the set, more than 256 values). Schema and
+  configuration entries are never guarded. A second change to an entry the
+  same set already wrote goes unguarded, since the set's own write would
+  refuse it. The 389 DS 3.1.2 checked here does not advertise the control and
+  returns no `entryCSN`; CI's pinned c9s image could not be pulled to check,
+  and the code reads the capability and the attribute rather than assuming
+  either way -- a server with the control and no `entryCSN` gets the
+  self-checking form.
+
+### 2026-12-25 — locking an account, and a password generator
+
+The 2026-12-24 feature review listed both as still absent (baseline gaps #3
+and #4). The charter excludes end-user self-service and password reset; an
+administrator disabling an account is neither.
+
+- **The lock is the server's change, beside the unlock.** `PolicyReport.lock`
+  carries it and `lockUnavailable` says why there is none. The attribute is
+  chosen by what the schema defines — `nsAccountLock` → `TRUE`,
+  `pwdAccountLockedTime` → `000001010000Z` — not by a vendor name.
+- **On the ppolicy overlay it is offered only where it would bite.** Measured
+  on the harness: with `000001010000Z` in place a bind still succeeds where no
+  policy applies, and where the policy has `pwdLockout: FALSE`. A lock that
+  does not lock, under a badge that says "account locked", is worse than none.
+  The harness OpenLDAP has no `olcPPolicyDefault` (configuring one crashes the
+  pinned slapd; see slapd.conf), so its accounts are lockable only once they
+  name a policy. Reported, not changed.
+- **Replace, not add.** An entry may already hold `nsAccountLock: false`; an
+  add would then be a second value or a refusal.
+- **Read when chosen.** The "Lock account" row in More costs no request until
+  it is picked; the bulk "Stage locks" reads each selected account's report,
+  four at a time, and says which were left out and why.
+- **The generator is crypto.getRandomValues with rejection sampling**, 20
+  characters by default, at least one lower, upper, digit and symbol (a server
+  checking quality refuses a password that happens to have none), symbols that
+  survive a shell and an LDIF line unquoted. It is raised to the policy's
+  `pwdMinLength` / `passwordMinLength` where the report carries one. The
+  value lives in the dialog's state only: shown once with a copy button, never
+  logged, stored, or put in a URL, and gone when the dialog closes. Not in
+  the CLI: its only password prompt supplies, at apply, a password already
+  chosen for a saved plan, where a generated one could not be the right one.
+
+### 2026-12-25 — a subtree delete re-checks its containers; a delete binds the whole entry
+
+The 2026-12-25 feature review (NEW-1, NEW-5) found a planned subtree delete
+stopping half way when a child appeared between plan and apply, and, on a
+server without the Assertion control, a delete overtaking an edit landed after
+its plan.
+
+- **Containers are re-checked before the first change, not at their turn.** A
+  one-level `1.1` search per planned delete, bounded at the children the set
+  removes plus one, run after every baseline verifies. A child the set does not
+  remove refuses the whole set as `plan_stale`, nothing written. Checking at
+  the container's own turn would find it after the leaves were gone, which is
+  the failure being fixed. Not folded into the baseline: a child appearing is a
+  different failure with a different explanation, and the plan already reports
+  it as `has_children`.
+- **A delete's baseline binds every user attribute** (`*` in the token's
+  dependency list). What a delete destroys is the whole entry, so an edit the
+  reviewer did not see is a reason to stop. On OpenLDAP the `entryCSN`
+  assertion already refused it; on 389 DS 3.1.2 this is what does, for any edit
+  before the check. The moment between the check and the delete stays open
+  there and is written down in PLAN.md. Rejected: a no-op self-checking modify
+  just before the delete -- it is a second check, not a condition on the
+  delete, so it leaves the same window and adds a write to the entry. Tokens
+  already issued carry their dependency list, so they verify as before.
+
+### 2026-12-25 — a paging cookie is bound to its connection; /search continues like the tree
+
+The 2026-12-25 feature review (NEW-3, NEW-4): sent through another session,
+a 389 DS paging cookie started the listing over and ended it after one page
+with `truncated: false`; on OpenLDAP a `/search` continuation after any other
+paged search on the session was an opaque 502 "Protocol Error".
+
+- **The driver stamps every cookie it hands out with the connection that
+  issued it** (a process-wide generation, renewed on reconnect) and refuses one
+  stamped with another before the server sees it, as
+  `directory.ErrPagingCookieOutlived`. OpenLDAP's protocol error on a
+  continuation is reported as the same error. Rejected: trusting the server's
+  answer, because 389's restart is indistinguishable from a short last page.
+- **`/search` takes the tree's continuation** (offset + cookie), and both go
+  through one helper, `pageFrom`: a refused or outlived cookie starts the
+  listing over and steps past what was already returned, a bounded page at a
+  time. The continuation also carries a 32-bit mark of the listing's first
+  entry, so a server that answers a cookie by starting over is caught even on
+  the connection that issued it. Version 2 of the token; version 1 tree tokens
+  still decode. A `/search` cookie from before this is refused as not one Alder
+  issued (400): it carried no offset to continue from, and cookies live for
+  one listing.
+- **openapi.yaml's promise is now true** for the tree and stated for `/search`.
+  Where the error still reaches a caller (nothing to fall back on), it is
+  `409 conflict` with "start again from the first page", not a 502.
+
+### 2026-12-25 — a reference that is a required attribute's last value blocks the cleanup
+
+The 2026-12-25 feature review (NEW-2): deleting a person who is a
+`groupOfNames`' only member, with the offered reference cleanup, staged a
+`delete member` the directory refuses; "Apply N of M" then applied the delete
+without it, leaving the dangling reference the cleanup was offered to prevent.
+
+- **`/references` says so** (`lastRequiredValue`), from the referring entry's
+  own object classes and every value of the attribute, so it holds on a server
+  where `member` is optional (389 DS) and not on one where it is required.
+- **The cleanup flags it and stages nothing.** It names the entry that would be
+  left empty and says to add another value or delete it first. Rejected:
+  proposing to delete the group (a destructive change the person did not ask
+  for, found by a side panel), and a placeholder member (Alder has no such
+  convention, and inventing one would put a value in the directory nobody
+  chose). Staging the rest would reproduce the bug.
+- **A rename is unaffected**: it replaces the value in one modify, which never
+  leaves the attribute empty.
+- Not changed here: "Apply N of M" itself, for sets staged by hand. The set the
+  cleanup builds can no longer contain the invalid item.
+
+### 2026-12-25 — preflight: an unrecorded source is unknown, not a different product
+
+N4 of the 2026-12-25 UI review: every change package preflighted against the
+server it was made on said "Source and target are different products". A
+package records its source product only when asked (`recordSource`,
+`--record-source`), as CHANGE-PACKAGES.md says, and preflight counted the
+missing name as a difference. `crossVendor` is now true only when both sides
+name a product and the names differ. The default stays off: provenance is
+opt-in by design, and turning it on is a format-policy decision, not a fix.
+
+### 2026-12-25 — three more plan checks; two structural classes left to the directory
+
+The 2026-12-25 feature review listed the plan's remaining blind spots (BUG-9).
+Each rule below was measured on the harness before it was written: the change
+is refused by both servers, so planning it `invalid` withholds nothing either
+would accept.
+
+- **Integer syntax** (`invalid_integer_value`, a new problem code): RFC 4517's
+  rule exactly — `0`, or an optional minus and digits without a leading zero.
+  Both servers refuse `abc`, `007`, `-0`, `+5`, `" 5"`, `1e3` with 21 and accept
+  `-5` and twenty-three digits, so there is no size bound.
+- **A modify of `objectClass` is judged against the whole entry**, read with
+  `*` in the plan's one read for that change only (never part of the
+  baseline): an attribute no remaining class permits is
+  `attribute_not_permitted`; an attribute a newly added class requires and the
+  entry lacks is `missing_required_attribute`. Only newly required attributes
+  are judged, so an attribute the old classes required and this bind cannot
+  read is not called missing.
+- **A rename with `deleteOldRdn`** that removes the last value of a required
+  naming attribute the new RDN does not carry (`cn=mv+sn=rdn` to `cn=renamed`)
+  is `missing_required_attribute`.
+- **Not added: two structural object classes.** OpenLDAP refuses
+  `groupOfNames` + `posixGroup` (65) and `person` + `organizationalUnit`; the
+  harness 389 DS accepts both. Calling it invalid would withhold a change one
+  target server accepts, which validate.go's rule forbids, and the plan has no
+  per-item warning to carry it as one.
+
+### 2026-12-25 — memberUid resolved through uid in /members, the audit and plan impact
+
+GAP-4 of the 2026-12-25 feature review: `/references` found posixGroups by
+login, but `/members` called every `memberUid` unresolvable, the audit called
+every one `not_a_dn`, and a delete's plan impact did not count them.
+
+- **One rule, both directions.** A login names the entries in the group's
+  naming context whose `uid` holds it exactly (`memberUid` is
+  `caseExactIA5Match` on both servers; a search on `uid` is not, so the hits
+  are filtered byte for byte). `memberuid.go` holds the resolver.
+- **/members**: a login exactly one entry holds is a member, `through:
+  memberUid`; none or two stays in `unresolvable`.
+- **The audit**: a login nobody holds is in `notFound` like a DN; up to 200
+  logins are searched for one by one, past that each naming context's `uid`
+  values are read once, under the audit's existing bound.
+- **Plan impact**: a delete, or a rename that changes a `uid` naming value and
+  drops the old one, counts the posixGroups naming the login; a move does not.
+  One `(memberUid=*)` probe per naming context first, so a directory without
+  posixGroups pays one search and no per-entry reads.
+
+### 2026-12-28 — a paging continuation is bound to its request and spent once
+
+NEW-F3 of the 2026-12-25 final review: on 389 DS a continuation sent a second
+time (a retry after a lost response) returned the page after the one it had
+returned, and one sent with another filter or base was applied to that search
+instead. OpenLDAP repeats the page and refuses the mismatch, so only one
+target was wrong, silently.
+
+- **Bound to the request.** A continuation (format version 3) carries an
+  eight-byte digest of the listing it continues -- the tree's parent, or
+  /search's base, scope, parsed filter and attributes (in any order or case)
+  -- and of the position it continues from. Sent with anything else it is
+  `409 conflict`, and the server never sees its cookie. A digest, not a MAC:
+  a forged one buys nothing a request of its own could not ask for. It names
+  no session, so a continuation carried to another session still continues
+  (NEW-3).
+- **Spent once, refused after.** Each continuation carries a random nonce,
+  and the first page answered from it spends it; a second use is `409
+  conflict`, "start the listing again". Refused rather than re-read from the
+  offset because a client that sends the same cookie twice has lost track of
+  where it is, and an answer that looks like the next page would hide that.
+  A page that fails gives its claim back, so retrying a failed request works.
+  The interface's listings always follow the newest cookie, so they never
+  meet the refusal.
+- **What it costs.** The process remembers the last 65,536 spent nonces
+  (about a megabyte); a replay of an older one is answered as the first use
+  was. Versions 1 and 2 of the token are refused as not Alder's: a token lives
+  as long as one listing.
+
+### 2026-12-28 — a subtree delete looks at its containers again while it runs
+
+The 2026-12-25 final review measured the window NEW-1 left: a child added
+while a planned subtree delete was deleting the leaves passed the check made
+before the run, and in 2 of 10 tight races on the harness OpenLDAP the set
+deleted all 20 leaves and stopped at the container with a bare
+`notAllowedOnNonLeaf`.
+
+- **Looked at again, where it is cheap.** Before each delete or move of a
+  child of a container the set deletes later -- every child up to 32, then
+  every thirty-second of them -- and right before the container's own
+  delete, one one-level search for no attributes, bounded at the children the
+  set removes there plus three. A container of ten thousand children costs
+  about 32 searches. Leaves are not looked below again: that would double
+  every subtree delete's searches for the rarest case, which the directory's
+  refusal reports anyway.
+- **A stop says what appeared.** Nothing run yet: `409`, `plan_stale`, as
+  the check before the run answers. Otherwise a `failed` outcome, `conflict`
+  with `plan_stale`, naming up to three new children and their container,
+  and saying the changes before it were applied. A container delete refused
+  with `notAllowedOnNonLeaf` gets the same outcome, with what is below it
+  read after the refusal.
+- **No assertion on the parent.** The brief suggested asserting on the
+  container's state where the Assertion control exists. An assertion
+  conditions the operation on its own target, so it cannot make a leaf's
+  delete depend on its parent, and adding a child does not move the parent's
+  `entryCSN` on OpenLDAP, so asserting on the container at its own delete
+  sees nothing the delete's `notAllowedOnNonLeaf` does not. Recorded so it is
+  not tried again.
+- Measured after: 20 leaves, a child added 0-18 ms into the apply, two runs
+  of ten trials on the harness OpenLDAP: 7 to 9 refused before any write, the
+  others stopped after one or two leaves, every one naming the child. The
+  harness 389 DS was not running when this was written, so it is unmeasured
+  there. `docs/PLAN.md` lists what remains.
+
+The 409's detail now says "1 entry ... has" or "N entries ... have" rather
+than "entry(ies)".
+
+### 2026-12-28 — without the Assertion control: a precheck before a delete, a guarded add of values
+
+The 2026-12-25 final review left two writes unguarded on a server without the
+Assertion control (389 DS 3.1.2 in the harness): a delete still won over an
+edit landed in the moment after its check (7 of 10 racing trials), and an
+add of a value to an attribute that held some was sent as it was. Both are
+narrowed; neither is closed, and `docs/PLAN.md` lists what remains.
+
+- **A delete is preceded by a no-op modify.** Right before it, one modify
+  deletes every value of every attribute it can name and adds each straight
+  back: the attributes a self-checking deletion may name (a known equality
+  rule, no options, no secret, not objectClass), minus the naming attributes
+  (some servers refuse to delete a naming value even to put it back) and the
+  DN-valued ones (see below), fewest values first, at most 256 values. It
+  changes nothing but the modification time of an entry deleted the next
+  moment. Refused with `noSuchAttribute` or `noSuchObject`, it is the stale
+  write the delete would have been: the delete is not sent, and the refusal
+  is reported as `plan_stale` the usual way, after the baseline is checked
+  again. Refused for anything else -- a bind that may delete and not modify,
+  typically -- it proves nothing and the delete is sent as before, so no
+  delete that worked stops working. The reviewed LDIF is unchanged: the
+  precheck is a precondition, like the assertion.
+- **An add of values to an attribute holding up to 16 is self-checking.**
+  The held values are deleted and added back with the new ones, in the same
+  modify: it fails if any of them was removed or changed, and otherwise leaves
+  exactly what the add alone would. Past 16 values the request grows for
+  little: an add never overwrites a concurrent edit, it only lands beside it.
+- **DN-valued attributes are left out of both.** On 389 DS a delete and
+  re-add of `member` values makes the memberOf plugin rewrite every member
+  entry -- writes on entries nobody reviewed. The existing replacement guard
+  still names them, as it did: a replacement of members changes those
+  entries anyway.
+- Exercised on both servers by asking for the forms a server without the
+  control gets (`TestTheGuardsWithoutTheAssertionControl`): an edit between
+  check and write refuses each with 16 and leaves the edit standing; nothing
+  in the way, each has exactly the reviewed effect.
+
+### 2026-12-28 — the first review's open bugs 10, 12, 13, 15 and 16
+
+The 2026-12-25 final review left BUG-10, 15 and 16 open and BUG-12 and 13
+partly fixed (2026-12-24 review numbering). Each fix below needed no product
+decision; what was left is said with why.
+
+- **BUG-10, a schema add colliding with a defined OID or name.** A new
+  problem code, `definition_exists` (a conflict): an added definition whose
+  OID the schema defines for anything, or one of whose names it defines for
+  the same kind under another OID, unless the same change deletes it (a
+  replacement) or the set removed it earlier. Written to the subschema
+  subentry itself, an add with the same OID and names is how
+  `BuildSchemaChange` replaces a definition in place, and goes through; the
+  review's repro, the same add to `cn={4}alder,cn=schema,cn=config`, is a
+  conflict. Judged on the schema's structure, not on the vendor.
+- **BUG-12, a certificate without `;binary`.** The 17 a server answers for
+  `userCertificate` and the other RFC 4523 attributes sent without the
+  option now says to send `name;binary`, not "check the spelling". Left: the
+  plan stays silent and the editor does not add the option. One target
+  (OpenLDAP) requires it and the other accepts both, and nothing a server
+  announces says which, so a plan rule would either withhold a change 389 DS
+  accepts or branch on the vendor.
+- **BUG-13, template values.** A value of a DN-syntax attribute that does
+  not parse as a DN is refused at render (400), as both servers refuse it. A
+  posix account whose `gidNumber` no posixGroup this session can read holds
+  renders with `warnings` in the response: the directory accepts it, and a
+  group created afterwards is legitimate. Left: the interface does not show
+  `warnings` yet (the web screens are another change's), and nothing checks
+  that the uid is free elsewhere, which stays the directory's job.
+- **BUG-15, the filter suggestion.** "e.g. (…)" is offered only when the
+  wrapped input parses; `cn=a*)(uid=*` is told to combine filters with
+  `(&...)` or `(|...)` instead.
+- **BUG-16, the index caveat.** It said neither server indexes existing
+  entries on its own. OpenLDAP builds an index added through `cn=config`
+  from the existing entries itself, in the background; 389 DS needs a
+  reindex task. The caveat, `alder indexes advise --help`, CLI.md and
+  CONFIG-SNAPSHOTS.md now say so.
+
+### 2026-12-28 — "Save plan" in the changeset review
+
+The 2026-12-25 final review: a saved plan could be loaded in the web
+interface (2026-10-16) but only the command line could make one. The
+changeset review now has **Save plan** beside a checked plan, and it writes
+the file `alder plan --output` writes, which `alder apply --plan` and *Load
+plan* read.
+
+- **No new API.** The command line's writer (`writeSaved`) runs over the
+  API it already had: the plan's records without their baselines; a
+  modification expecting the attributes it touches as `GET /entry` reads them
+  now, by the name the entry returns; a deletion expecting the whole entry,
+  exhaustively; a rename expecting the identity attribute, the naming values
+  and the count below it; then the saved changes planned once more with
+  `POST /plan`, and the file offered only when every change applies and the
+  plan matches the one shown (action, membership, count below). It lives in
+  `web/src/lib/save-plan.ts`, in its own component, next to the reader.
+  Putting the writer behind a server endpoint would have moved a second copy
+  of the format into `internal/api` for no gain; the command line's reader
+  reads the page's file (checked in a throwaway test against
+  `decodeSavedPlan` when this was written).
+- **The same refusals.** Not saved: a plan with a conflict or an invalid
+  change (a saved plan is applied whole or not at all), a password change
+  (a saved plan never holds a password, and the page cannot supply it at
+  apply: the command line can, with the password left out), a change that
+  carries its own expectation, a withheld value, a sensitive attribute a
+  modification would have to expect, a rename whose entry has no readable
+  identity. The message says why, and nothing is downloaded.
+- **What the file binds.** `host:port`, the bind DN and the configuration
+  identity of the session, as the command line binds them; `input` is
+  `changes`, with the SHA-256 of the staged changes as JSON, informational as
+  it is for `alder plan`. `alderVersion` is the server's `/source` version.
+- Hidden while the basket is exactly a loaded saved plan: that file is
+  already the saved plan, and re-saving it would drop its expectations.
+
+### 2026-12-28 — malformed input exits 7; Ctrl+C at a password prompt exits 5
+
+From the CLI review of 2026-12-25 (p-12, m-6). Two outcomes moved out of 8,
+"anything else", into the number that already described them. Exit codes are
+covered by the 1.x promise (COMPATIBILITY.md, section 3), so this is recorded
+as a change to it, not slipped in as a fix.
+
+- **An input that does not parse exits 7.** `get 'bad dn'`, `search '(bad'`,
+  an LDIF that does not parse, a file that is not the JSON document it
+  should be (a snapshot, change requests, a package, a preflight artifact, a
+  replication or configuration document) exited 8, beside "the server could
+  not be reached". The fix for both is different: one is in what was typed,
+  the other is to try again. 7 already said "the command line was wrong";
+  what it names is part of it. The client's own checks use `malformedf`;
+  Alder's refusals of the same kind -- `bad_request`, `ldif_mode_mismatch`,
+  `snapshot_invalid`, `package_invalid`, `recovery_invalid` -- are mapped in
+  `refusal`. Nothing was written in any of them.
+- **Not moved:** a file that cannot be read (8: the path may be right and
+  the disk wrong), a document that parses but fails its checksum or comes
+  from a newer format (8: it is well formed, something else is wrong), a
+  signature that does not verify (8, as SIGNING.md says), and a project that
+  is not valid (3: `project validate` answers that question, and 3 is its
+  documented answer, YAML syntax included).
+- **Ctrl+C, SIGTERM or `--timeout` at a password prompt exits 5.** It exited
+  8 (`interrupted`), while the same key at apply's question exits 5. At the
+  prompt nothing has been sent with the password and nothing written, which
+  is exactly what 5 says; the `Local` code stays `interrupted` (or
+  `timeout`). Ctrl+C anywhere else still exits 8.
+- **Why not leave it for 2.0.** The promise exists so a script's branches
+  keep meaning what they meant. A script that branches on 8 to retry would
+  retry a typo forever; on 7, it stops. The numbers move toward what the
+  table already says, in the release that has not shipped yet (1.44), and
+  COMPATIBILITY.md lists both under 1.44.
+
+### 2026-12-28 — the last mod-spec of a record may leave out its "-"
+
+N-10 of the CLI review: `replace: description` / `description: third` at the
+end of a record, with no `-`, was refused as "not terminated", where
+`ldapmodify` applies it. RFC 2849 asks for the `-`, but at the end of a
+record nothing is ambiguous: the blank line ends the mod-spec, and a value
+line naming another attribute is still refused. So the reader accepts it
+there -- **when the mod-spec carries a value**. One with none (`replace:
+description` and nothing after) removes every value, and is exactly what a
+file cut short looks like; it still needs its `-`, and the error says how to
+mean it. One reader serves the server, the client and the web interface,
+so they all accept the same documents.

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import {
   Loader2,
   Plus,
@@ -25,7 +25,7 @@ import {
   TabsTrigger,
 } from "@/components/ui";
 import { ChangeDialog, ErrorNote } from "@/components/change-dialog";
-import { EntryTable } from "@/components/entry-table";
+import { EntryTable, type EntryTableHandle } from "@/components/entry-table";
 import { BulkEditDialog } from "@/features/bulk-edit";
 import { GroupMembersDialog, pickedFromRows } from "@/features/group-members";
 import type { MembersOperation } from "@/lib/group-members";
@@ -46,6 +46,9 @@ import {
   type SavedSearchOrigin,
 } from "@/lib/saved-search";
 import { safeText } from "@/lib/display";
+import { defaultLimit, maxLimit, nextPageSize, parseLimit } from "@/lib/search-limit";
+import { joinPages, type SearchPage } from "@/lib/search-pages";
+import { useDirectoryHealth } from "@/lib/directory-health";
 import { cn } from "@/lib/utils";
 
 type Scope = "base" | "one" | "sub";
@@ -98,46 +101,77 @@ export function SearchPanel({
   // sharing.
   const [draftBase, setDraftBase] = useState(base);
   const [draftFilter, setDraftFilter] = useState(filter);
-  const [draftLimit, setDraftLimit] = useState(limit);
+  // Text, not a number: an empty box is a box being retyped, and turning it
+  // back into 100 under the cursor made "type a new limit" a select-all job.
+  const [draftLimit, setDraftLimit] = useState(String(limit));
+  const limitValue = parseLimit(draftLimit);
 
   // A location reached by back, forward or a pasted link has to land in the
   // boxes, or the page would show one search and have run another.
   useEffect(() => setDraftBase(base), [base]);
   useEffect(() => setDraftFilter(filter), [filter]);
-  useEffect(() => setDraftLimit(limit), [limit]);
+  useEffect(() => setDraftLimit(String(limit)), [limit]);
 
   const current: CurrentSearch = { base, scope, filter, limit, attrs, cols };
   const fromFile = showsOrigin(origin, current) ? origin : null;
   const asked = attrs.length > 0 ? attrs : defaultAttributes;
 
-  const search = useQuery<SearchResponse, ApiFailure>({
-    queryKey: ["search", base, scope, filter, limit, asked.join(",")],
+  const queryKey = ["search", base, scope, filter, limit, asked.join(",")];
+  const queryClient = useQueryClient();
+  const search = useInfiniteQuery<
+    SearchResponse,
+    ApiFailure,
+    InfiniteData<SearchResponse, SearchPage>,
+    typeof queryKey,
+    SearchPage
+  >({
+    queryKey,
     // Nothing runs without a base: an empty one searches the root DSE, which is
     // never what was meant.
     enabled: base !== "",
-    queryFn: async () =>
+    // The first page is the limit the user chose. "Load more" continues the
+    // same search from the server's paging cookie and appends what it
+    // brings, rather than running the whole search again with a bigger
+    // limit and throwing the rows already on screen away.
+    initialPageParam: { size: limit },
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((n, p) => n + p.entries.length, 0);
+      if (!last.cookie || loaded >= maxLimit) return undefined;
+      return { cookie: last.cookie, size: nextPageSize(loaded) };
+    },
+    queryFn: async ({ pageParam }) =>
       unwrap(
         await api.POST("/search", {
           body: {
             baseDn: base,
             scope,
             filter,
-            limit,
+            limit: pageParam.size,
             // The page size is a wire detail; the limit is what the user chose.
-            pageSize: Math.min(limit, 200),
+            pageSize: Math.min(pageParam.size, 200),
             attributes: asked,
+            cookie: pageParam.cookie,
           },
         }),
       ),
   });
+  const data = useMemo(() => (search.data ? joinPages(search.data.pages) : undefined), [search.data]);
 
-  const run = () =>
-    onChange({ base: draftBase, filter: draftFilter, limit: draftLimit, scope });
+  // The Search button always asks the directory. With the same base, filter
+  // and limit the address does not change, so nothing re-ran and the cached
+  // answer stayed on screen -- as though fresh, after the directory had gone.
+  const run = () => {
+    const next = { base: draftBase, filter: draftFilter, limit: limitValue ?? defaultLimit, scope };
+    if (next.base === base && next.filter === filter && next.limit === limit) {
+      void queryClient.resetQueries({ queryKey, exact: true });
+      return;
+    }
+    onChange(next);
+  };
 
   return (
     <div className="screen-shell flex h-full min-h-0 flex-col">
       <div className="shrink-0 space-y-3 border-b border-border p-5">
-        <p className="screen-kicker">Directory intelligence</p>
         {fromFile ? (
           // From the session's memory, never from the URL: a link cannot
           // claim to be a reviewed file. Edited, the search is an ordinary one.
@@ -166,9 +200,9 @@ export function SearchPanel({
             />
           </div>
           <div className="space-y-1.5">
-            <Label>Scope</Label>
+            <Label htmlFor="scope">Scope</Label>
             <Select value={scope} onValueChange={(v) => onChange({ scope: v as Scope })}>
-              <SelectTrigger>
+              <SelectTrigger id="scope">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -182,12 +216,22 @@ export function SearchPanel({
             <Label htmlFor="limit">Limit</Label>
             <Input
               id="limit"
-              type="number"
-              min={1}
-              max={10000}
+              inputMode="numeric"
               value={draftLimit}
-              onChange={(e) => setDraftLimit(Number(e.target.value) || 100)}
+              aria-invalid={limitValue === null && draftLimit.trim() !== ""}
+              aria-describedby="limit-hint"
+              onChange={(e) => setDraftLimit(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && run()}
             />
+            {/* Said, not done silently: what an empty or impossible limit
+                becomes when the search runs. */}
+            <p id="limit-hint" className="text-xs text-muted-foreground">
+              {draftLimit.trim() === ""
+                ? `Empty runs with ${defaultLimit}.`
+                : limitValue === null
+                  ? `1 to ${maxLimit}; this runs with ${defaultLimit}.`
+                  : `Up to ${maxLimit}.`}
+            </p>
           </div>
         </div>
 
@@ -202,6 +246,7 @@ export function SearchPanel({
               <Input
                 value={draftFilter}
                 className="font-dn"
+                aria-label="Search filter"
                 placeholder="(objectClass=inetOrgPerson)"
                 onChange={(e) => setDraftFilter(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && run()}
@@ -212,10 +257,9 @@ export function SearchPanel({
               </Button>
             </div>
             <p className="mt-1.5 text-xs text-muted-foreground">
-              An RFC 4515 filter. It is parsed, not pasted: a value containing
-              filter metacharacters becomes an escaped assertion, never
-              structure. The search is in the address bar, so the link
-              reproduces it exactly.
+              An RFC 4515 filter, parsed rather than pasted, so no value can
+              change its structure. The address bar holds the search: the link
+              runs it again.
             </p>
           </TabsContent>
 
@@ -223,7 +267,7 @@ export function SearchPanel({
             <FilterBuilder
               onApply={(f) => {
                 setDraftFilter(f);
-                onChange({ base: draftBase, filter: f, limit: draftLimit, scope });
+                onChange({ base: draftBase, filter: f, limit: limitValue ?? defaultLimit, scope });
               }}
             />
           </TabsContent>
@@ -235,9 +279,10 @@ export function SearchPanel({
           <div className="p-4">
             <ErrorNote title="The search failed" error={search.error} />
           </div>
-        ) : search.data ? (
+        ) : data ? (
           <Results
-            data={search.data}
+            data={data}
+            fetchedAt={search.dataUpdatedAt}
             base={base}
             scope={scope}
             filter={filter}
@@ -251,6 +296,9 @@ export function SearchPanel({
             readOnly={readOnly}
             onOpenEntry={onOpenEntry}
             onReviewChangeset={onReviewChangeset}
+            loadingMore={search.isFetchingNextPage}
+            nextPageSize={search.hasNextPage ? nextPageSize(data.entries.length) : undefined}
+            onLoadMore={search.hasNextPage ? () => void search.fetchNextPage() : undefined}
           />
         ) : search.isFetching ? (
           <p className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
@@ -269,6 +317,7 @@ export function SearchPanel({
 
 function Results({
   data,
+  fetchedAt,
   base,
   scope,
   filter,
@@ -279,8 +328,13 @@ function Results({
   readOnly,
   onOpenEntry,
   onReviewChangeset,
+  onLoadMore,
+  nextPageSize: more,
+  loadingMore,
 }: {
   data: SearchResponse;
+  /** When the directory gave this answer, as a time in milliseconds. */
+  fetchedAt: number;
   base: string;
   scope: Scope;
   filter: string;
@@ -289,6 +343,11 @@ function Results({
   cols: string[];
   /** The search as a .search.yaml file, for Save as file. */
   saveAs: { text: string; filename: string };
+  /** Continues the same search for the next page; absent when there is no more to get. */
+  onLoadMore?: () => void;
+  /** How many entries the next page asks for. */
+  nextPageSize?: number;
+  loadingMore?: boolean;
   readOnly: boolean;
   onOpenEntry: (dn: string, forEdit?: boolean) => void;
   onReviewChangeset: () => void;
@@ -298,6 +357,23 @@ function Results({
   const [editing, setEditing] = useState<SearchResultEntry[] | null>(null);
   const [membership, setMembership] = useState<{ rows: SearchResultEntry[]; op: MembersOperation } | null>(null);
   const [membersChange, setMembersChange] = useState<ChangeRequest | null>(null);
+  // Load more keeps the keyboard where it was. The button stays focusable while
+  // the longer answer comes back (aria-disabled, not disabled: a disabled
+  // button that has focus hands it to <body>), and when the answer is the last
+  // page the bar goes away, so focus moves to the first row it brought.
+  const table = useRef<EntryTableHandle>(null);
+  const loadedFrom = useRef<number | null>(null);
+  useEffect(() => {
+    const from = loadedFrom.current;
+    if (from === null || loadingMore || data.entries.length <= from) return;
+    loadedFrom.current = null;
+    if (onLoadMore && document.activeElement?.closest("[data-load-more]")) return;
+    table.current?.focusRow(from);
+  }, [data.entries.length, loadingMore, onLoadMore]);
+  // An answer from before the directory stopped answering is not today's
+  // answer, and the header's badge is easy to miss from down here.
+  const health = useDirectoryHealth();
+  const outdated = health.kind === "unreachable" && health.at > fetchedAt;
   // The columns are the attributes that were asked for and that something
   // actually returned. A search spans object classes, so a fixed set would show
   // an email column over a page of organizational units.
@@ -327,6 +403,14 @@ function Results({
           {data.entries.length} {data.entries.length === 1 ? "entry" : "entries"}
         </span>
         {data.took ? <span className="text-muted-foreground">in {data.took}</span> : null}
+        <span className="text-muted-foreground" title={new Date(fetchedAt).toLocaleString()}>
+          as of {new Date(fetchedAt).toLocaleTimeString()}
+        </span>
+        {outdated ? (
+          <Badge variant="warning" title="The directory has stopped answering since. Search again to ask it.">
+            from before the directory stopped answering
+          </Badge>
+        ) : null}
         {data.truncated ? (
           <Badge variant="warning">
             truncated — there are more results than were returned
@@ -374,7 +458,7 @@ function Results({
             dn={base}
             scope={scope}
             filter={filter}
-            limit={limit}
+            limit={Math.max(limit, data.entries.length)}
             label="Export these"
           />
         </span>
@@ -384,10 +468,9 @@ function Results({
         <div className="shrink-0 space-y-2 border-b border-border px-4 py-3">
           <LdifBlock text={data.command} language="shell" filename="search.sh" />
           <p className="text-xs text-muted-foreground">
-            The filter is the one the server parsed and sent, which is not
-            always the text in the box — that is the point of parsing it.{" "}
-            <span className="font-dn">-W</span> prompts for the password; it is
-            not here, and it never will be.
+            The filter as the server parsed it, which may differ from the box.{" "}
+            <span className="font-dn">-W</span> prompts for the password, which
+            is never written here.
           </p>
         </div>
       ) : null}
@@ -411,6 +494,7 @@ function Results({
 
       <div className="min-h-0 flex-1 overflow-hidden">
         <EntryTable
+          ref={table}
           columns={columns}
           entries={data.entries}
           truncated={data.truncated}
@@ -428,15 +512,40 @@ function Results({
             <div className="max-w-prose space-y-2">
               <p className="font-medium text-foreground">Nothing matched.</p>
               <p>
-                The filter was valid; the directory holds no entry satisfying it
-                under this base. A directory answers "nothing matched" and "you
-                may not see these" identically, so an unexpected empty result can
-                also be the bind identity.
+                The filter is valid and nothing under this base matches it, or
+                this login may not see what does: a directory answers both the
+                same way.
               </p>
             </div>
           }
         />
       </div>
+
+      {onLoadMore ? (
+        <div data-load-more className="flex shrink-0 items-center gap-3 border-t border-border px-4 py-2 text-sm">
+          <span className="text-muted-foreground tabular-nums" aria-live="polite">
+            Showing the first {data.entries.length}.
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-disabled={loadingMore || undefined}
+            aria-busy={loadingMore || undefined}
+            className={cn(loadingMore && "cursor-wait opacity-70")}
+            onClick={() => {
+              if (loadingMore) return;
+              loadedFrom.current = data.entries.length;
+              onLoadMore();
+            }}
+          >
+            {loadingMore ? <Loader2 className="animate-spin" /> : null}
+            Load {more ?? defaultLimit} more
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            Continues the same search. The link still runs the first {limit}.
+          </span>
+        </div>
+      ) : null}
 
       <BulkEditDialog
         open={editing !== null}
@@ -490,7 +599,7 @@ function FilterBuilder({ onApply }: { onApply: (filter: string) => void }) {
       <div className="flex items-center gap-2 text-sm">
         <span className="text-muted-foreground">Match</span>
         <Select value={join} onValueChange={(v) => setJoin(v as "and" | "or")}>
-          <SelectTrigger className="w-28">
+          <SelectTrigger className="w-28" aria-label="Match all or any of the conditions">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -507,6 +616,7 @@ function FilterBuilder({ onApply }: { onApply: (filter: string) => void }) {
           <div key={i} className="flex flex-wrap items-center gap-2">
             <Input
               value={clause.attribute}
+              aria-label={`Condition ${i + 1} attribute`}
               placeholder="attribute"
               className={cn(
                 "w-44 font-dn",
@@ -525,7 +635,7 @@ function FilterBuilder({ onApply }: { onApply: (filter: string) => void }) {
               onChange={(e) => set(i, { attribute: e.target.value })}
             />
             <Select value={clause.op} onValueChange={(v) => set(i, { op: v })}>
-              <SelectTrigger className="w-36">
+              <SelectTrigger className="w-36" aria-label={`Condition ${i + 1} operator`}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -539,6 +649,7 @@ function FilterBuilder({ onApply }: { onApply: (filter: string) => void }) {
             {needsValue ? (
               <Input
                 value={clause.value}
+                aria-label={`Condition ${i + 1} value`}
                 placeholder="value"
                 className="w-56 font-dn"
                 onChange={(e) => set(i, { value: e.target.value })}

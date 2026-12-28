@@ -168,7 +168,10 @@ func TestAPackageFromOneServerIsPortableOnTheOther(t *testing.T) {
 			removeFlightState(t, target, targetSess, targetEntry)
 			t.Cleanup(func() { removeFlightState(t, target, targetSess, targetEntry) })
 
-			document := buildPackage(t, sourceClient, sourceBase, flightChanges(t, sourceSess, sourceTarget), "flight proof")
+			title, record := "flight proof", true
+			document := buildPackageWith(t, sourceClient, sourceBase, api.PackageBuildRequest{
+				Title: &title, Changes: flightChanges(t, sourceSess, sourceTarget), RecordSource: &record,
+			})
 			r := preflightOverHTTP(t, targetClient, targetBase, document, targetEntry)
 			counts := codeCounts(r)
 			if r.Overall != api.PreflightCompatible || !r.Complete {
@@ -177,6 +180,7 @@ func TestAPackageFromOneServerIsPortableOnTheOther(t *testing.T) {
 			if !r.Target.CrossVendor {
 				t.Errorf("the servers were not reported as different products")
 			}
+
 			if counts["definition_portable"] != 2 || counts["change_portable"] != 2 || counts["reference_ready"] != 1 ||
 				counts["reference_provided_by_source"] != 1 {
 				t.Errorf("codes %v", counts)

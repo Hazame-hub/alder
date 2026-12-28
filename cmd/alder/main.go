@@ -32,15 +32,21 @@ func rootWith(env *cli.Env) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "alder",
 		Short: "A directory engineering tool for OpenLDAP and 389 Directory Server",
-		Long: "Alder is a web UI for engineering LDAP directories.\n\n" +
-			"Browse the schema, edit entries safely, and export every change as\n" +
-			"LDIF or as an Ansible task. Nothing is written to a directory without\n" +
-			"showing the exact LDIF change record first.",
+		Long: "Alder engineers LDAP directories, from the command line and in a web UI.\n\n" +
+			"Snapshot, compare, plan and apply changes; keep a directory's intended\n" +
+			"state in a project; sign what you hand over. Nothing is written to a\n" +
+			"directory without showing the exact change first.\n\n" +
+			"Getting started: run alder serve (the web UI and the API), then point\n" +
+			"the directory commands at it with --api-url or ALDER_API_URL, and the\n" +
+			"directory with --host, --bind-dn and ALDER_BIND_PASSWORD. The signing\n" +
+			"commands and project validate need neither. docs/GETTING-STARTED.md\n" +
+			"walks through it.",
 		SilenceUsage: true,
 		Version:      buildVersion(),
 	}
 	root.AddCommand(serveCmd())
 	root.AddCommand(cli.Commands(env)...)
+	cli.ConfigureHelp(root)
 	return root
 }
 

@@ -44,13 +44,40 @@ TabsTrigger.displayName = TabsPrimitive.Trigger.displayName;
 const TabsContent = React.forwardRef<
   React.ComponentRef<typeof TabsPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof TabsPrimitive.Content>
->(({ className, ...props }, ref) => (
-  <TabsPrimitive.Content
-    ref={ref}
-    className={cn("focus-visible:outline-none", className)}
-    {...props}
-  />
-));
+>(({ className, ...props }, forwarded) => {
+  // Radix makes every panel a tab stop. The pattern asks for that only when
+  // the panel holds nothing focusable of its own: in front of a panel that
+  // opens with a filter box, it was a stop that announced the panel and did
+  // nothing. A panel of plain text (an LDIF preview) keeps it, so it can be
+  // scrolled from the keyboard.
+  const [el, setEl] = React.useState<HTMLDivElement | null>(null);
+  const [holdsFocusable, setHoldsFocusable] = React.useState(false);
+  React.useEffect(() => {
+    if (!el) return;
+    const check = () => setHoldsFocusable(el.querySelector(focusableSelector) !== null);
+    check();
+    const observer = new MutationObserver(check);
+    observer.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "tabindex"] });
+    return () => observer.disconnect();
+  }, [el]);
+  return (
+    <TabsPrimitive.Content
+      ref={(node) => {
+        setEl(node);
+        if (typeof forwarded === "function") forwarded(node);
+        else if (forwarded) forwarded.current = node;
+      }}
+      tabIndex={holdsFocusable ? -1 : 0}
+      className={cn(
+        "rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        className,
+      )}
+      {...props}
+    />
+  );
+});
+const focusableSelector =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 TabsContent.displayName = TabsPrimitive.Content.displayName;
 
 /* --- checkbox ------------------------------------------------------------ */

@@ -2,6 +2,7 @@ package ldapdriver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -111,13 +112,24 @@ func (s *session) configSchemaTargets(ctx context.Context, caps directory.Capabi
 	if err != nil {
 		// Overwhelmingly this is the ordinary case of a session bound to the
 		// data suffix, which has no rights in the configuration tree and is
-		// told the entry does not exist. Say what would change it.
+		// told the entry does not exist. Say what would change it -- without
+		// the result code for that ordinary case: "(No Such Object (code
+		// 32))" in a sentence that already says the session cannot read it
+		// is protocol noise. Anything else keeps its reason.
+		reason := ""
+		// searchLocked returns this package's *Error, not the library's, so
+		// the library's IsErrorAnyOf never matched here.
+		var de *Error
+		ordinary := errors.As(err, &de) && (de.IsNoSuchObject() || de.IsInsufficientAccess())
+		if !ordinary && !ldap.IsErrorAnyOf(err, ldap.LDAPResultNoSuchObject, ldap.LDAPResultInsufficientAccessRights) {
+			reason = fmt.Sprintf(" (%s)", err)
+		}
 		return directory.SchemaWrite{
 			Style: directory.SchemaStyleNone,
 			Unavailable: fmt.Sprintf(
 				"This server keeps its schema in its configuration tree, under %s, and this session "+
-					"cannot read it (%s). Connect with an account that has rights there to edit the schema.",
-				base, err),
+					"cannot read it%s. Connect with an account that has rights there to edit the schema.",
+				base, reason),
 		}
 	}
 	if len(res.Entries) == 0 {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { jumpShortcut } from "./shortcut";
+import { jumpKeyShortcuts, jumpShortcut } from "./shortcut";
 
 describe("how the jump shortcut is written", () => {
   it("uses the command key on Apple platforms", () => {
@@ -23,5 +23,12 @@ describe("how the jump shortcut is written", () => {
 
   it("reads the running platform when asked nothing", () => {
     expect(["⌘K", "Ctrl K"]).toContain(jumpShortcut());
+  });
+});
+
+describe("the shortcut for aria-keyshortcuts", () => {
+  it("names the keys by their key values", () => {
+    expect(jumpKeyShortcuts("MacIntel")).toBe("Meta+K");
+    expect(jumpKeyShortcuts("Win32")).toBe("Control+K");
   });
 });

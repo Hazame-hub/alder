@@ -69,6 +69,32 @@ the report says so and stops. A change invented for an attribute Alder has
 never seen would be a write nobody asked for, on the screen whose whole point
 is that it reports rather than decides.
 
+## Locking an account
+
+The counterpart of the unlock, for an administrator who needs an account to
+stop binding now — somebody has left, a credential leaked. It is an
+administrator action on the directory, not end-user self-service. On the entry
+page it is **More → Lock account** on any account that is not already locked;
+in Users, select rows and **Stage locks**. Either way the change is the one
+the account's own report carries as `lock`, derived by the server, and goes
+through the ordinary review: the exact LDIF, then apply or add to the
+changeset.
+
+| Server publishes | Change | Offered when |
+|---|---|---|
+| `nsAccountLock` (389 DS) | `replace: nsAccountLock` / `TRUE` | always; the server refuses every bind ("Account inactivated", code 53) |
+| `pwdAccountLockedTime` (OpenLDAP with ppolicy) | `replace: pwdAccountLockedTime` / `000001010000Z` | only when the policy in force on the account is known and sets `pwdLockout: TRUE` |
+| neither | none | never: the report says the schema defines no attribute that locks (ppolicy not loaded) |
+
+The OpenLDAP condition was measured on the harness, not read: with the value
+in place, **a bind still succeeds** on an account no policy applies to (no
+`pwdPolicySubentry` and no `olcPPolicyDefault`) and on one whose policy has
+`pwdLockout: FALSE`. Offering the change there would write a lock that locks
+nothing, and the badge would then say the account was locked. So the report
+offers no lock and carries `lockUnavailable`, the sentence the dialog shows
+instead. The harness OpenLDAP has no default policy, so an account there is
+lockable only once it names one.
+
 ## What it is not
 
 > This is what the server records about the account and the policy it names,
@@ -133,9 +159,9 @@ in force is one click away rather than three screens away.
 ## The API
 
 `GET /policy?dn=<dn>` returns a `PolicyReport`. Read-only; there is no
-endpoint that writes a policy or unlocks an account, and unlocking one is an
-ordinary modification through the editor, with the LDIF preview and the plan
-like any other change.
+endpoint that writes a policy or locks or unlocks an account. The report's
+`unlock` and `lock` are ordinary `ChangeRequest`s, sent through the plan and
+apply like any other change; `lockUnavailable` says why there is no `lock`.
 
 ## What is not here
 

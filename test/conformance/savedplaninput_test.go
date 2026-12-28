@@ -32,8 +32,8 @@ func TestASavedChangeSetPlanOnBothServers(t *testing.T) {
 			}
 			first = startAlder(t)
 			saved = filepath.Join(dir, "change.plan.json")
-			r := alderCLI(t, first, s, cliOpts{}, "plan", ldif, "--out", saved)
-			wantExit(t, r, cli.ExitOK, "plan --out")
+			r := alderCLI(t, first, s, cliOpts{}, "plan", ldif, "--output", saved)
+			wantExit(t, r, cli.ExitOK, "plan --output")
 			if got := titleOf(t, sess); got != "Before" || !exists(t, sess, gone) {
 				t.Fatalf("saving a plan wrote to the directory: title %q, deleted entry present %v", got, exists(t, sess, gone))
 			}

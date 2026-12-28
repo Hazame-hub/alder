@@ -161,7 +161,10 @@ func definitionName(definition string) string {
 	return rest[:end]
 }
 
-func renderPackageValidation(w io.Writer, v apiclient.PackageValidation) {
+// renderPackageValidation shows what a package means here. asPlan is plan or
+// apply --package, where the plan follows at once: the closing note that
+// points at alder plan --package would point at itself.
+func renderPackageValidation(w io.Writer, v apiclient.PackageValidation, asPlan bool) {
 	writef(w, "Package %s against %s\n", safe(v.PackageId), targetLine(v.Target))
 	writef(w, "  checksum %s\n", v.Integrity)
 	writeln(w)
@@ -204,7 +207,13 @@ func renderPackageValidation(w io.Writer, v apiclient.PackageValidation) {
 		if item.Destructive {
 			mark = "!"
 		}
-		writef(w, "%s %-18s %-10s %s\n", mark, item.Status, item.Id, safe(text(item.Label)))
+		// The label is the package author's; without one, the entry the
+		// change is about says what it is, as the plan would.
+		label := safe(text(item.Label))
+		if label == "" && item.Changes != nil && len(*item.Changes) > 0 {
+			label = safe((*item.Changes)[0].Dn)
+		}
+		writeln(w, strings.TrimRight(fmt.Sprintf("%s %-18s %-10s %s", mark, item.Status, item.Id, label), " "))
 		for _, p := range derefProblems(item.Problems) {
 			line := "      " + string(p.Code)
 			if subject := safe(text(p.Subject)); subject != "" {
@@ -216,9 +225,11 @@ func renderPackageValidation(w io.Writer, v apiclient.PackageValidation) {
 			}
 		}
 	}
-	writeln(w)
-	writeln(w, "Nothing has been applied. alder plan --package shows what would be, and")
-	writeln(w, "alder apply --package applies exactly the plan it shows.")
+	if !asPlan {
+		writeln(w)
+		writeln(w, "Nothing has been applied. alder plan --package shows what would be, and")
+		writeln(w, "alder apply --package applies exactly the plan it shows.")
+	}
 }
 
 func derefProblems(problems *[]apiclient.PackageProblem) []apiclient.PackageProblem {

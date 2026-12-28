@@ -221,6 +221,18 @@ export ALDER_BIND_DN=cn=admin,dc=alder,dc=test
 export ALDER_BIND_PASSWORD=alder-admin
 ```
 
+Read one entry first. `alder get` prints it as plain LDIF, `objectClass`
+first and the rest in a stable order; `--json` gives
+`{"dn": …, "attributes": {…}}` for a script, and `alder search FILTER --base DN`
+does the same for every entry a filter matches:
+
+```console
+$ alder get uid=user0004,ou=people,dc=alder,dc=test --attributes cn,loginShell
+dn: uid=user0004,ou=people,dc=alder,dc=test
+cn: Erin Adler
+loginShell: /bin/bash
+```
+
 Capture a subtree, change one entry behind Alder's back, and compare:
 
 ```console
@@ -229,13 +241,8 @@ Captured 305 entries (sub of ou=people,dc=alder,dc=test) to people.json, sha256:
 
 $ alder diff people.json @live
 …
-305 entries compared
-    0 added
-    1 modified
-    0 removed
-    0 renamed
-  304 unchanged
-    0 unknown
+305 entries compared: 1 modified, 304 unchanged.
+Compared byte for byte, with no shared equality rule: alderBadgePhoto
 
 modified  uid=user0004,ou=people,dc=alder,dc=test
   loginShell
@@ -285,7 +292,9 @@ project format's, and [`examples/project/`](../examples/project/) a project
 with the GitHub Actions and GitLab CI that check it, and an optional job that
 applies a saved plan once someone approves it. The web interface opens the
 same folder with *Open project* on the Import screen, and plans it against
-the directory you are connected to.
+the directory you are connected to. A changeset checked in the web interface
+can be saved the same way with *Save plan*, and applied later with
+`alder apply --plan` or *Load plan*.
 
 ## 9. Point it at your own directory
 
@@ -309,5 +318,6 @@ When you are ready to use Alder on a directory that matters:
 - **Know what is promised.** [COMPATIBILITY.md](COMPATIBILITY.md) says what
   1.x will not change under you.
 
-Every flag also reads an `ALDER_<FLAG_NAME>` environment variable, and
-`alder serve --help` lists them all.
+Every flag of `alder serve` also reads an environment variable: its name in
+capitals, with dashes as underscores, behind `ALDER_` (`--allowed-targets`
+reads `ALDER_ALLOWED_TARGETS`). `alder serve --help` lists the flags.
