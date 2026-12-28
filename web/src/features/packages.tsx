@@ -7,7 +7,8 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { ErrorNote } from "@/components/change-dialog";
 import { DownloadButton } from "@/components/ldif-block";
-import { SignatureBadge, SignatureDetails } from "@/components/signature-details";
+import { SignatureDetails } from "@/components/signature-details";
+import { formatInstant } from "@/lib/values";
 import { changeset, useChangeset } from "@/lib/changeset";
 import { safeText } from "@/lib/display";
 import { EmptyState } from "@/components/empty-state";
@@ -232,7 +233,7 @@ function PackageCard({
         <div>
           <h3 className="font-medium">{safeText(i.title) || "Untitled package"}</h3>
           <p className="font-mono text-xs text-muted-foreground">
-            {safeText(i.packageId)} · created {safeText(i.createdAt)} · {loaded.origin}
+            {safeText(i.packageId)} · created <span title={safeText(i.createdAt)}>{safeText(formatInstant(i.createdAt))}</span> · {loaded.origin}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -244,12 +245,13 @@ function PackageCard({
       </div>
       {i.description ? <p className="text-sm">{safeText(i.description)}</p> : null}
       <div className="flex flex-wrap gap-1 text-sm">
-        <Badge variant="outline">{c.changes} changes</Badge>
+        <Badge variant="outline">
+          {c.changes} {c.changes === 1 ? "change" : "changes"}
+        </Badge>
         <Badge variant="outline">{c.schema} schema</Badge>
         <Badge variant="outline">{c.data} data</Badge>
         {c.destructive > 0 ? <Badge variant="destructive">{c.destructive} destructive</Badge> : null}
         <Badge variant={i.integrity === "verified" ? "success" : "warning"}>checksum {i.integrity}</Badge>
-        <SignatureBadge signature={i.signature} />
       </div>
       <SignatureDetails signature={i.signature} />
       {c.omitted > 0 ? (
