@@ -67,6 +67,10 @@ test("accessibility: every screen passes axe (WCAG 2.1 AA and best practices)", 
   // Fifteen pages analysed, on a shared runner.
   test.setTimeout(240_000);
   const { page } = alder;
+  // Screens fade in, and one that mounts after settle() looked (389 DS's
+  // schema arrives later than OpenLDAP's) was judged mid-fade: a contrast
+  // failure no person sees. With reduced motion the app draws no fade at all.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const findings: Finding[] = [];
 
   // The connection form, before anyone has connected.
