@@ -173,7 +173,7 @@ func TestHumanDiffShowsEachDifferenceSafely(t *testing.T) {
 	r := s.run(t, runOpts{}, "diff", "@live", snap)
 	expectCode(t, r, ExitDifferences)
 	for _, want := range []string{
-		"2 entries compared", "1 modified", "1 removed",
+		"2 entries compared: 1 modified, 1 removed.\n",
 		"modified  " + aliceDN, "    - Senior Engineer", "    + Engineer",
 		"sensitive, values never shown: 1 value -> 2 values",
 		`\x1b]0;owned\x07`, `\u202e`, "(binary value, 3 bytes)",
@@ -182,6 +182,12 @@ func TestHumanDiffShowsEachDifferenceSafely(t *testing.T) {
 	} {
 		if !strings.Contains(r.stdout, want) {
 			t.Errorf("missing %q in:\n%s", want, r.stdout)
+		}
+	}
+	// Counters at zero are left out, as in a plan's summary line.
+	for _, unwanted := range []string{"0 added", "0 renamed", "0 unknown", "0 unchanged"} {
+		if strings.Contains(r.stdout, unwanted) {
+			t.Errorf("%q printed:\n%s", unwanted, r.stdout)
 		}
 	}
 	if strings.ContainsAny(r.stdout, "\x1b\x07\u202e") {
@@ -205,7 +211,7 @@ func TestAFileThatIsNotOneJSONObjectIsNeverSent(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newStub(t)
 			r := s.run(t, runOpts{}, "diff", writeTemp(t, dir, "x.json", content), "@live")
-			expectCode(t, r, ExitFailed)
+			expectCode(t, r, ExitUsage)
 			if len(s.called("POST /api/v1/diff")) != 0 || len(s.called("POST /api/v1/session")) != 0 {
 				t.Error("the file was sent")
 			}

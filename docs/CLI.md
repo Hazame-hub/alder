@@ -10,7 +10,7 @@ commands. The main ones:
 | `alder diff` | Compare two snapshots, or a snapshot and the live directory |
 | `alder plan` | Show what an LDIF document or a set of change requests would do |
 | `alder apply` | Plan, show the plan, and apply exactly that plan |
-| `alder project` | Check, format, plan and apply an Alder project against one of its environments |
+| `alder project` | Start, check, format, plan and apply an Alder project against one of its environments |
 | `alder package` | Create, read and validate change packages |
 | `alder preflight` | Report what of a package or snapshot would carry across to a directory |
 | `alder key`, `alder sign`, `alder verify` | Make keys, sign documents, and check signatures, all offline |
@@ -223,8 +223,8 @@ compatibility promise.
 | 4 | The plan no longer holds: the directory changed after it was made (`plan_stale`), or the operations sent are not the ones planned (`plan_mismatch`). Nothing was written. |
 | 5 | Not confirmed: declined, or no confirmation could be given. Nothing was written. |
 | 6 | `apply` stopped after writing some of its changes |
-| 7 | The command line was wrong, including an unknown command or flag. Nothing was sent. |
-| 8 | Anything else. Alder or the directory refused, a server could not be reached, a file could not be read or written, or Alder hit an internal error, which it reports as one rather than crashing with the Go runtime's exit 2. |
+| 7 | The command line was wrong, including an unknown command or flag, or an input it gives that does not parse: a DN or filter that is not one, an LDIF that does not parse, a file that is not the JSON document it should be (Alder's `bad_request`, `ldif_mode_mismatch`, `snapshot_invalid`, `package_invalid` and `recovery_invalid` among them). Nothing was written. |
+| 8 | Anything else. Alder or the directory refused, a server could not be reached, a file could not be read or written, a document's checksum or signature does not match, or Alder hit an internal error, which it reports as one rather than crashing with the Go runtime's exit 2. |
 
 The numbers follow the tools they answer the same question as: `diff` follows
 diff(1), where 1 is "they differ", and `plan --detailed-exitcode` follows
@@ -544,6 +544,7 @@ or with a schema.
 ## `alder project`
 
 ```sh
+alder project init --base ou=people,dc=example,dc=com --env dev --env prod
 alder project validate
 alder project validate --project path/to/directory
 alder project plan --env dev
@@ -563,6 +564,25 @@ planned against. [PROJECT.md](PROJECT.md) is the specification.
 
 `--project` names the project's directory or its `alder.yaml`; without it, the
 current directory. Parent directories are not searched.
+
+**`init`** starts a project and connects to nothing. It writes `alder.yaml`
+and an example file in `ldif/` (named after the base, such as
+`ldif/people.ldif`), creating the directory if needed, so `validate` passes
+on the result. `--base DN` is the managed subtree (default
+`ou=people,dc=example,dc=com`); the example file describes that entry when its
+naming attribute is `ou`, `o` or `dc`, and is a commented example otherwise.
+`--env NAME`, repeatable, names an environment (default `dev`) with a
+placeholder `api-url`, `host` and `bind-dn` to edit and
+`bind-password-env: ALDER_<NAME>_BIND_PASSWORD`; no password is written. An
+existing `alder.yaml` or example file, or another `.ldif` file already in
+`ldif/` (which the new `alder.yaml` would read), is refused with exit 7
+unless `--force` is given; with `--force` and such a file, the project is
+written and reported as not valid yet (exit 3). Exit 0 written, 7 usage, 8 a
+file could not be written.
+
+`--env` completes in the shell with the environments `alder.yaml` names (the
+one `--project` names, or the current directory's), even when the project's
+LDIF does not validate yet.
 
 **`validate`** connects to nothing. It checks that `alder.yaml` is version 1
 with no unknown keys and no password in it, that every glob matches, that every
@@ -800,7 +820,9 @@ directory and validated there. See
 - **`inspect`** reads a package and checks everything that needs no directory:
   format, version, unknown fields, duplicate identifiers, missing dependencies,
   cycles, DNs, definitions, secrets and the checksum. It needs only `--api-url`,
-  so it runs in a pipeline before there are credentials.
+  so it runs in a pipeline before there are credentials. Exit 0 readable,
+  7 not a package (not JSON, or malformed), 8 unreadable, a checksum that
+  does not match, or no answer from Alder.
 - **`validate`** asks a directory what the package means there: what is ready,
   what it already satisfies, what conflicts, what is missing, what this server
   cannot do.
@@ -849,8 +871,11 @@ connection flags.
   a directory of `.pem` files, and repeats. `--json` prints the result and what
   the document claims to be, never its contents. A trusted signature made
   before 1.44 is marked `(label and time not signed: an older signature)`;
-  `--require-signed-labels` refuses it (exit 3). See
-  [SIGNING.md](SIGNING.md).
+  `--require-signed-labels` refuses it (exit 3). `--min-signers N` asks
+  for valid signatures by N distinct keys `--trusted-keys` names, as `apply
+  --plan` does, and exits 3 (`signatures_too_few`) with fewer; asking for
+  more keys than are named, or giving it without `--trusted-keys`, is a
+  usage error (7). See [SIGNING.md](SIGNING.md).
 
 A server started with `alder serve --trusted-keys` reports what a document's
 signature amounted to wherever it reads one, and `--require-signature` makes it
@@ -975,7 +1000,9 @@ several.
 
 Exit status: 0 compatible, 1 compatible once the listed prerequisites are done,
 2 incomplete (something could not be decided), 3 incompatible, 7 usage,
-8 failure -- including an artifact Alder refused as malformed or forged.
+including an artifact that is not JSON or that Alder refused as
+malformed, 8 failure -- including one whose checksum or signature does not
+match.
 
 ---
 
@@ -1347,8 +1374,8 @@ PowerShell versions re-encode text sent through a pipe.
 **Ctrl+C cancels the command's request and closes its session.** SIGTERM,
 which a CI runner or a container stop sends, does the same. A capture
 interrupted partway leaves no file. An interrupted command exits 8
-(`interrupted`), except at the apply question, where it exits 5 because
-nothing was written.
+(`interrupted`), except at the apply question and at a password prompt, where
+it exits 5 because nothing was sent or written.
 
 **An apply already sent is waited for.** The first Ctrl+C after the apply
 request has gone says so and waits for Alder's answer, so that what was
@@ -1386,7 +1413,7 @@ everything the commands in it call.
 | `get`, `search` | `/export/ldif` with `attributes`, and `/search` | every 1.x; a server before 1.37 ignores `--attributes` |
 | `project search NAME` | `/export/ldif` with `attributes`, and `/search` | `/export/ldif` and `/search` are in every 1.x; a server before saved searches ignores `attributes` and exports every user attribute |
 
-`project validate`, `project fmt`, `project search` without a name, `key`, `sign` and `verify` call no server.
+`project init`, `project validate`, `project fmt`, `project search` without a name, `key`, `sign` and `verify` call no server.
 
 So a server of 1.14 or later provides everything this client calls. A server
 without an endpoint the client needs is reported by name and version

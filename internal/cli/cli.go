@@ -19,6 +19,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -84,6 +85,10 @@ type ExitError struct {
 	// Problems are an invalid project's, each in its own words, for the
 	// --json document; a person reads them on standard error.
 	Problems []problemDoc
+	// DocumentMessage, when set, is the --json document's message instead
+	// of Message: one that points at lines printed above it means nothing
+	// in a document that carries those lines itself.
+	DocumentMessage string
 }
 
 // problemDoc is one problem with a project as --json reports it.
@@ -113,12 +118,19 @@ func (e *ExitError) document() json.RawMessage {
 		Message  string       `json:"message"`
 		Origin   string       `json:"origin"`
 		Problems []problemDoc `json:"problems,omitempty"`
-	}{Error: e.Local, Message: e.Message, Origin: "cli", Problems: e.Problems})
+	}{Error: e.Local, Message: cmp.Or(e.DocumentMessage, e.Message), Origin: "cli", Problems: e.Problems})
 	return doc
 }
 
 func usagef(format string, a ...any) *ExitError {
 	return &ExitError{Code: ExitUsage, Local: "usage", Message: fmt.Sprintf(format, a...)}
+}
+
+// malformedf is an input the command was given that does not parse: a file
+// that is not the JSON or LDIF it should be. It exits 7, as a wrong command
+// line does, and as Alder's own refusal of a malformed input does.
+func malformedf(local, format string, a ...any) *ExitError {
+	return &ExitError{Code: ExitUsage, Local: local, Message: fmt.Sprintf(format, a...)}
 }
 
 func failf(local, format string, a ...any) *ExitError {

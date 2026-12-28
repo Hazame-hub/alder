@@ -262,7 +262,10 @@ func (s *Server) planItem(ctx context.Context, item plan.Item, sch *schema.Schem
 	// LDIF file sometimes holds -- has no business in one. The token binds
 	// those attributes by shape, not by bytes, so a client applying the plan
 	// supplies the values from its own copy of the change.
-	preview, err := s.renderPreview(withholdSensitive(item.Record), sch, caps)
+	// renderPreview withholds them itself. Withheld here first as well, the
+	// placeholder was withheld again, and every preview said the size of
+	// "withheld (n bytes)" -- 18 or 19 -- rather than the value's.
+	preview, err := s.renderPreview(item.Record, sch, caps)
 	if err != nil {
 		return PlanItem{}, err
 	}

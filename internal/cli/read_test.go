@@ -111,7 +111,7 @@ func TestGetRefusalNamesTheEntry(t *testing.T) {
 	exportStub(s, http.StatusBadRequest, `{"error":"bad_request","message":"Not a DN."}`)
 	s.reply("POST /api/v1/search", http.StatusBadRequest, `{"error":"bad_request","message":"Not a DN."}`)
 	r := s.run(t, runOpts{}, "get", "bad dn")
-	expectCode(t, r, ExitFailed)
+	expectCode(t, r, ExitUsage)
 	if !strings.Contains(r.stderr, "reading the entry bad dn") || strings.Contains(r.stderr, "search") {
 		t.Errorf("stderr: %s", r.stderr)
 	}

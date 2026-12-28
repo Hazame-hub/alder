@@ -245,6 +245,10 @@ alder project apply --env prod --plan prod.plan.signed.json \
 - It needs `--trusted-keys`, and asks for no more keys than they name, or no
   plan could meet it (exit 7). It is never read from `ALDER_*`.
 - Without it, one trusted signature is enough, as in 1.39.
+- `alder verify --min-signers N` asks the same question offline, so a CI
+  step can check the two signatures before anything is applied:
+  `alder verify prod.plan.signed.json --trusted-keys /etc/alder/reviewers/ --min-signers 2`
+  exits 0 with two, and 3 (`signatures_too_few`) with fewer.
 
 ### A password change
 

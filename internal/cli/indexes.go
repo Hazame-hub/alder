@@ -98,7 +98,7 @@ func runIndexesAdvise(env *Env, o indexesAdviseOptions) (err error) {
 	}
 	snap, _, err := snapshot.DecodeConfig(document)
 	if err != nil {
-		return failf("invalid_document", "%s is not a configuration snapshot: %v", name, err)
+		return malformedf("invalid_document", "%s is not a configuration snapshot: %v", name, err)
 	}
 	backends := indexadvice.FromConfig(snap)
 	if len(backends) == 0 {

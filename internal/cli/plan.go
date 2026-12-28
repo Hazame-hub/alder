@@ -339,13 +339,13 @@ func (in *planInput) load(env *Env, o planOptions, args []string) error {
 	dec.DisallowUnknownFields()
 	var changes []apiclient.ChangeRequest
 	if err := dec.Decode(&changes); err != nil {
-		return failf("changes_invalid", "%s is not a JSON array of change requests: %v", name, err)
+		return malformedf("changes_invalid", "%s is not a JSON array of change requests: %v", name, err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return failf("changes_invalid", "%s holds more than one JSON document", name)
+		return malformedf("changes_invalid", "%s holds more than one JSON document", name)
 	}
 	if len(changes) == 0 {
-		return failf("changes_invalid", "%s holds no change requests", name)
+		return malformedf("changes_invalid", "%s holds no change requests", name)
 	}
 	in.staged = changes
 	in.kind, in.digest = "changes", inputDigest(data)
@@ -390,7 +390,7 @@ func (in *planInput) resolvePackage(ctx context.Context, r *remote, w io.Writer)
 		return false, err
 	}
 	in.validation = &validation
-	renderPackageValidation(w, validation)
+	renderPackageValidation(w, validation, true)
 	changes := readyChanges(validation)
 	if len(changes) == 0 {
 		writeln(w, "Nothing in this package is ready to apply here.")
@@ -619,7 +619,7 @@ func runApply(ctx context.Context, env *Env, conn *connection, o planOptions, fl
 	if in.inspection != nil && !in.inspection.OriginMatches && !o.allowOriginMismatch {
 		return &ExitError{Code: ExitNotConfirmed, Local: "origin_mismatch",
 			Message: "not applied: the bundle was made against a directory that announces itself differently. " +
-				"If this is the directory you mean to recover, pass --allow-origin-mismatch"}
+				"If this is the directory you mean to recover, pass --allow-origin-mismatch."}
 	}
 
 	p, raw, err := requestPlan(ctx, r, in.request)
@@ -634,7 +634,7 @@ func runApply(ctx context.Context, env *Env, conn *connection, o planOptions, fl
 		recoveryOut:  o.recoveryOut,
 		force:        o.force,
 		canAsk:       canAsk,
-		review:       "Review with alder plan, then run apply with --yes",
+		review:       "Review with alder plan, then run apply with --yes.",
 	}, out, &envelope)
 }
 
@@ -675,7 +675,7 @@ func applyReviewed(ctx context.Context, env *Env, r *remote, p apiclient.Plan, r
 		if item.PasswordSuppliedAtApply != nil && *item.PasswordSuppliedAtApply {
 			return &ExitError{Code: ExitNotApplicable, Local: "password_missing",
 				Message: fmt.Sprintf("not applied: the password change of %s carries no password. "+
-					"Give newPassword, or save the plan with alder plan --output and apply it with alder apply --plan", safe(item.Dn))}
+					"Give newPassword, or save the plan with alder plan --output and apply it with alder apply --plan.", safe(item.Dn))}
 		}
 	}
 	if applicable(p) == 0 {
@@ -687,7 +687,7 @@ func applyReviewed(ctx context.Context, env *Env, r *remote, p apiclient.Plan, r
 		// server will refuse.
 		return &ExitError{Code: ExitFailed, Local: "read_only",
 			Message: fmt.Sprintf("not applied: the Alder server at %s is running read-only (alder serve --read-only) "+
-				"and writes nothing, so nothing was written. Apply through a server started without it", safe(r.base))}
+				"and writes nothing, so nothing was written. Apply through a server started without it.", safe(r.base))}
 	}
 	deletes := p.Counts.Delete
 	if !o.yes && !o.canAsk {
@@ -738,7 +738,13 @@ func applyReviewed(ctx context.Context, env *Env, r *remote, p apiclient.Plan, r
 			"have been written: plan again to see the directory as it is now", why.Message)
 	}
 	if res.StatusCode() != http.StatusOK {
-		return r.refusal(ctx, "applying the plan", res.HTTPResponse, res.Body)
+		refused := r.refusal(ctx, "applying the plan", res.HTTPResponse, res.Body)
+		if strings.Contains(refused.Message, "a value was withheld") {
+			// The documented limit, met: say the way round it where it bites.
+			refused.Message += "\n  A desired-state record is applied from the plan, which never carries a password. " +
+				"Apply a record that sets one with --mode changes (docs/CLI.md, Limitations). Nothing was written."
+		}
+		return refused
 	}
 	if res.JSON200 == nil {
 		return failf("outcome_unknown", "Alder's answer to the apply is not a result; plan again to see the directory as it is now")

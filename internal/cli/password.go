@@ -58,8 +58,21 @@ func askTerminal(ctx context.Context, in *os.File, out io.Writer, prompt string)
 	case <-ctx.Done():
 		restoreOnce()
 		writeln(out)
-		return "", transportFailure(ctx, "asking for the password", ctx.Err())
+		return "", interruptedAtPrompt(ctx)
 	}
+}
+
+// interruptedAtPrompt is Ctrl+C, SIGTERM or --timeout while a password was
+// being asked for. Nothing has been sent with it and nothing written, which
+// is what exit 5 says, as for an interrupt at apply's question: a script can
+// tell "the person walked away" from a failure.
+func interruptedAtPrompt(ctx context.Context) *ExitError {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return &ExitError{Code: ExitNotConfirmed, Local: "timeout",
+			Message: "--timeout elapsed while asking for the password, so nothing was sent or written"}
+	}
+	return &ExitError{Code: ExitNotConfirmed, Local: "interrupted",
+		Message: "interrupted while asking for the password, so nothing was sent or written"}
 }
 
 // readPasswordLine reads one line, a byte at a time, up to the line ending or

@@ -218,7 +218,7 @@ func runReplicationCompare(env *Env, o replicationCompareOptions, args []string)
 		}
 		doc, decodeErr := decodeReplicationDocument(data)
 		if decodeErr != nil {
-			return failf("invalid_document", "%s: %v", name, decodeErr)
+			return malformedf("invalid_document", "%s: %v", name, decodeErr)
 		}
 		docs[i] = doc
 	}

@@ -86,7 +86,7 @@ func TestAReplicationDocumentIsReadStrictly(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := newStub(t).run(t, runOpts{noConnection: true}, "replication", "compare", good, path)
-		expectCode(t, r, ExitFailed)
+		expectCode(t, r, ExitUsage)
 	}
 	r := newStub(t).run(t, runOpts{noConnection: true}, "replication", "compare", "-", "-")
 	expectCode(t, r, ExitUsage)

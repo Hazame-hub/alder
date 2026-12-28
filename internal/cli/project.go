@@ -18,7 +18,7 @@ import (
 func projectCmd(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "project",
-		Short: "Check, plan, apply and format an Alder project: a directory's intended state, kept in a repository",
+		Short: "Start, check, plan, apply and format an Alder project: a directory's intended state, kept in a repository",
 		Long: "An Alder project is an alder.yaml naming the subtrees a repository is\n" +
 			"responsible for, the LDIF files that describe them, and the environments the\n" +
 			"project is planned against. See docs/PROJECT.md.\n\n" +
@@ -26,7 +26,7 @@ func projectCmd(env *Env) *cobra.Command {
 			"deleted, and nothing about a project is stored anywhere: every plan is made\n" +
 			"against the directory as it is.",
 	}
-	cmd.AddCommand(projectValidateCmd(env), projectPlanCmd(env), projectApplyCmd(env), projectFmtCmd(env), projectSearchCmd(env))
+	cmd.AddCommand(projectInitCmd(env), projectValidateCmd(env), projectPlanCmd(env), projectApplyCmd(env), projectFmtCmd(env), projectSearchCmd(env))
 	return cmd
 }
 
@@ -203,6 +203,7 @@ func projectPlanCmd(env *Env) *cobra.Command {
 	f.BoolVar(&o.force, "force", false, "replace --output if it already exists")
 	f.DurationVar(&o.timeout, "timeout", 10*time.Minute, "give up on the whole command after this long; 0 waits indefinitely")
 	envflags.Exclude(f, "project", "env", "json", "summary", "output", "out", "force")
+	_ = cmd.RegisterFlagCompletionFunc("env", projectEnvironments)
 	registerDetailedExitcode(cmd, &o.detailedExitcode)
 	return cmd
 }
@@ -267,6 +268,7 @@ func projectApplyCmd(env *Env) *cobra.Command {
 	f.BoolVar(&o.summary, "summary", false, "print the counts and not each change")
 	f.DurationVar(&o.timeout, "timeout", 10*time.Minute, "give up on the whole command after this long; 0 waits indefinitely")
 	envflags.Exclude(f, "project", "env", "yes", "recovery-out", "force", "plan", "trusted-keys", "min-signers", "json", "summary")
+	_ = cmd.RegisterFlagCompletionFunc("env", projectEnvironments)
 	return cmd
 }
 
@@ -377,7 +379,7 @@ func runProjectApply(ctx context.Context, env *Env, o projectOptions) (err error
 		recoveryOut: o.recoveryOut,
 		force:       o.force,
 		canAsk:      env.Interactive(),
-		review:      "Review with alder project plan, then run apply with --yes",
+		review:      "Review with alder project plan, then run apply with --yes.",
 	}, out, &envelope)
 }
 
@@ -578,10 +580,11 @@ func loadProjectWith(env *Env, path string, load func(string) (*project.Project,
 			problems = append(problems, problemDoc{File: problem.File, Line: problem.Line, Message: problem.Message})
 		}
 		return nil, &ExitError{
-			Code:     ExitNotApplicable,
-			Local:    "project_invalid",
-			Message:  message,
-			Problems: problems,
+			Code:            ExitNotApplicable,
+			Local:           "project_invalid",
+			Message:         message,
+			DocumentMessage: "the project is not valid: " + plural(len(problems), "problem", "problems") + ", under problems",
+			Problems:        problems,
 		}
 	case errors.As(err, &tooLarge):
 		// The server would refuse its document; said before anything is
@@ -650,7 +653,7 @@ func applySaved(ctx context.Context, env *Env, p *project.Project, saved *savedP
 		envelope.Plan = compactJSON(raw)
 		renderPlan(out, plan, !o.summary)
 		return &ExitError{Code: ExitStale, Local: "saved_plan_stale",
-			Message: fmt.Sprintf("not applied: the plan saved in %s no longer holds: %s. Nothing was written; plan again and review",
+			Message: fmt.Sprintf("not applied: the plan saved in %s no longer holds: %s. Nothing was written; plan again and review.",
 				safe(o.plan), why)}
 	}
 	return applyReviewed(ctx, env, r, plan, raw, saved.Changes, applySettings{
@@ -660,6 +663,6 @@ func applySaved(ctx context.Context, env *Env, p *project.Project, saved *savedP
 		recoveryOut: o.recoveryOut,
 		force:       o.force,
 		canAsk:      env.Interactive(),
-		review:      "Review with alder project plan, then run apply with --yes",
+		review:      "Review with alder project plan, then run apply with --yes.",
 	}, out, envelope)
 }

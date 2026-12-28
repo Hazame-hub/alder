@@ -323,13 +323,7 @@ Captured the openldap configuration at cn=config (88 settings in 6 resources, 2 
 $ alder diff @live config.json
 Configuration of openldap. Added means set on the target and not on the source; removed, the other way round.
 
-88 settings compared
-      0 added
-      1 modified
-      0 removed
-     87 unchanged
-      0 unknown
-      1 that Alder can change through a plan
+88 settings compared: 1 modified, 87 unchanged; 1 that Alder can change through a plan.
 
 modified   limits             olcIdleTimeout
     entry    cn=config

@@ -30,15 +30,9 @@ func renderDiff(w io.Writer, d apiclient.Diff, sourceName, targetName string, su
 	writeln(w)
 
 	c := d.Counts
-	writef(w, "%d entries compared\n", c.Compared)
-	width := len(fmt.Sprint(maxInt(c.Added, c.Modified, c.Removed, c.Renamed, c.Unchanged, c.Unknown)))
-	for _, row := range []struct {
-		n    int
-		name string
-	}{{c.Added, "added"}, {c.Modified, "modified"}, {c.Removed, "removed"}, {c.Renamed, "renamed"},
-		{c.Unchanged, "unchanged"}, {c.Unknown, "unknown"}} {
-		writef(w, "  %*d %s\n", width, row.n, row.name)
-	}
+	writef(w, "%s\n", comparedLine(plural(c.Compared, "entry", "entries"), []counted{
+		{c.Added, "added"}, {c.Modified, "modified"}, {c.Removed, "removed"}, {c.Renamed, "renamed"},
+		{c.Unknown, "unknown"}, {c.Unchanged, "unchanged"}}, ""))
 
 	if !d.Complete {
 		writeln(w)
@@ -83,7 +77,7 @@ func renderDiff(w io.Writer, d apiclient.Diff, sourceName, targetName string, su
 		}
 		writef(w, "%-9s %s\n", it.Kind, dnText)
 		if it.Reason != nil {
-			writef(w, "          could not be decided: %s\n", *it.Reason)
+			writef(w, "  could not be decided: %s\n", *it.Reason)
 		}
 		if it.Attributes != nil {
 			for _, a := range *it.Attributes {
@@ -94,11 +88,11 @@ func renderDiff(w io.Writer, d apiclient.Diff, sourceName, targetName string, su
 			cand := it.Candidate
 			switch {
 			case cand.Blocked != nil:
-				writef(w, "          no change offered: %s\n", *cand.Blocked)
+				writef(w, "  no change offered: %s\n", *cand.Blocked)
 			case cand.Destructive:
-				writeln(w, "          change offered: deletes the entry (select with --stage-deletion)")
+				writeln(w, "  change offered: deletes the entry (select with --stage-deletion)")
 			case len(cand.Changes) > 0:
-				writef(w, "          change offered: %s (select with --stage)\n", plural(len(cand.Changes), "request", "requests"))
+				writef(w, "  change offered: %s (select with --stage)\n", plural(len(cand.Changes), "request", "requests"))
 			}
 		}
 	}
@@ -193,6 +187,17 @@ func planSummary(c apiclient.PlanCounts) string {
 	return fmt.Sprintf("Plan: %s (%s examined).", parts, plural(c.Examined, "change", "changes"))
 }
 
+// comparedLine is a comparison's counts on one line, as a plan's are: the
+// ones that are not zero, "305 entries compared: 1 modified, 304 unchanged."
+// Six counters with five zeros among them made the one that mattered hard to
+// find.
+func comparedLine(compared string, counts []counted, extra string) string {
+	if parts := nonZero(counts); parts != "" {
+		return fmt.Sprintf("%s compared: %s%s.", compared, parts, extra)
+	}
+	return fmt.Sprintf("%s compared%s.", compared, extra)
+}
+
 type counted struct {
 	n    int
 	name string
@@ -281,8 +286,7 @@ func renderPlan(w io.Writer, p apiclient.Plan, showItems bool) {
 			}
 		}
 		if it.References != nil && it.References.Count > 0 {
-			writef(w, "             named by %s; %d would be left dangling\n",
-				plural(it.References.Count, "entry", "entries"), it.References.Dangling)
+			renderReferences(w, *it.References)
 		}
 		if it.Subordinates != nil {
 			at := ""
@@ -303,6 +307,36 @@ func renderPlan(w io.Writer, p apiclient.Plan, showItems bool) {
 		}
 	}
 	writeln(w)
+}
+
+// referrersShown is how many referring entries a plan item names before
+// "and N more": enough to recognise the group, not a listing.
+const referrersShown = 5
+
+// renderReferences says who names an entry a change deletes or renames away,
+// and through which attributes, so the reader need not open --json to find
+// the group that would be left pointing at nothing.
+func renderReferences(w io.Writer, refs apiclient.PlanReferenceImpact) {
+	var through []string
+	for _, a := range refs.ByAttribute {
+		through = append(through, safe(a.Attribute))
+	}
+	via := ""
+	if len(through) > 0 {
+		via = " through " + strings.Join(through, ", ")
+	}
+	writef(w, "             named by %s%s; %d would be left dangling\n",
+		plural(refs.Count, "entry", "entries"), via, refs.Dangling)
+	if refs.Referrers == nil {
+		return
+	}
+	for i, dn := range *refs.Referrers {
+		if i == referrersShown {
+			writef(w, "               ... and %d more\n", refs.Count-referrersShown)
+			break
+		}
+		writef(w, "               %s\n", safe(dn))
+	}
 }
 
 func renderApplyResult(w io.Writer, r apiclient.ChangesetResult, sent int) {
@@ -327,14 +361,4 @@ func deref(p *int) int {
 		return 0
 	}
 	return *p
-}
-
-func maxInt(values ...int) int {
-	m := 0
-	for _, v := range values {
-		if v > m {
-			m = v
-		}
-	}
-	return m
 }

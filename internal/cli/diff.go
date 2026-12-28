@@ -162,7 +162,7 @@ func runDiff(ctx context.Context, env *Env, conn *connection, o diffOptions, fla
 		// of the request itself.
 		trimmed := bytes.TrimSpace(data)
 		if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
-			return failf("snapshot_not_json", "%s is not a JSON document, so it is not an Alder snapshot", name)
+			return malformedf("snapshot_not_json", "%s is not a JSON document, so it is not an Alder snapshot", name)
 		}
 		sides[i] = diffSide{name: name, raw: trimmed}
 	}

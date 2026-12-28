@@ -1408,7 +1408,7 @@ func (s *Server) ExportLdif(c *fiber.Ctx, params ExportLdifParams) error {
 	if raw := strings.TrimSpace(deref(params.Filter)); raw != "" {
 		parsed, parseErr := filter.Parse(raw)
 		if parseErr != nil {
-			return badRequest(c, "The export filter is not a valid RFC 4515 filter.", parseErr.Error())
+			return badRequest(c, "The filter is not a valid RFC 4515 filter.", parseErr.Error())
 		}
 		exportFilter = parsed
 	}

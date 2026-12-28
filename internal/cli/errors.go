@@ -7,7 +7,9 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/hazame-hub/alder/internal/apiclient"
@@ -25,8 +27,11 @@ func (r *remote) refusal(ctx context.Context, what string, res *http.Response, b
 	var apiErr apiclient.Error
 	if isJSON(res.Header) && json.Unmarshal(body, &apiErr) == nil && apiErr.Error != "" {
 		e := &ExitError{Code: ExitFailed, Server: compactJSON(body), Message: describeAPIError(what, apiErr)}
-		if planNoLongerHolds(apiErr) {
+		switch {
+		case planNoLongerHolds(apiErr):
 			e.Code = ExitStale
+		case malformedInput(apiErr):
+			e.Code = ExitUsage
 		}
 		return e
 	}
@@ -40,6 +45,24 @@ func (r *remote) refusal(ctx context.Context, what string, res *http.Response, b
 		return failf("busy", "Alder is answering as many requests as it allows at once; %s was not attempted. Try again", what)
 	}
 	return failf("unexpected_response", "Alder answered %s with HTTP %d and no error description", what, res.StatusCode)
+}
+
+// malformedInput is a refusal of what the command was given -- a DN, a
+// filter, an LDIF, snapshot, package or recovery document that does not
+// parse -- rather than of what the directory holds. It exits 7, as a wrong
+// command line does: the fix is in what was typed or named, and running the
+// command again unchanged gives the same answer. Nothing was written.
+//
+// A document that parses but fails its checksum, or comes from a newer
+// format, is not here: the file is well formed, and something else is wrong.
+func malformedInput(e apiclient.Error) bool {
+	switch e.Error {
+	case apiclient.ErrorErrorBadRequest, apiclient.ErrorErrorLdifModeMismatch,
+		apiclient.ErrorErrorSnapshotInvalid, apiclient.ErrorErrorPackageInvalid,
+		apiclient.ErrorErrorRecoveryInvalid:
+		return true
+	}
+	return false
 }
 
 func planNoLongerHolds(e apiclient.Error) bool {
@@ -97,6 +120,20 @@ func transportFailure(ctx context.Context, what string, err error) *ExitError {
 		return failf("interrupted", "interrupted while %s", what)
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return failf("timeout", "gave up while %s: --timeout elapsed", what)
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		// Nothing listens there: the commonest cause is that no alder serve
+		// was started, which the dial error does not say.
+		var urlErr *url.Error
+		where := ""
+		if errors.As(err, &urlErr) {
+			if u, parseErr := url.Parse(urlErr.URL); parseErr == nil {
+				where = " at " + u.Scheme + "://" + u.Host
+			}
+		}
+		return failf("unreachable", "could not reach Alder while %s: nothing is listening%s.\n"+
+			"  Is alder serve running there? The client works through one: start it, or point --api-url (ALDER_API_URL) at it.",
+			what, where)
 	}
 	return failf("unreachable", "could not reach Alder while %s: %v", what, err)
 }

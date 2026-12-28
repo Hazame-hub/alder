@@ -976,6 +976,22 @@ spelling of two flags:
   and exits 0 when there is nothing to apply; with something to apply it
   still exits 5 and writes nothing. Ctrl+C at the confirmation exits 5, and
   SIGTERM ends a command as Ctrl+C does.
+- **Two exit codes move out of 8, "anything else"** (decision of
+  2026-12-28). An input that does not parse -- a DN or filter that is not
+  one, an LDIF that does not parse, a file that is not the JSON document it
+  should be, or Alder's `bad_request`, `ldif_mode_mismatch`,
+  `snapshot_invalid`, `package_invalid` or `recovery_invalid` -- exits 7,
+  as a wrong command line does. Ctrl+C, SIGTERM or `--timeout` at a password
+  prompt exits 5, as at the apply question: nothing was sent or written. A
+  file that cannot be read, a checksum that does not match and a signature
+  that does not verify still exit 8.
+- **The LDIF reader accepts a record whose last mod-spec, with a value,
+  leaves out its `-`**, as `ldapmodify` does. It only accepts more: every
+  document read before reads the same.
+- **`alder project init`, `alder verify --min-signers`** and shell
+  completion of `--env` from `alder.yaml` are new. `diff`'s counters are
+  printed on one line without the zeros; human-readable output is not
+  covered.
 
 ---
 

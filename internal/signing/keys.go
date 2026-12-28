@@ -33,7 +33,21 @@ const (
 )
 
 // ErrNotAKey is returned for a file that is not an Ed25519 key Alder reads.
-var ErrNotAKey = errors.New("signing: the file is not an Ed25519 key in PEM form")
+var ErrNotAKey = errors.New("the file is not an Ed25519 key in PEM form")
+
+// ErrPrivateKey is returned where a public key was asked for and the file
+// holds a private one: the commonest mix-up, worth its own words.
+// It is also ErrNotAKey, which is what it was before it had words of its own.
+var ErrPrivateKey error = privateKeyError{}
+
+type privateKeyError struct{}
+
+func (privateKeyError) Error() string {
+	return "the file holds a private key, and a public key is asked for here: " +
+		"give the .pub.pem file alder key generate wrote beside it"
+}
+
+func (privateKeyError) Is(target error) bool { return target == ErrNotAKey }
 
 // GenerateKey makes a new Ed25519 pair.
 func GenerateKey() (ed25519.PublicKey, ed25519.PrivateKey, error) {
@@ -90,6 +104,9 @@ func ParsePublicKeys(data []byte) ([]ed25519.PublicKey, error) {
 		block, rest = pem.Decode(rest)
 		if block == nil {
 			break
+		}
+		if block.Type == privatePEMType {
+			return nil, ErrPrivateKey
 		}
 		if block.Type != publicPEMType {
 			return nil, fmt.Errorf("%w: a PEM block is %q, not %q", ErrNotAKey, block.Type, publicPEMType)

@@ -721,11 +721,11 @@ func membershipKey(changes *[]apiclient.PlanMembershipChange) string {
 // holds reports whether a plan of n saved changes applies each of them.
 func holds(p apiclient.Plan, n int) error {
 	if b := blocked(p); b > 0 {
-		return fmt.Errorf("%s: the directory changed after the plan was made",
-			plural(b, "change no longer holds", "changes no longer hold"))
+		return fmt.Errorf("the directory changed after it was made, and %s would not apply as saved",
+			plural(b, "change", "changes"))
 	}
 	if a := applicable(p); a != n {
-		return fmt.Errorf("%d of %s would apply: the directory changed after the plan was made", a, plural(n, "change", "changes"))
+		return fmt.Errorf("the directory changed after it was made, and %d of %s would apply", a, plural(n, "change", "changes"))
 	}
 	return nil
 }
@@ -750,13 +750,8 @@ func holds(p apiclient.Plan, n int) error {
 // unsigned plan that nobody asked to be signed. It is returned beside a
 // refusal too, so the refusal's JSON says what the signature amounted to.
 func readSavedPlan(env *Env, path string, trustedPaths []string, minSigners int) (*savedPlan, *verifyEnvelope, error) {
-	switch {
-	case minSigners < 0:
-		return nil, nil, usagef("--min-signers is a number of keys, and cannot be negative")
-	case minSigners > 0 && len(trustedPaths) == 0:
-		return nil, nil, usagef("--min-signers counts signatures by --trusted-keys, and none was given")
-	case minSigners > signing.MaxSignatures:
-		return nil, nil, usagef("--min-signers %d: a signed plan carries at most %d signatures", minSigners, signing.MaxSignatures)
+	if err := checkMinSigners(minSigners, trustedPaths); err != nil {
+		return nil, nil, err
 	}
 	var trusted signing.TrustedKeys
 	if len(trustedPaths) > 0 {
@@ -844,6 +839,27 @@ func readSavedPlan(env *Env, path string, trustedPaths []string, minSigners int)
 // trustedSigners counts the distinct trusted keys whose signatures verified.
 // alder sign will not add a key's signature twice, but a file can be edited
 // to carry one twice, so the count is by key id: one reviewer is never two.
+// checkMinSigners refuses a --min-signers no document could meet, before
+// anything is read: apply --plan and verify share it, so the two-person rule
+// means the same on both.
+func checkMinSigners(minSigners int, trustedPaths []string) error {
+	named := false
+	for _, p := range trustedPaths {
+		if strings.TrimSpace(p) != "" {
+			named = true
+		}
+	}
+	switch {
+	case minSigners < 0:
+		return usagef("--min-signers is a number of keys, and cannot be negative")
+	case minSigners > 0 && !named:
+		return usagef("--min-signers counts signatures by --trusted-keys, and none was given")
+	case minSigners > signing.MaxSignatures:
+		return usagef("--min-signers %d: a signed document carries at most %d signatures", minSigners, signing.MaxSignatures)
+	}
+	return nil
+}
+
 func trustedSigners(r signing.Result) int {
 	seen := map[string]bool{}
 	for _, s := range r.Signers {
@@ -1178,7 +1194,7 @@ func applySavedInput(ctx context.Context, env *Env, conn *connection, o planOpti
 		envelope.Plan = compactJSON(raw)
 		renderPlan(out, plan, !o.summary)
 		return &ExitError{Code: ExitStale, Local: "saved_plan_stale",
-			Message: fmt.Sprintf("not applied: the plan saved in %s no longer holds: %s. Nothing was written; plan again and review",
+			Message: fmt.Sprintf("not applied: the plan saved in %s no longer holds: %s. Nothing was written; plan again and review.",
 				safe(o.plan), why)}
 	}
 	return applyReviewed(ctx, env, r, plan, raw, changes, applySettings{
@@ -1189,6 +1205,6 @@ func applySavedInput(ctx context.Context, env *Env, conn *connection, o planOpti
 		recoveryOut:  o.recoveryOut,
 		force:        o.force,
 		canAsk:       !conn.bindPasswordStdin && !o.newPasswordStdin && env.Interactive(),
-		review:       "Review the saved plan, then run apply with --yes",
+		review:       "Review the saved plan, then run apply with --yes.",
 	}, out, envelope)
 }
