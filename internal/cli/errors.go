@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/hazame-hub/alder/internal/apiclient"
@@ -121,7 +120,7 @@ func transportFailure(ctx context.Context, what string, err error) *ExitError {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return failf("timeout", "gave up while %s: --timeout elapsed", what)
 	}
-	if errors.Is(err, syscall.ECONNREFUSED) {
+	if connectionRefused(err) {
 		// Nothing listens there: the commonest cause is that no alder serve
 		// was started, which the dial error does not say.
 		var urlErr *url.Error

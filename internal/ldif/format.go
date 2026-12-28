@@ -156,9 +156,11 @@ func formatBlocks(src []byte) [][]formatItem {
 				continue
 			}
 			// The reader returns an orphan continuation as a line by itself
-			// and absorbs nothing onto it.
+			// and absorbs nothing onto it. An orphan comment loses its
+			// leading space: written after a record line, it would otherwise
+			// be read back as that line's continuation.
 			if strings.HasPrefix(after, "#") {
-				block = append(block, formatItem{comment: []string{commentLine(raw)}, num: num})
+				block = append(block, formatItem{comment: []string{commentLine(after)}, num: num})
 			} else {
 				block = append(block, formatItem{text: after, num: num})
 			}
