@@ -488,7 +488,7 @@ func TestReadSyntaxErrors(t *testing.T) {
 		{"unparsable dn", "dn: not a dn\ncn: x\n", "dn:"},
 		{"unknown changetype", "dn: cn=x,dc=a,dc=b\nchangetype: frobnicate\n", "changetype"},
 		{"delete with attributes", "dn: cn=x,dc=a,dc=b\nchangetype: delete\ncn: x\n", "no attributes"},
-		{"modify without a terminator", "dn: cn=x,dc=a,dc=b\nchangetype: modify\nadd: cn\ncn: x\n", "not terminated"},
+		{"a valueless modify without a terminator", "dn: cn=x,dc=a,dc=b\nchangetype: modify\nreplace: cn\n", "not terminated"},
 		{"mod value names another attribute", "dn: cn=x,dc=a,dc=b\nchangetype: modify\nadd: cn\nsn: x\n-\n", "value line names"},
 		{"add with no values", "dn: cn=x,dc=a,dc=b\nchangetype: modify\nadd: cn\n-\n", "at least one"},
 		{"modrdn without newrdn", "dn: cn=x,dc=a,dc=b\nchangetype: modrdn\ndeleteoldrdn: 1\n", "newrdn"},
@@ -612,4 +612,16 @@ func bs(values ...string) [][]byte {
 		out[i] = []byte(v)
 	}
 	return out
+}
+
+// N-10: like ldapmodify, the last mod-spec of a record may leave out its "-"
+// when it carries a value; the blank line ends it.
+func TestTheLastModSpecMayLeaveOutItsTerminator(t *testing.T) {
+	recs, err := Unmarshal([]byte("dn: cn=x,dc=a,dc=b\nchangetype: modify\nreplace: description\ndescription: one\n-\nadd: mail\nmail: x@a.b\n\ndn: cn=y,dc=a,dc=b\nchangetype: delete\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 2 || len(recs[0].Mods) != 2 || string(recs[0].Mods[1].Values[0]) != "x@a.b" {
+		t.Fatalf("records: %+v", recs)
+	}
 }

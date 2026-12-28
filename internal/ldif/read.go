@@ -462,8 +462,9 @@ func parseModRDN(rec *Record, lines []logicalLine) error {
 }
 
 // parseMods parses mod-specs. Each begins with an operation line and ends with
-// a "-" separator; RFC 2849 requires the separator even after the last one, and
-// this reader requires it too rather than guessing where a record ends.
+// a "-" separator. RFC 2849 requires the separator even after the last one;
+// like ldapmodify, this reader accepts its absence at the end of a record when
+// the last mod-spec has values (see below).
 func parseMods(lines []logicalLine) ([]Mod, error) {
 	var mods []Mod
 	i := 0
@@ -515,8 +516,15 @@ func parseMods(lines []logicalLine) ([]Mod, error) {
 			mod.Values = append(mod.Values, vValue)
 			i++
 		}
-		if !closed {
-			return nil, syntaxErrorf(l.num, "%s: %s is not terminated by a \"-\" line", op, attrName)
+		// The loop leaves a mod-spec unclosed only at the end of the record,
+		// where there is nothing to guess: the blank line ends it. ldapmodify
+		// accepts that, and so does this reader -- when the mod-spec carries
+		// a value. One with none ("replace: description" and then nothing)
+		// removes every value, and is also what a file cut short looks like,
+		// so it still needs its "-".
+		if !closed && len(mod.Values) == 0 {
+			return nil, syntaxErrorf(l.num, "%s: %s has no values and is not terminated by a \"-\" line; "+
+				"end it with \"-\" if removing every value is meant", op, attrName)
 		}
 		if op == ModAdd && len(mod.Values) == 0 {
 			return nil, syntaxErrorf(l.num, "add: %s has no values; an add must supply at least one", attrName)

@@ -77,7 +77,7 @@ func renderDiff(w io.Writer, d apiclient.Diff, sourceName, targetName string, su
 		}
 		writef(w, "%-9s %s\n", it.Kind, dnText)
 		if it.Reason != nil {
-			writef(w, "          could not be decided: %s\n", *it.Reason)
+			writef(w, "  could not be decided: %s\n", *it.Reason)
 		}
 		if it.Attributes != nil {
 			for _, a := range *it.Attributes {
@@ -88,11 +88,11 @@ func renderDiff(w io.Writer, d apiclient.Diff, sourceName, targetName string, su
 			cand := it.Candidate
 			switch {
 			case cand.Blocked != nil:
-				writef(w, "          no change offered: %s\n", *cand.Blocked)
+				writef(w, "  no change offered: %s\n", *cand.Blocked)
 			case cand.Destructive:
-				writeln(w, "          change offered: deletes the entry (select with --stage-deletion)")
+				writeln(w, "  change offered: deletes the entry (select with --stage-deletion)")
 			case len(cand.Changes) > 0:
-				writef(w, "          change offered: %s (select with --stage)\n", plural(len(cand.Changes), "request", "requests"))
+				writef(w, "  change offered: %s (select with --stage)\n", plural(len(cand.Changes), "request", "requests"))
 			}
 		}
 	}

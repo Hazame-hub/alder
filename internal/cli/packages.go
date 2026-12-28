@@ -326,7 +326,7 @@ func runPackageValidate(ctx context.Context, env *Env, conn *connection, o packa
 			return failf("output", "cannot write to standard output: %v", err)
 		}
 	} else {
-		renderPackageValidation(env.Stdout, validation)
+		renderPackageValidation(env.Stdout, validation, false)
 	}
 	return validationOutcome(validation)
 }

@@ -985,6 +985,9 @@ spelling of two flags:
   prompt exits 5, as at the apply question: nothing was sent or written. A
   file that cannot be read, a checksum that does not match and a signature
   that does not verify still exit 8.
+- **The LDIF reader accepts a record whose last mod-spec, with a value,
+  leaves out its `-`**, as `ldapmodify` does. It only accepts more: every
+  document read before reads the same.
 - **`alder project init`, `alder verify --min-signers`** and shell
   completion of `--env` from `alder.yaml` are new. `diff`'s counters are
   printed on one line without the zeros; human-readable output is not

@@ -7,7 +7,9 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/hazame-hub/alder/internal/apiclient"
@@ -118,6 +120,20 @@ func transportFailure(ctx context.Context, what string, err error) *ExitError {
 		return failf("interrupted", "interrupted while %s", what)
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return failf("timeout", "gave up while %s: --timeout elapsed", what)
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		// Nothing listens there: the commonest cause is that no alder serve
+		// was started, which the dial error does not say.
+		var urlErr *url.Error
+		where := ""
+		if errors.As(err, &urlErr) {
+			if u, parseErr := url.Parse(urlErr.URL); parseErr == nil {
+				where = " at " + u.Scheme + "://" + u.Host
+			}
+		}
+		return failf("unreachable", "could not reach Alder while %s: nothing is listening%s.\n"+
+			"  Is alder serve running there? The client works through one: start it, or point --api-url (ALDER_API_URL) at it.",
+			what, where)
 	}
 	return failf("unreachable", "could not reach Alder while %s: %v", what, err)
 }

@@ -7704,3 +7704,16 @@ as a change to it, not slipped in as a fix.
   retry a typo forever; on 7, it stops. The numbers move toward what the
   table already says, in the release that has not shipped yet (1.44), and
   COMPATIBILITY.md lists both under 1.44.
+
+### 2026-12-28 — the last mod-spec of a record may leave out its "-"
+
+N-10 of the CLI review: `replace: description` / `description: third` at the
+end of a record, with no `-`, was refused as "not terminated", where
+`ldapmodify` applies it. RFC 2849 asks for the `-`, but at the end of a
+record nothing is ambiguous: the blank line ends the mod-spec, and a value
+line naming another attribute is still refused. So the reader accepts it
+there -- **when the mod-spec carries a value**. One with none (`replace:
+description` and nothing after) removes every value, and is exactly what a
+file cut short looks like; it still needs its `-`, and the error says how to
+mean it. One reader serves the server, the client and the web interface,
+so they all accept the same documents.

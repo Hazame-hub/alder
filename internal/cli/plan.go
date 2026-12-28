@@ -390,7 +390,7 @@ func (in *planInput) resolvePackage(ctx context.Context, r *remote, w io.Writer)
 		return false, err
 	}
 	in.validation = &validation
-	renderPackageValidation(w, validation)
+	renderPackageValidation(w, validation, true)
 	changes := readyChanges(validation)
 	if len(changes) == 0 {
 		writeln(w, "Nothing in this package is ready to apply here.")
