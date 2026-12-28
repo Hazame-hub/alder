@@ -3,7 +3,6 @@ import { useMutation } from "@tanstack/react-query";
 import {
   CheckCircle2,
   FileSearch,
-  FileUp,
   ListChecks,
   Loader2,
   Upload,
@@ -13,7 +12,6 @@ import type { ChangeRequest, ImportResult, Plan } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/input";
-import { Checkbox } from "@/components/ui";
 import { ChangeDialog, ErrorNote } from "@/components/change-dialog";
 import { LdifBlock } from "@/components/ldif-block";
 import { PlanSummary } from "@/components/plan-summary";
@@ -39,6 +37,20 @@ import type { SavedSearch } from "@/lib/saved-search";
  * to the directory is a document you can apply twice — harmless for an add,
  * which fails with entryAlreadyExists, and silent for a delete or a replace.
  */
+/** The two readings of a document, said once each. */
+const readings = [
+  {
+    id: "changes",
+    label: "Changes",
+    hint: "Each record is the change it says. A record with no changetype is an add, as an exported entry is.",
+  },
+  {
+    id: "desired",
+    label: "Desired state",
+    hint: "Each record is what the entry should hold. One that exists gets only the attributes the record names; nothing else is removed.",
+  },
+] as const;
+
 export function ImportPanel({
   onReviewChangeset,
   onBrowse,
@@ -151,25 +163,46 @@ export function ImportPanel({
         />
       </div>
 
+      {/* One way of reading the document, then one button. Parse and Plan
+          used to be separate buttons beside a checkbox and two paragraphs;
+          both only read, so Plan now does both: the plan says what the
+          document would do, and the records below it are what can be staged. */}
+      <fieldset className="space-y-1.5">
+        <legend className="text-sm font-medium">Read the document as</legend>
+        <div className="flex flex-wrap gap-x-6 gap-y-1.5">
+          {readings.map((r) => (
+            <label key={r.id} className="flex max-w-md items-start gap-2 text-sm">
+              <input
+                type="radio"
+                name="import-reading"
+                value={r.id}
+                checked={reconcile === (r.id === "desired")}
+                onChange={() => {
+                  setReconcile(r.id === "desired");
+                  parse.reset();
+                  plan.reset();
+                }}
+                className="mt-1 accent-primary"
+              />
+              <span>
+                {r.label}
+                <span className="block text-xs text-muted-foreground">{r.hint}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
       <div className="flex flex-wrap items-center gap-2">
         <Button
-          onClick={() => parse.mutate()}
-          disabled={!text.trim() || parse.isPending}
+          onClick={() => {
+            parse.mutate();
+            plan.mutate();
+          }}
+          disabled={!text.trim() || parse.isPending || plan.isPending}
         >
-          {parse.isPending ? <Loader2 className="animate-spin" /> : <FileUp />}
-          Parse
-        </Button>
-        <Button
-          variant="outline"
-          onClick={() => plan.mutate()}
-          disabled={!text.trim() || plan.isPending}
-        >
-          {plan.isPending ? (
-            <Loader2 className="animate-spin" />
-          ) : (
-            <FileSearch />
-          )}
-          Plan against the directory
+          {parse.isPending || plan.isPending ? <Loader2 className="animate-spin" /> : <FileSearch />}
+          Plan
         </Button>
         <Button variant="outline" onClick={() => fileInput.current?.click()}>
           <Upload />
@@ -185,41 +218,8 @@ export function ImportPanel({
             if (file) loadFile(file);
           }}
         />
-        <p className="text-xs text-muted-foreground">
-          A record with no <code className="font-mono">changetype</code> is
-          treated as an add, which is what an exported entry is.
-        </p>
+        <p className="text-xs text-muted-foreground">Nothing is written until you review the changeset.</p>
       </div>
-
-      <label className="flex items-start gap-2.5 text-sm">
-        <Checkbox
-          checked={reconcile}
-          onCheckedChange={(v) => {
-            setReconcile(v === true);
-            parse.reset();
-            plan.reset();
-          }}
-          className="mt-0.5"
-        />
-        <span>
-          Read it as desired state
-          <span className="block text-xs text-muted-foreground">
-            A record with no <code className="font-mono">changetype</code> says
-            what that entry should hold, and an entry that is already there gets
-            the modification that brings it there. Planned this way, a document
-            may not also contain <code className="font-mono">changetype</code>{" "}
-            records, which say what to do rather than what should be.
-          </span>
-          <span className="mt-1 block text-xs text-muted-foreground">
-            A record for an entry that is already there becomes a modification
-            bringing it to what the record says, instead of an add the directory
-            refuses. It replaces the attributes the record names and leaves
-            every other attribute alone — a document that does not mention{" "}
-            <span className="font-dn">userPassword</span> is not a document
-            asking for it to be removed.
-          </span>
-        </span>
-      </label>
 
       {plan.isError ? (
         <div className="space-y-1.5">
@@ -244,7 +244,7 @@ export function ImportPanel({
           <h3 className="font-medium">What this document would do</h3>
           <p className="text-xs text-muted-foreground">
             Read against the directory as it is now. Nothing has been written.
-            To apply it, parse and stage the records: the changeset plans them
+            Stage the records below to apply them; the changeset plans them
             again before anything runs.
           </p>
           <PlanSummary plan={plan.data} />

@@ -37,6 +37,7 @@ import { formatInstant } from "@/lib/values";
 import { SCHEMA_KIND_LOOK, SchemaDiffView } from "@/features/schema-diff-view";
 import { ConfigDiffView } from "@/features/config-diff-view";
 import { SignatureBadge } from "@/components/signature-details";
+import { blockedText, unknownText } from "@/lib/diff-labels";
 
 type Inspection = components["schemas"]["SnapshotInspection"];
 type Diff = components["schemas"]["Diff"];
@@ -971,17 +972,20 @@ function DiffView({
                   </label>
                 ) : (
                   <p className="mt-1 ml-6 text-xs text-muted-foreground">
-                    Deletion not offered: <code className="font-mono">{candidate?.blocked}</code>
+                    Deletion not offered{candidate?.blocked ? `: ${blockedText(candidate.blocked)} ` : "."}
+                    {candidate?.blocked ? <code className="font-mono text-[11px]">({candidate.blocked})</code> : null}
                   </p>
                 )
               ) : candidate?.blocked ? (
                 <p className="mt-1 ml-6 text-xs text-muted-foreground">
-                  No change offered: <code className="font-mono">{candidate.blocked}</code>
+                  No change offered: {blockedText(candidate.blocked)}{" "}
+          <code className="font-mono text-[11px]">({candidate.blocked})</code>
                 </p>
               ) : null}
               {item.reason ? (
                 <p className="mt-1 ml-6 text-xs text-warning-tint-foreground">
-                  Unknown: <code className="font-mono">{item.reason}</code>
+                  Unknown: {unknownText(item.reason)}{" "}
+                  <code className="font-mono text-[11px]">({item.reason})</code>
                 </p>
               ) : null}
 
@@ -1000,7 +1004,11 @@ function DiffView({
                         <span className="text-muted-foreground">{a.kind}</span>
                         {a.operational ? <Badge variant="outline">operational</Badge> : null}
                         {a.comparedByBytes ? <Badge variant="outline">by bytes</Badge> : null}
-                        {a.unknownReason ? <Badge variant="warning">{a.unknownReason}</Badge> : null}
+                        {a.unknownReason ? (
+                          <Badge variant="warning" title={a.unknownReason}>
+                            unknown: {unknownText(a.unknownReason)}
+                          </Badge>
+                        ) : null}
                       </div>
                       {a.sensitive ? (
                         <div className="text-muted-foreground">

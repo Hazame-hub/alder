@@ -294,6 +294,9 @@ export function SchemaBrowser({ initialQuery }: { initialQuery?: string } = {}) 
           {write && write.style === "none" && write.unavailable ? (
             <p className="text-xs text-muted-foreground">{write.unavailable}</p>
           ) : null}
+          {/* Here as in the table's toolbar: which layout is showing should
+              not decide whether the reference can be compared. */}
+          <CompareWithReference className="w-full" />
         </div>
         <SchemaList
           schema={data}
@@ -444,13 +447,14 @@ function SchemaHeader({
  * server's schema from here is that comparison, set up: this server now
  * against the reference now. It proposes changes only to this server.
  */
-function CompareWithReference() {
+function CompareWithReference({ className }: { className?: string }) {
   const reference = useReference();
   if (!reference) return null;
   return (
     <Button
       variant="outline"
       size="sm"
+      className={className}
       title={`Compare this schema with ${serverLabel(reference)}`}
       onClick={() => {
         bench.setSide("source", "live");
