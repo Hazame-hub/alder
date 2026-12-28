@@ -3,12 +3,16 @@
 package conformance
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/hazame-hub/alder/internal/api"
 	"github.com/hazame-hub/alder/internal/directory"
 	"github.com/hazame-hub/alder/internal/dn"
 )
@@ -119,5 +123,80 @@ func TestAPagingContinuationIsRefusedOnReplayOrAnotherRequest(t *testing.T) {
 		if len(t2.Nodes) != 15 {
 			t.Errorf("the second tree page holds %d children, want 15", len(t2.Nodes))
 		}
+	})
+}
+
+// The 2026-12-25 final review: a child added from elsewhere while a planned
+// subtree delete runs. Before, 2 of 10 tight races on OpenLDAP deleted every
+// leaf and stopped at the container with a bare notAllowedOnNonLeaf. Now the
+// set looks at the container again as it goes and right before its delete,
+// and wherever it stops it says so as stale, naming the child that appeared.
+// The window is narrowed, not closed: the test asserts the outcome is always
+// one of the honest ones, and that a stop names the intruder.
+func TestASubtreeDeleteRacedByANewChildStopsNamingIt(t *testing.T) {
+	eachServer(t, func(t *testing.T, s server, sess directory.Session) {
+		fix5Base(t, sess)
+		client, base := alder(t, s)
+		const leaves = 20
+		stopped, whole := 0, 0
+		var leftBehind []int // leaves deleted before each stop
+		for trial := range 10 {
+			ou := fmt.Sprintf("ou=race%d,%s", trial, fix5Root)
+			addOU(t, sess, ou)
+			changes := make([]string, 0, leaves+1)
+			for i := range leaves {
+				leaf := fmt.Sprintf("ou=l%02d,%s", i, ou)
+				addOU(t, sess, leaf)
+				changes = append(changes, deleteChange(leaf))
+			}
+			changes = append(changes, deleteChange(ou))
+			p := planOver(t, client, base, changes...)
+
+			late := "ou=late," + ou
+			added := make(chan error, 1)
+			go func() {
+				time.Sleep(time.Duration(trial) * 2 * time.Millisecond)
+				added <- sess.Apply(context.Background(), directory.ChangeRecord{
+					DN: mustDN(t, late), Type: directory.ChangeAdd,
+					Attrs: []directory.Attribute{
+						{Name: "objectClass", Values: bs("top", "organizationalUnit")},
+						{Name: "ou", Values: bs("late")},
+					}})
+			}()
+			res := applyAll(t, client, base, p)
+			addErr := <-added
+
+			switch res.status {
+			case http.StatusConflict:
+				body := decodeInto[api.Error](t, res)
+				if body.Cause == nil || *body.Cause != api.ErrorCausePlanStale {
+					t.Errorf("trial %d: refused, but not as stale: %s", trial, res.body)
+				}
+				stopped++
+			case http.StatusOK:
+				out := decodeInto[api.ChangesetResult](t, res)
+				if out.FailedIndex == nil {
+					if out.AppliedCount != leaves+1 || addErr == nil {
+						t.Errorf("trial %d: applied %d with the late add answering %v", trial, out.AppliedCount, addErr)
+					}
+					whole++
+					continue
+				}
+				stop := out.Outcomes[*out.FailedIndex]
+				if stop.Error == nil || stop.Error.Cause == nil || *stop.Error.Cause != api.ErrorCausePlanStale ||
+					!strings.Contains(stop.Error.Message, "ou=late") {
+					t.Errorf("trial %d: stopped at %d without naming the new child as stale: %+v", trial, *out.FailedIndex, stop.Error)
+				}
+				leftBehind = append(leftBehind, out.AppliedCount)
+				stopped++
+			default:
+				t.Errorf("trial %d: status %d\n%s", trial, res.status, res.body)
+			}
+			if addErr != nil {
+				t.Errorf("trial %d: the late child was refused (%v) but the set stopped for it", trial, addErr)
+			}
+		}
+		t.Logf("%s: %d runs stopped for the new child (leaves deleted before each stop: %v), %d applied whole before it arrived",
+			s.name, stopped, leftBehind, whole)
 	})
 }

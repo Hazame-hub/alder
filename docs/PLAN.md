@@ -369,8 +369,38 @@ down, and every child found there must be one an earlier change in the same
 set deletes or moves away. A child added since the plan refuses the whole set
 as `409 conflict`, `cause: plan_stale`, with nothing written; before this, the
 set deleted the leaves and stopped at the container with
-`notAllowedOnNonLeaf`, half a subtree gone. The window that remains is the
-moment between that search and the container's delete.
+`notAllowedOnNonLeaf`, half a subtree gone.
+
+That search runs once, and a child can still be added while the set is
+deleting the leaves. So the set looks again as it runs: before it deletes or
+moves a child of a container it deletes later -- before every child up to 32,
+and about 32 times in all past that -- and right before the container's own
+delete. A child that appeared stops the set there: `409 conflict`, `cause:
+plan_stale` when nothing has run yet, or, after some changes have run, a
+`failed` outcome with that cause whose message names the child and the
+container. A container delete the directory still refuses with
+`notAllowedOnNonLeaf` is reported the same way, naming what is below it.
+
+What remains, honestly:
+
+- **The last window.** A child added in the milliseconds between the last
+  look and the container's delete is still caught only by the directory's
+  refusal; the leaves before it are then gone. LDAP has no transaction across
+  entries, and no control makes a child's delete conditional on its parent's
+  state: an assertion is about the entry it is sent with, and adding a child
+  does not move the parent's `entryCSN` on OpenLDAP. Measured on the harness
+  OpenLDAP with 20 leaves and a child added 0 to 18 ms into the apply, ten
+  trials: nine refused before any write, one stopped after two leaves, each
+  naming the new child. Before, 2 of 10 tight races deleted all 20 leaves and
+  stopped with a bare `notAllowedOnNonLeaf`.
+- **Between looks.** Past 32 children a container is looked at about every
+  thirty-second of its children, so up to that many leaves can be deleted
+  after a child appears and before the set stops.
+- **Deeper levels.** A container's looks happen while its own children are
+  deleted; a child added to a grandparent while a deeper container is being
+  emptied is seen when the set reaches the grandparent's children.
+- **A stop is a stop.** What was deleted before it stays deleted. Ask for a
+  recovery bundle with the apply to be able to put it back.
 
 A second change to an entry an earlier change in the same set has already
 written is sent without a guard: it was checked against the entry before the

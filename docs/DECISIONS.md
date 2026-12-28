@@ -7699,3 +7699,39 @@ target was wrong, silently.
   (about a megabyte); a replay of an older one is answered as the first use
   was. Versions 1 and 2 of the token are refused as not Alder's: a token lives
   as long as one listing.
+
+### 2026-12-28 — a subtree delete looks at its containers again while it runs
+
+The 2026-12-25 final review measured the window NEW-1 left: a child added
+while a planned subtree delete was deleting the leaves passed the check made
+before the run, and in 2 of 10 tight races on the harness OpenLDAP the set
+deleted all 20 leaves and stopped at the container with a bare
+`notAllowedOnNonLeaf`.
+
+- **Looked at again, where it is cheap.** Before each delete or move of a
+  child of a container the set deletes later -- every child up to 32, then
+  every thirty-second of them -- and right before the container's own
+  delete, one one-level search for no attributes, bounded at the children the
+  set removes there plus three. A container of ten thousand children costs
+  about 32 searches. Leaves are not looked below again: that would double
+  every subtree delete's searches for the rarest case, which the directory's
+  refusal reports anyway.
+- **A stop says what appeared.** Nothing run yet: `409`, `plan_stale`, as
+  the check before the run answers. Otherwise a `failed` outcome, `conflict`
+  with `plan_stale`, naming up to three new children and their container,
+  and saying the changes before it were applied. A container delete refused
+  with `notAllowedOnNonLeaf` gets the same outcome, with what is below it
+  read after the refusal.
+- **No assertion on the parent.** The brief suggested asserting on the
+  container's state where the Assertion control exists. An assertion
+  conditions the operation on its own target, so it cannot make a leaf's
+  delete depend on its parent, and adding a child does not move the parent's
+  `entryCSN` on OpenLDAP, so asserting on the container at its own delete
+  sees nothing the delete's `notAllowedOnNonLeaf` does not. Recorded so it is
+  not tried again.
+- Measured after: 20 leaves, a child added 0-18 ms into the apply, ten trials
+  on the harness OpenLDAP: nine refused before any write, one stopped after
+  two leaves, every one naming the child. `docs/PLAN.md` lists what remains.
+
+The 409's detail now says "1 entry ... has" or "N entries ... have" rather
+than "entry(ies)".
