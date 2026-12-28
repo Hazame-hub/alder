@@ -30,15 +30,9 @@ func renderDiff(w io.Writer, d apiclient.Diff, sourceName, targetName string, su
 	writeln(w)
 
 	c := d.Counts
-	writef(w, "%d entries compared\n", c.Compared)
-	width := len(fmt.Sprint(maxInt(c.Added, c.Modified, c.Removed, c.Renamed, c.Unchanged, c.Unknown)))
-	for _, row := range []struct {
-		n    int
-		name string
-	}{{c.Added, "added"}, {c.Modified, "modified"}, {c.Removed, "removed"}, {c.Renamed, "renamed"},
-		{c.Unchanged, "unchanged"}, {c.Unknown, "unknown"}} {
-		writef(w, "  %*d %s\n", width, row.n, row.name)
-	}
+	writef(w, "%s\n", comparedLine(plural(c.Compared, "entry", "entries"), []counted{
+		{c.Added, "added"}, {c.Modified, "modified"}, {c.Removed, "removed"}, {c.Renamed, "renamed"},
+		{c.Unknown, "unknown"}, {c.Unchanged, "unchanged"}}, ""))
 
 	if !d.Complete {
 		writeln(w)
@@ -193,6 +187,17 @@ func planSummary(c apiclient.PlanCounts) string {
 	return fmt.Sprintf("Plan: %s (%s examined).", parts, plural(c.Examined, "change", "changes"))
 }
 
+// comparedLine is a comparison's counts on one line, as a plan's are: the
+// ones that are not zero, "305 entries compared: 1 modified, 304 unchanged."
+// Six counters with five zeros among them made the one that mattered hard to
+// find.
+func comparedLine(compared string, counts []counted, extra string) string {
+	if parts := nonZero(counts); parts != "" {
+		return fmt.Sprintf("%s compared: %s%s.", compared, parts, extra)
+	}
+	return fmt.Sprintf("%s compared%s.", compared, extra)
+}
+
 type counted struct {
 	n    int
 	name string
@@ -327,14 +332,4 @@ func deref(p *int) int {
 		return 0
 	}
 	return *p
-}
-
-func maxInt(values ...int) int {
-	m := 0
-	for _, v := range values {
-		if v > m {
-			m = v
-		}
-	}
-	return m
 }

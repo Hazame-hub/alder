@@ -241,13 +241,7 @@ Captured 305 entries (sub of ou=people,dc=alder,dc=test) to people.json, sha256:
 
 $ alder diff people.json @live
 …
-305 entries compared
-    0 added
-    1 modified
-    0 removed
-    0 renamed
-  304 unchanged
-    0 unknown
+305 entries compared: 1 modified, 304 unchanged.
 Compared byte for byte, with no shared equality rule: alderBadgePhoto
 
 modified  uid=user0004,ou=people,dc=alder,dc=test
