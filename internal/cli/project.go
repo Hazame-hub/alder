@@ -18,7 +18,7 @@ import (
 func projectCmd(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "project",
-		Short: "Check, plan, apply and format an Alder project: a directory's intended state, kept in a repository",
+		Short: "Start, check, plan, apply and format an Alder project: a directory's intended state, kept in a repository",
 		Long: "An Alder project is an alder.yaml naming the subtrees a repository is\n" +
 			"responsible for, the LDIF files that describe them, and the environments the\n" +
 			"project is planned against. See docs/PROJECT.md.\n\n" +
@@ -26,7 +26,7 @@ func projectCmd(env *Env) *cobra.Command {
 			"deleted, and nothing about a project is stored anywhere: every plan is made\n" +
 			"against the directory as it is.",
 	}
-	cmd.AddCommand(projectValidateCmd(env), projectPlanCmd(env), projectApplyCmd(env), projectFmtCmd(env), projectSearchCmd(env))
+	cmd.AddCommand(projectInitCmd(env), projectValidateCmd(env), projectPlanCmd(env), projectApplyCmd(env), projectFmtCmd(env), projectSearchCmd(env))
 	return cmd
 }
 
@@ -203,6 +203,7 @@ func projectPlanCmd(env *Env) *cobra.Command {
 	f.BoolVar(&o.force, "force", false, "replace --output if it already exists")
 	f.DurationVar(&o.timeout, "timeout", 10*time.Minute, "give up on the whole command after this long; 0 waits indefinitely")
 	envflags.Exclude(f, "project", "env", "json", "summary", "output", "out", "force")
+	_ = cmd.RegisterFlagCompletionFunc("env", projectEnvironments)
 	registerDetailedExitcode(cmd, &o.detailedExitcode)
 	return cmd
 }
@@ -267,6 +268,7 @@ func projectApplyCmd(env *Env) *cobra.Command {
 	f.BoolVar(&o.summary, "summary", false, "print the counts and not each change")
 	f.DurationVar(&o.timeout, "timeout", 10*time.Minute, "give up on the whole command after this long; 0 waits indefinitely")
 	envflags.Exclude(f, "project", "env", "yes", "recovery-out", "force", "plan", "trusted-keys", "min-signers", "json", "summary")
+	_ = cmd.RegisterFlagCompletionFunc("env", projectEnvironments)
 	return cmd
 }
 

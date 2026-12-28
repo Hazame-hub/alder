@@ -61,6 +61,7 @@ func projectSearchCmd(env *Env) *cobra.Command {
 	f.BoolVar(&o.json, "json", false, "write JSON to standard output")
 	f.DurationVar(&o.timeout, "timeout", 10*time.Minute, "give up on the whole command after this long; 0 waits indefinitely")
 	envflags.Exclude(f, "project", "env", "json")
+	_ = cmd.RegisterFlagCompletionFunc("env", projectEnvironments)
 	return cmd
 }
 

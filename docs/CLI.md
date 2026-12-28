@@ -10,7 +10,7 @@ commands. The main ones:
 | `alder diff` | Compare two snapshots, or a snapshot and the live directory |
 | `alder plan` | Show what an LDIF document or a set of change requests would do |
 | `alder apply` | Plan, show the plan, and apply exactly that plan |
-| `alder project` | Check, format, plan and apply an Alder project against one of its environments |
+| `alder project` | Start, check, format, plan and apply an Alder project against one of its environments |
 | `alder package` | Create, read and validate change packages |
 | `alder preflight` | Report what of a package or snapshot would carry across to a directory |
 | `alder key`, `alder sign`, `alder verify` | Make keys, sign documents, and check signatures, all offline |
@@ -544,6 +544,7 @@ or with a schema.
 ## `alder project`
 
 ```sh
+alder project init --base ou=people,dc=example,dc=com --env dev --env prod
 alder project validate
 alder project validate --project path/to/directory
 alder project plan --env dev
@@ -563,6 +564,25 @@ planned against. [PROJECT.md](PROJECT.md) is the specification.
 
 `--project` names the project's directory or its `alder.yaml`; without it, the
 current directory. Parent directories are not searched.
+
+**`init`** starts a project and connects to nothing. It writes `alder.yaml`
+and an example file in `ldif/` (named after the base, such as
+`ldif/people.ldif`), creating the directory if needed, so `validate` passes
+on the result. `--base DN` is the managed subtree (default
+`ou=people,dc=example,dc=com`); the example file describes that entry when its
+naming attribute is `ou`, `o` or `dc`, and is a commented example otherwise.
+`--env NAME`, repeatable, names an environment (default `dev`) with a
+placeholder `api-url`, `host` and `bind-dn` to edit and
+`bind-password-env: ALDER_<NAME>_BIND_PASSWORD`; no password is written. An
+existing `alder.yaml` or example file, or another `.ldif` file already in
+`ldif/` (which the new `alder.yaml` would read), is refused with exit 7
+unless `--force` is given; with `--force` and such a file, the project is
+written and reported as not valid yet (exit 3). Exit 0 written, 7 usage, 8 a
+file could not be written.
+
+`--env` completes in the shell with the environments `alder.yaml` names (the
+one `--project` names, or the current directory's), even when the project's
+LDIF does not validate yet.
 
 **`validate`** connects to nothing. It checks that `alder.yaml` is version 1
 with no unknown keys and no password in it, that every glob matches, that every
@@ -1388,7 +1408,7 @@ everything the commands in it call.
 | `get`, `search` | `/export/ldif` with `attributes`, and `/search` | every 1.x; a server before 1.37 ignores `--attributes` |
 | `project search NAME` | `/export/ldif` with `attributes`, and `/search` | `/export/ldif` and `/search` are in every 1.x; a server before saved searches ignores `attributes` and exports every user attribute |
 
-`project validate`, `project fmt`, `project search` without a name, `key`, `sign` and `verify` call no server.
+`project init`, `project validate`, `project fmt`, `project search` without a name, `key`, `sign` and `verify` call no server.
 
 So a server of 1.14 or later provides everything this client calls. A server
 without an endpoint the client needs is reported by name and version
