@@ -53,19 +53,20 @@ func countUnder(t *testing.T, sess directory.Session, base string) int {
 }
 
 // waitInStep waits, up to a minute, until the consumer holds as many entries
-// below the suffix as its supplier, and then a moment more for the supplier
-// to record the session that got it there. The suite writes and cleans up
-// right up to these tests, and a replica is allowed to trail its supplier by
-// the length of one incremental update: asserting on the first look tested
-// the scheduler, not Alder, and failed in CI when the update was still
-// running.
+// below the suffix as its supplier. The suite writes and cleans up right up
+// to these tests, and a replica is allowed to trail its supplier by the
+// length of one incremental update: asserting on the first look tested the
+// scheduler, not Alder, and failed in CI when the update was still running.
+//
+// It used to sleep three seconds more on every call, for the supplier to
+// record the session; the one test that reads that record now waits for the
+// record itself, and the count comparison here needs no grace at all.
 func waitInStep(t *testing.T, sess, replica directory.Session) {
 	t.Helper()
 	deadline := time.Now().Add(time.Minute)
 	for countUnder(t, sess, suffix) != countUnder(t, replica, suffix) && time.Now().Before(deadline) {
-		time.Sleep(time.Second)
+		time.Sleep(250 * time.Millisecond)
 	}
-	time.Sleep(3 * time.Second)
 }
 
 func TestTheReplicaHoldsWhatTheSupplierHolds(t *testing.T) {

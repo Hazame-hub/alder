@@ -813,7 +813,7 @@ export function ConnectionPill({
       <span
         className={cn(
           "shrink-0 rounded-full px-1.5 font-medium",
-          unsafe ? "bg-destructive text-destructive-foreground" : "bg-success/15 text-success",
+          unsafe ? "bg-destructive text-destructive-foreground" : "bg-success/15 text-success-tint-foreground",
         )}
       >
         {transport}

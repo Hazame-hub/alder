@@ -4,12 +4,14 @@ package conformance
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"testing"
 
 	"github.com/hazame-hub/alder/internal/directory"
+	"github.com/hazame-hub/alder/internal/directory/ldapdriver"
 )
 
 // The tree used to stop at the first 500 children of a node, with "more
@@ -34,6 +36,13 @@ func treePagingChild(i int) string {
 
 func clearTreePagingOU(t *testing.T, sess directory.Session) {
 	t.Helper()
+	// Twelve hundred deletes are most of this test's time. With no OU there
+	// can be no child below it, so a clean harness -- the usual case before
+	// the test -- costs one read instead.
+	var le *ldapdriver.Error
+	if _, err := sess.Read(ctx(t), mustDN(t, treePagingOU), []string{"1.1"}); errors.As(err, &le) && le.IsNoSuchObject() {
+		return
+	}
 	for i := range treePagingChildren {
 		deleteQuietly(t, sess, treePagingChild(i))
 	}
